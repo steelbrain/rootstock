@@ -250,16 +250,21 @@ impl Emitter<'_> {
             self.asm.vector(VPANDN, t1, t1, t2);
         }
         // The limit is on the side that the wrong sign is not.
+        let half = splat(esz, sign(esz));
         if esz == Size::S || self.avx512() {
-            self.vector_shift(of(PSRA, esz), t2, t0, esz.bits() as u8 - 1);
+            // All bits as the sign, where it is wrong, and then that flipped: a count of -1 is as good as one of 31.
+            self.vector_keep(t1, t1.into(), half & covered(lanes, esz));
+            self.vector_shift(of(PSRA, esz), t2, t1, esz.bits() as u8 - 1);
+            let shift = if esz == Size::S { VPSRAVD } else { VPSRAVQ };
+            self.asm.vector(shift, t0, t0, t2);
+            self.asm.vector(VPXOR, t0, t0, t1);
         } else {
             self.vector1_imm(VPSHUFD, t2, t0, UPPER_WORDS);
             self.vector_shift(SRAD, t2, t2, 31);
+            self.vector_flip(t2, t2.into(), half);
+            self.vector_blend(esz, t0, t0, t2, t1);
+            self.vector_keep(t1, t1.into(), half & covered(lanes, esz));
         }
-        let half = splat(esz, sign(esz));
-        self.vector_flip(t2, t2.into(), half);
-        self.vector_blend(esz, t0, t0, t2, t1);
-        self.vector_keep(t1, t1.into(), half & covered(lanes, esz));
         self.saturated(t1, Lanes::Full, esz);
     }
 

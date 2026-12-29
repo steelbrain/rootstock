@@ -8,8 +8,7 @@ use crate::emit::{Done, Emitter, Uncovered};
 use crate::vop::*;
 
 use super::{
-    PBROADCAST, PSLL, PSRL, PUNPCKH, PUNPCKL, SLLW, SRLDQ, ZERO, covered, of, ones, shuffle, splat,
-    wider,
+    PBROADCAST, PSLL, PSRL, PUNPCKH, PUNPCKL, SRLDQ, ZERO, covered, of, ones, shuffle, splat, wider,
 };
 
 /// The general registers' width for an element.
@@ -520,37 +519,47 @@ impl Emitter<'_> {
             }
             return self.vector_finish(d, lanes, Size::B, to);
         }
+        // Each register finds zeros for the indices that are not its own, so what they all find is or-ed. Its own are those below 16
+        // once the bits of its number are flipped. A blend by the bits of the index is one instruction less, but on Intel's small cores
+        // it is microcode, and three operations on the large ones that go with those.
+        let flip = |number: u8| splat(Size::B, u64::from(number * 16));
+        let others = self.asm.constant_twice(splat(Size::B, 0x70));
         if regs == 2 {
-            self.indices(t0, m, 32);
-            for (to, at) in [(t1, 0), (t2, 1)] {
-                let table = self.vector_read(nth(at), to);
-                self.asm.vector(VPSHUFB, to, table, t0);
-            }
-            // Bit 4 picks the register.
-            self.vector_shift(SLLW, t0, t0, 3);
-            self.vector_blend(Size::B, t1, t1, t2, t0);
+            self.indices(t0, m, 16);
+            let table = self.vector_read(n, t1);
+            self.asm.vector(VPSHUFB, t1, table, t0);
+            let indices = self.vector_operand(m);
+            self.vector_flip(t0, indices, flip(1));
+            self.asm.vector(VPADDUSB, t0, t0, others);
+            let table = self.vector_read(nth(1), t2);
+            self.asm.vector(VPSHUFB, t0, table, t0);
+            self.asm.vector(VPOR, t1, t1, t0);
         } else {
-            // Two registers side by side in 256 bits. Bit 5 of an index picks the pair, bit 4 its half.
-            for (to, at) in [(t0, 0), (t1, 2)] {
-                let low = self.vector_read(nth(at), to);
-                if at + 1 < regs {
-                    let high = self.vector_operand(nth(at + 1));
-                    self.asm.vector_imm(VINSERTI128, to, low, high, 1);
-                } else {
-                    // Zeros above it, for the indices past three registers: any instruction on 128 bits
-                    // leaves them, so the load has too.
-                    self.asm.vector_copy(to, low);
-                }
+            // Two registers side by side in 256 bits.
+            let indices = self.vector_operand(m);
+            self.vector_flip(t0, indices, flip(1));
+            let indices = self.vector_read(m, t1);
+            self.asm.vector_imm(VINSERTI128, t0, indices, t0, 1);
+            self.asm.vector(VPADDUSB.wide(), t1, t0, others);
+            let low = self.vector_read(n, t2);
+            let high = self.vector_operand(nth(1));
+            self.asm.vector_imm(VINSERTI128, t2, low, high, 1);
+            self.asm.vector(VPSHUFB.wide(), t1, t2, t1);
+            let second = self.asm.constant_twice(flip(2));
+            self.asm.vector(VPXOR.wide(), t0, t0, second);
+            self.asm.vector(VPADDUSB.wide(), t0, t0, others);
+            let low = self.vector_read(nth(2), t2);
+            if regs == 4 {
+                let high = self.vector_operand(nth(3));
+                self.asm.vector_imm(VINSERTI128, t2, low, high, 1);
+            } else {
+                // Zeros above it: any instruction on 128 bits leaves them, so the load has too.
+                self.asm.vector_copy(t2, low);
             }
-            self.indices(t2, m, 64);
-            self.asm.vector_imm(VINSERTI128, t2, t2, t2, 1);
-            self.asm.vector(VPSHUFB.wide(), t0, t0, t2);
-            self.asm.vector(VPSHUFB.wide(), t1, t1, t2);
-            self.vector_shift(SLLW.wide_if(true), t2, t2, 2);
-            self.asm.vector_imm(VPBLENDVB.wide(), t0, t0, t1, t2.0 << 4);
+            self.asm.vector(VPSHUFB.wide(), t0, t2, t0);
+            self.asm.vector(VPOR.wide(), t0, t0, t1);
             self.asm.vector_into(VEXTRACTI128, t1, t0, Some(1));
-            self.vector_shift(SLLW, t2, t2, 1);
-            self.vector_blend(Size::B, t1, t0, t1, t2);
+            self.asm.vector(VPOR, t1, t1, t0);
         }
         if keep {
             self.indices(t0, m, regs * 16);

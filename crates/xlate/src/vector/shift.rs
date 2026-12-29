@@ -8,8 +8,8 @@ use crate::emit::{Done, Emitter, Uncovered};
 use crate::vop::*;
 
 use super::{
-    PADD, PSLL, PSRA, PSRL, PSUB, PUNPCKH, PUNPCKL, SLLQ, SLLW, SRAD, SRLD, SRLQ, SRLW, ZERO, of,
-    ones, shuffle, sign, splat, wider,
+    ByImmediate, PADD, PSLL, PSRA, PSRL, PSUB, PUNPCKH, PUNPCKL, SLLW, SRAD, SRLD, SRLQ, SRLW,
+    ZERO, of, ones, shuffle, sign, splat, wider,
 };
 
 /// Sign and zero extension to elements twice as wide.
@@ -298,10 +298,9 @@ impl Emitter<'_> {
         let [_, t1, t2] = self.vector_scratch();
         let shift = of(if how.signed { PSRA } else { PSRL }, esz);
         if by == 1 {
-            // Adding first could overflow.
-            self.vector_keep(t2, from.into(), splat(esz, 1));
-            self.vector_shift(shift, t1, from, 1);
-            self.asm.vector(of(PADD, esz), to, t1, t2);
+            // Half of a number rounded up is all of it less half of it rounded down. Adding first could overflow.
+            self.vector_shift(shift, t2, from, 1);
+            self.asm.vector(of(PSUB, esz), to, from, t2);
         } else {
             self.vector_shift(shift, t1, from, by - 1);
             let minus_one = self.asm.constant(!0);
@@ -513,24 +512,40 @@ impl Emitter<'_> {
             Size::S => (VPSLLVD, VPSRLVD),
             _ => (VPSLLVQ, VPSRLVQ),
         };
+        if round {
+            return self.shift_each_rounded([left, right], of(PSRL, esz), esz, lanes, [d, n, m]);
+        }
         let minus_one = self.asm.constant(!0);
         self.shift_counts(esz, t0, m);
         self.asm.vector(VPSIGNB, t1, t0, minus_one);
         let from = self.vector_read(n, t2);
         self.asm.vector(right, t1, from, t1);
-        if round {
-            self.asm.vector(left, t2, from, t0);
-            self.asm.vector(VPOR, t1, t1, t2);
-            // The last bit that was shifted out: a shift by one less, which is the complement.
-            self.vector_flip(t0, t0.into(), splat(esz, 0xff));
-            let from = self.vector_read(n, t2);
-            self.asm.vector(right, t0, from, t0);
-            self.vector_keep(t0, t0.into(), splat(esz, 1));
-            self.asm.vector(of(PADD, esz), to, t0, t1);
-        } else {
-            self.asm.vector(left, t0, from, t0);
-            self.asm.vector(VPOR, to, t0, t1);
-        }
+        self.asm.vector(left, t0, from, t0);
+        self.asm.vector(VPOR, to, t0, t1);
+        self.vector_finish(d, lanes, esz, to);
+    }
+
+    /// The same rounded, for signed numbers too: `halve` is the shift to the right by a constant.
+    fn shift_each_rounded(
+        &mut self,
+        [left, right]: [Vop; 2],
+        halve: ByImmediate,
+        esz: Size,
+        lanes: Lanes,
+        [d, n, m]: [V; 3],
+    ) {
+        let [t0, t1, t2] = self.vector_scratch();
+        let to = self.vector_target(d, lanes, t0);
+        self.shift_counts(esz, t0, m);
+        // By one less, which is the complement, and then half of that rounded up. Of a count to the left it is so far that nothing
+        // but copies of the sign are left, and half of -1 rounded up is 0 as well.
+        self.vector_flip(t1, t0.into(), splat(esz, 0xff));
+        let from = self.vector_read(n, t2);
+        self.asm.vector(right, t1, from, t1);
+        self.asm.vector(left, t0, from, t0);
+        self.vector_shift(halve, t2, t1, 1);
+        self.asm.vector(of(PSUB, esz), t1, t1, t2);
+        self.asm.vector(VPOR, to, t0, t1);
         self.vector_finish(d, lanes, esz, to);
     }
 
@@ -552,21 +567,14 @@ impl Emitter<'_> {
             Size::S => (VPSLLVD, VPSRAVD),
             _ => (VPSLLVQ, VPSRAVQ),
         };
+        if round {
+            return self.shift_each_rounded([left, right], of(PSRA, esz), esz, lanes, [d, n, m]);
+        }
         self.shift_counts(esz, t0, m);
         let from = self.vector_read(n, t2);
-        if round {
-            // By one less, then by one with its last bit added.
-            self.vector_flip(t1, t0.into(), splat(esz, 0xff));
-            self.asm.vector(right, t1, from, t1);
-            self.vector_keep(t2, t1.into(), splat(esz, 1));
-            self.vector_shift(of(PSRA, esz), t1, t1, 1);
-            self.asm.vector(of(PADD, esz), t1, t1, t2);
-        } else {
-            let minus_one = self.asm.constant(!0);
-            self.asm.vector(VPSIGNB, t1, t0, minus_one);
-            self.asm.vector(right, t1, from, t1);
-        }
-        let from = self.vector_read(n, t2);
+        let minus_one = self.asm.constant(!0);
+        self.asm.vector(VPSIGNB, t1, t0, minus_one);
+        self.asm.vector(right, t1, from, t1);
         self.asm.vector(left, t0, from, t0);
         self.shift_pick(esz, lanes, d, m);
     }
@@ -580,21 +588,24 @@ impl Emitter<'_> {
         self.asm.vector(VPXOR, t1, t2, from);
         self.shift_counts(Size::D, t0, m);
         if round {
-            // By one less, then by one with its last bit added.
+            // As in `shift_each_rounded`. Of what the flipped number -1 - z is, half rounded up is half of z rounded up, negative.
             self.vector_flip(t0, t0.into(), splat(Size::D, 0xff));
             self.asm.vector(VPSRLVQ, t1, t1, t0);
+            self.vector_shift(SRLQ, t0, t1, 1);
+            self.asm.vector(VPSUBQ, t1, t1, t0);
             self.asm.vector(VPXOR, t1, t1, t2);
-            self.vector_keep(t0, t1.into(), splat(Size::D, 1));
-            self.vector_shift(SRLQ, t1, t1, 1);
-            self.vector_shift(SLLQ, t2, t2, 63);
-            self.asm.vector(VPOR, t1, t1, t2);
-            self.asm.vector(VPADDQ, t1, t1, t0);
-        } else {
-            let minus_one = self.asm.constant(!0);
-            self.asm.vector(VPSIGNB, t0, t0, minus_one);
-            self.asm.vector(VPSRLVQ, t1, t1, t0);
-            self.asm.vector(VPXOR, t1, t1, t2);
+            self.asm.vector(VPSUBQ, t1, t1, t2);
+            self.shift_counts(Size::D, t0, m);
+            let from = self.vector_read(n, t2);
+            self.asm.vector(VPSLLVQ, t0, from, t0);
+            let to = self.vector_target(d, lanes, t0);
+            self.asm.vector(VPOR, to, t0, t1);
+            return self.vector_finish(d, lanes, Size::D, to);
         }
+        let minus_one = self.asm.constant(!0);
+        self.asm.vector(VPSIGNB, t0, t0, minus_one);
+        self.asm.vector(VPSRLVQ, t1, t1, t0);
+        self.asm.vector(VPXOR, t1, t1, t2);
         self.shift_counts(Size::D, t0, m);
         let from = self.vector_read(n, t2);
         self.asm.vector(VPSLLVQ, t0, from, t0);
