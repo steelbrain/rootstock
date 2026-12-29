@@ -120,7 +120,7 @@ const LEVEL_LOW: u32 = 8;
 /// The tree of this machine, with a kernel's command line, where its first files are, and `seed`: random
 /// bytes, or none, with which a kernel may wait for seconds until it has gathered its own.
 pub(crate) fn of_machine(
-    cpus: u32,
+    (cpus, numbers): (u32, u32),
     ram: Span,
     command_line: &str,
     files: Option<Span>,
@@ -153,8 +153,11 @@ pub(crate) fn of_machine(
             all.words("#address-cells", &[1]);
             all.words("#size-cells", &[0]);
             for cpu in 0..cpus {
-                // An SGI reaches 16 values of the lowest affinity.
-                let affinity = cpu >> 4 << 8 | cpu & 15;
+                // An SGI reaches 16 values of the lowest affinity, or finds the others by its range selector.
+                let affinity = match numbers {
+                    abi::CPUS_IN_A_ROW => cpu,
+                    _ => cpu >> 4 << 8 | cpu & 15,
+                };
                 all.node(&format!("cpu@{affinity:x}"), |node| {
                     node.text("device_type", &["cpu"]);
                     node.text("compatible", &["arm,armv8"]);
@@ -269,7 +272,13 @@ mod tests {
             at: 0x1_0800_0000,
             len: 0x1234,
         };
-        let lines = read(&of_machine(20, ram, "quiet", Some(files), &[1, 2, 3, 4, 5]));
+        let lines = read(&of_machine(
+            (20, abi::CPUS_BY_16),
+            ram,
+            "quiet",
+            Some(files),
+            &[1, 2, 3, 4, 5],
+        ));
         for line in [
             "/chosen:bootargs=717569657400",
             "/chosen:linux,initrd-end=0000000108001234",
@@ -290,6 +299,8 @@ mod tests {
             lines.iter().filter(|l| l.contains("enable-method")).count(),
             20
         );
+        let row = read(&of_machine((20, abi::CPUS_IN_A_ROW), ram, "", None, &[]));
+        assert!(row.iter().any(|l| l == "/cpus/cpu@10:reg=00000010"));
     }
 
     #[test]

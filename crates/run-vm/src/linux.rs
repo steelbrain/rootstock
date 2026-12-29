@@ -31,11 +31,11 @@ pub struct Placed {
 }
 
 impl Linux {
-    /// The device tree goes first, then the kernel, then the first programs.
+    /// The device tree goes first, then the kernel, then the first programs. `cpus` says how many there are, and how they are numbered.
     ///
     /// # Errors
     /// The file is no kernel, or it does not fit.
-    pub fn place(self, cpus: u32, ram: Span) -> Result<Placed, Error> {
+    pub fn place(self, cpus: (u32, u32), ram: Span) -> Result<Placed, Error> {
         let number = |at: usize| {
             self.kernel
                 .get(at..at + 8)
@@ -114,7 +114,7 @@ mod tests {
     #[test]
     fn a_kernel_lies_as_the_boot_protocol_asks() {
         let placed = linux(kernel(0x8_0000, 0x70_0001), 0x1235)
-            .place(2, RAM)
+            .place((2, abi::CPUS_BY_16), RAM)
             .unwrap();
         let [(tree, _), (at, _), (files, _)] = &placed.load[..] else {
             panic!()
@@ -135,7 +135,7 @@ mod tests {
 
     #[test]
     fn what_is_no_kernel_or_does_not_fit_is_refused() {
-        let refused = |l: Linux| l.place(1, RAM).unwrap_err().to_string();
+        let refused = |l: Linux| l.place((1, abi::CPUS_BY_16), RAM).unwrap_err().to_string();
         assert!(refused(linux(vec![0x1f; 40], 0)).contains("Image"));
         assert!(refused(linux(vec![0; 12], 0)).contains("cut short"));
         assert!(refused(linux(kernel(0, 63 * MIB), 0)).contains("don't fit"));

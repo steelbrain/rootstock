@@ -145,6 +145,7 @@ mod tests {
             lse2: false,
             cryptography: false,
         },
+        numbering: gic::Numbering::By16,
         before: None,
     };
 

@@ -144,6 +144,8 @@ pub enum Wide {
 /// What to run. [`Machine::new`] has a default for all but the monitor.
 pub struct Machine<'a> {
     pub cpus: u32,
+    /// How the ARM system numbers them, as `Boot` has it. QEMU's `virt` has them by 16 alone.
+    pub cpu_numbers: u32,
     /// The monitor gets a vCPU of its own beside those, of which the ARM machine isn't told, if this process may use a hardware thread
     /// more than they are. QEMU decides that by itself.
     pub own_cpu: bool,
@@ -815,6 +817,7 @@ impl<'a> Machine<'a> {
     pub fn new(monitor: Vec<u8>) -> Machine<'a> {
         Machine {
             cpus: 1,
+            cpu_numbers: abi::CPUS_BY_16,
             own_cpu: true,
             heap: 64 * MIB,
             cache: 64 * MIB,
@@ -945,7 +948,7 @@ impl<'a> Machine<'a> {
     fn run_once(&mut self) -> Result<(Outcome, bool), Error> {
         let from = self.from.take();
         if let Some(linux) = self.linux.take_if(|_| from.is_none()) {
-            let placed = linux.place(self.cpus, self.ram)?;
+            let placed = linux.place((self.cpus, self.cpu_numbers), self.ram)?;
             self.load.extend(placed.load);
             self.arm_entry = placed.entry;
             self.arm_x0 = placed.x0;
@@ -1234,6 +1237,7 @@ impl<'a> Machine<'a> {
         let state = from.map_or(0, |saved| saved.state.len() as u64);
         let boot = Boot {
             cpus: self.cpus,
+            cpu_numbers: self.cpu_numbers,
             heap: of(self.heap),
             cache: of(self.cache),
             state: of(state.next_multiple_of(PAGE)),

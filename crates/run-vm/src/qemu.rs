@@ -130,6 +130,9 @@ pub(crate) fn run(machine: Machine, program: &Path) -> Result<Outcome, Error> {
     if machine.ram.at != RAM {
         return Err(Error::new("QEMU's RAM begins at 1 GiB"));
     }
+    if machine.cpu_numbers != abi::CPUS_BY_16 {
+        return Err(Error::new("QEMU's `virt` numbers its vCPUs by 16"));
+    }
     if machine.look.is_some() {
         return Err(Error::new("in QEMU, its own debugger looks at registers"));
     }

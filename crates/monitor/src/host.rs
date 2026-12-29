@@ -1587,7 +1587,7 @@ impl Monitor {
 
     fn hvc(&mut self, vcpu: &mut Vcpu, immediate: u16) -> Next {
         let (power, behind) = (system::power(), vcpu.cpu.pc.wrapping_add(4));
-        match psci::hvc(vcpu, immediate, power) {
+        match psci::hvc(vcpu, immediate, system::numbering(), power) {
             Call::Done => {}
             Call::Goto(pc) => return Next::Goto(pc),
             Call::Wake(cpu) => system::wake(cpu),
@@ -1621,7 +1621,7 @@ impl Monitor {
                 format_args!(
                     "the ARM system starts a CPU that it calls {cpu:#x}, and there is none: this machine has {}, and the last one is {:#x}",
                     power.len(),
-                    gic::affinity(power.len() - 1)
+                    system::numbering().affinity(power.len() - 1)
                 ),
             ),
             Call::NotOffered(function) => system::once(

@@ -59,6 +59,7 @@
 //! its numbers, and applies none of the workarounds that it has for faults of particular chips.
 
 use a64::{Need, SysReg};
+use gic::Numbering;
 use state::Vcpu;
 
 use crate::place::Place;
@@ -77,6 +78,8 @@ pub struct Identity {
     /// trap that drops a whole page, one with few of them is quicker, and whoever goes by 64 is right too.
     pub code_line: u32,
     pub absent: Absent,
+    /// What MPIDR_EL1 shows of each vCPU. The interrupt controller has the same.
+    pub numbering: Numbering,
     /// What the guest was shown before its machine was saved, if it goes on from there. It reads the same again, whatever there is here.
     pub before: Option<&'static Shown>,
 }
@@ -260,7 +263,7 @@ impl Identity {
         Some(match register {
             SysReg::MIDR_EL1 => self.midr,
             // Affinity 3 is not in the low half, but no vCPU has one.
-            SysReg::MPIDR_EL1 => 1 << 31 | u64::from(gic::affinity(number)),
+            SysReg::MPIDR_EL1 => 1 << 31 | u64::from(self.numbering.affinity(number)),
             SysReg::REVIDR_EL1 | SysReg::AIDR_EL1 => 0,
             SysReg::CTR_EL0 => CTR | u64::from(self.code_line.ilog2() - 2),
             SysReg::CLIDR_EL1 => CLIDR,
@@ -324,6 +327,7 @@ mod tests {
             lse2: false,
             cryptography: false,
         },
+        numbering: Numbering::By16,
         before: None,
     };
 
@@ -501,12 +505,21 @@ mod tests {
 
     #[test]
     fn a_vcpu_has_the_affinity_that_the_interrupt_controller_calls_it_by() {
-        let read = |number| IDENTITY.read(SysReg::MPIDR_EL1, number);
-        assert_eq!(read(0), Some(0x8000_0000));
-        assert_eq!(read(5), Some(0x8000_0005));
-        assert_eq!(read(18), Some(0x8000_0102));
-        // MPIDR_EL1 has affinity 3 elsewhere than `gic::affinity`.
-        assert!((0..gic::MAX_CPUS).all(|cpu| gic::affinity(cpu) < 1 << 24));
+        for (numbering, last) in [
+            (Numbering::By16, 0x8000_0102),
+            (Numbering::InARow, 0x8000_0012),
+        ] {
+            let identity = Identity {
+                numbering,
+                ..IDENTITY
+            };
+            let read = |number| identity.read(SysReg::MPIDR_EL1, number);
+            assert_eq!(read(0), Some(0x8000_0000));
+            assert_eq!(read(5), Some(0x8000_0005));
+            assert_eq!(read(18), Some(last));
+            // MPIDR_EL1 has affinity 3 elsewhere than the interrupt controller.
+            assert!((0..gic::MAX_CPUS).all(|cpu| numbering.affinity(cpu) < 1 << 24));
+        }
     }
 
     #[test]

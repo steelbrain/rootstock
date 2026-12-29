@@ -598,7 +598,7 @@ fn firmware(b: &mut Bench) {
                 b.run(at, &registers);
                 let mut long = copy(b.vcpu);
                 long.cpu.x = registers.map(|(_, value)| value);
-                let _ = psci::hvc(&mut long, 0, &[]);
+                let _ = psci::hvc(&mut long, 0, gic::Numbering::By16, &[]);
                 long.cpu.x[3] = equal.into();
                 assert_eq!(b.vcpu.cpu.x, long.cpu.x, "{function:#x}");
             }

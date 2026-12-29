@@ -10,7 +10,7 @@ use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use a64::SysReg;
 use el1::psci::Power;
 use el1::{Effect, Identity, Why, identity, timer};
-use gic::{Frame, Gic, Kicks, REDISTRIBUTOR_SIZE, Spi};
+use gic::{Frame, Gic, Kicks, Numbering, REDISTRIBUTOR_SIZE, Spi};
 use inplace::Register;
 use state::{Private, Vcpu};
 
@@ -131,6 +131,7 @@ pub(crate) fn make() {
                 lse2: start::boot().lse2 == 0,
                 cryptography: true,
             },
+            numbering: Numbering::By16,
             before: None,
         },
     });

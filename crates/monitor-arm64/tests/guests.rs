@@ -235,7 +235,7 @@ mod tests {
                     at: RAM.at + QEMUS,
                     len: RAM.len - QEMUS,
                 };
-                let system = linux.place(cpus, ram).unwrap();
+                let system = linux.place((cpus, abi::CPUS_BY_16), ram).unwrap();
                 let outcome = run(cpus, false, system, Duration::from_secs(120));
                 let name = format!("{}, vCPUs: {cpus}", kernel.display());
                 println!("{name}: off: {}, after {:?}", outcome.off, outcome.took);

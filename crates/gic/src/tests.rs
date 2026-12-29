@@ -5,7 +5,9 @@ use std::vec::Vec;
 
 use crate::atomic::AtomicU64;
 use crate::model::{Model, Op};
-use crate::{BadSize, Cpu, Frame, Gic, Kicks, REDISTRIBUTOR_SIZE, Refused, Signal, Spi, Why};
+use crate::{
+    BadSize, Cpu, Frame, Gic, Kicks, Numbering, REDISTRIBUTOR_SIZE, Refused, Signal, Spi, Why,
+};
 
 pub(crate) const DIST: Frame = Frame::Distributor;
 pub(crate) const REDIST: Frame = Frame::Redistributors;
@@ -405,6 +407,61 @@ fn an_sgi_reaches_its_list_of_vcpus_or_all_others() {
     );
 }
 
+/// All 64 have a number of their own in both, and a system finds the redistributor and the sender's word by it.
+#[test]
+fn vcpus_that_are_numbered_in_a_row_are_reached_by_ranges_of_16() {
+    let (cpus, spis) = memory(40, 32);
+    let gic = Gic::new(&cpus, &spis).unwrap().numbered(Numbering::InARow);
+    gic.start();
+    let sgi = |range: u64, list: u64| 1 << 24 | range << 44 | list;
+    assert_eq!(gic.msr(3, SGI1R, sgi(0, 0x8001)), Kicks(0x8001));
+    assert_eq!(gic.msr(3, SGI1R, sgi(1, 0x8001)), Kicks(0x8001_0000));
+    // Eight of the third sixteen are there.
+    assert_eq!(gic.msr(3, SGI1R, sgi(2, 0xffff)), Kicks(0xff << 32));
+    assert_eq!(gic.msr(3, SGI1R, sgi(4, 0xffff)), Kicks::NONE);
+    // Nobody has another Aff1.
+    assert_eq!(gic.msr(3, SGI1R, sgi(0, 1 << 16 | 0xffff)), Kicks::NONE);
+    assert_eq!(gic.mrs(16, IAR1), 1);
+    // The system is told that there are ranges, and by which number each vCPU goes.
+    assert_eq!(gic.read(DIST, 4, 4).unwrap() >> 26 & 1, 1);
+    assert_eq!(gic.mrs(0, CTLR) >> 18 & 1, 1);
+    let typer = |cpu: u32| gic.read(REDIST, cpu * REDISTRIBUTOR_SIZE + 8, 8);
+    assert_eq!(typer(16), Ok(0x10_0000_1000));
+    assert_eq!(typer(39), Ok(0x27_0000_2710));
+    // An interrupt goes to vCPU 17 by its number.
+    assert_eq!(gic.write(DIST, 0x6000 + 8 * 40, 8, 0x11), Ok(Kicks::NONE));
+    assert_eq!(gic.line(40, true), Kicks(1 << 17));
+}
+
+#[test]
+fn up_to_16_vcpus_are_the_same_machine_in_both_numberings() {
+    let [first, second] = [Numbering::By16, Numbering::InARow].map(|numbering| {
+        let (cpus, spis) = memory(16, 32);
+        let gic = Gic::new(&cpus, &spis).unwrap().numbered(numbering);
+        let typers = (0..16).map(|cpu| gic.read(REDIST, cpu * REDISTRIBUTOR_SIZE + 8, 8));
+        let shown: Vec<_> = typers.chain([gic.read(DIST, 4, 4)]).collect();
+        gic.start();
+        // What is no range selector there is not looked at.
+        let kicks = gic.msr(0, SGI1R, 1 << 24 | 1 << 44 | 0b1010);
+        (shown, gic.mrs(0, CTLR), kicks)
+    });
+    assert_eq!(first, second);
+    assert_eq!(first.2, Kicks(0b1010));
+}
+
+#[test]
+fn a_vcpu_is_found_by_its_affinity_and_by_no_other() {
+    for numbering in [Numbering::By16, Numbering::InARow] {
+        for cpu in 0..crate::MAX_CPUS {
+            let affinity = numbering.affinity(cpu);
+            assert_eq!(numbering.vcpu(affinity, crate::MAX_CPUS), Some(cpu));
+            assert_eq!(numbering.vcpu(affinity, cpu), None);
+        }
+    }
+    assert_eq!(Numbering::By16.vcpu(0x10, 64), None);
+    assert_eq!(Numbering::InARow.vcpu(0x100, 64), None);
+}
+
 #[test]
 fn a_started_vcpu_has_its_interface_as_after_a_reset() {
     started!(gic);
@@ -521,7 +578,7 @@ impl Random {
             }
             _ => {
                 let any = self.next();
-                let route = self.of(&[0, 1, 2, 1 << 31, 1 << 31, 0x100, 1 << 32, any]);
+                let route = self.of(&[0, 1, 2, 1 << 31, 1 << 31, 0x100, 0x11, 1 << 32, any]);
                 if intid < 32 {
                     (0x80 + word, 4, u64::MAX)
                 } else {
@@ -548,7 +605,15 @@ impl Random {
                 Op::Write(REDIST, waker, 4, self.of(&[0, 0, 0, 2]))
             }
             14..18 => {
-                let list = self.of(&[1 << cpu, any & 0xffff, 1 << 40, any & 0xff_ffff]);
+                let range = any >> 16 & 1;
+                let lists = [
+                    1 << cpu,
+                    any & 0xffff,
+                    1 << 40,
+                    any & 0xff_ffff,
+                    range << 44 | any & 0xffff,
+                ];
+                let list = self.of(&lists);
                 let register = self.of(&[SGI1R, SGI1R, SGI1R, SGI0R, ASGI1R]);
                 Op::Msr(cpu, register, u64::from(intid % 4) << 24 | list)
             }
@@ -608,11 +673,22 @@ struct Knows {
 }
 
 /// One random run. Returns the kicks, and those that found nothing new.
-fn compare(seed: u64, cpus: usize, spis: usize, steps: usize) -> (u64, u64) {
+fn compare(
+    seed: u64,
+    (cpus, numbering): (usize, Numbering),
+    spis: usize,
+    steps: usize,
+) -> (u64, u64) {
     let mut random = Random(seed);
     let (cpu_memory, spi_memory) = memory(cpus, spis);
-    let gic = Gic::new(&cpu_memory, &spi_memory).unwrap();
-    let mut model = Model::new(cpus, spis);
+    let gic = Gic::new(&cpu_memory, &spi_memory)
+        .unwrap()
+        .numbered(numbering);
+    let in_aff0 = match numbering {
+        Numbering::By16 => 16,
+        Numbering::InARow => 256,
+    };
+    let mut model = Model::new(cpus, spis, in_aff0);
     let mut knows = std::vec![Knows::default(); cpus];
     let (mut kicked, mut unneeded) = (0, 0);
     // As `Gic::start`, through the same door as everything else.
@@ -697,7 +773,8 @@ fn random_runs_equal_the_plain_model() {
             (18, 988, 100),
             (2, 0, 1000),
         ][seed % 6];
-        let (kicked, unneeded) = compare(seed as u64, cpus, spis, steps);
+        let numbering = [Numbering::By16, Numbering::InARow][seed / 6 % 2];
+        let (kicked, unneeded) = compare(seed as u64, (cpus, numbering), spis, steps);
         all = (all.0 + kicked, all.1 + unneeded);
     }
     // One write that changes several interrupts tells of each as it goes.
@@ -713,7 +790,7 @@ fn random_runs_equal_the_plain_model() {
 fn every_offset_equals_the_plain_model() {
     let (cpus, spis) = memory(2, 70);
     let gic = Gic::new(&cpus, &spis).unwrap();
-    let mut model = Model::new(2, 70);
+    let mut model = Model::new(2, 70, 16);
     let frames = [(DIST, 0, 0x1_0000), (REDIST, REDISTRIBUTOR_SIZE, 0x2_0000)];
     for (frame, base, end) in frames {
         for offset in base..base + end {

@@ -11,6 +11,7 @@
 use core::ops::RangeInclusive;
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::SeqCst};
 
+use gic::Numbering;
 use state::Vcpu;
 
 use crate::Trap;
@@ -224,8 +225,9 @@ impl Power {
     }
 }
 
-/// `HVC` with its immediate. `power` has one for each vCPU.
-pub fn hvc(vcpu: &mut Vcpu, immediate: u16, power: &[Power]) -> Call {
+/// `HVC` with its immediate. `power` has one for each vCPU, and the system knows them by this numbering.
+pub fn hvc(vcpu: &mut Vcpu, immediate: u16, numbering: Numbering, power: &[Power]) -> Call {
+    let number = |mpidr| number(mpidr, numbering, power.len());
     if !at_el1(vcpu) || immediate != 0 {
         let word = 0xd400_0002 | u32::from(immediate) << 5;
         return Call::Goto(raise(vcpu, Trap::Undefined(word)));
@@ -254,7 +256,7 @@ pub fn hvc(vcpu: &mut Vcpu, immediate: u16, power: &[Power]) -> Call {
             // Never seen: the vCPU starts anew.
             SUCCESS
         }
-        Some(CPU_ON) => match number(first, power.len()) {
+        Some(CPU_ON) => match number(first) {
             None => {
                 call = Call::NoCpu(first);
                 INVALID_PARAMETERS
@@ -269,7 +271,7 @@ pub fn hvc(vcpu: &mut Vcpu, immediate: u16, power: &[Power]) -> Call {
             },
         },
         // Of one vCPU, not of a group of them.
-        Some(AFFINITY_INFO) => match number(first, power.len()) {
+        Some(AFFINITY_INFO) => match number(first) {
             Some(cpu) if second == 0 => power[cpu].info(),
             _ => INVALID_PARAMETERS,
         },
@@ -332,7 +334,7 @@ pub fn hvc(vcpu: &mut Vcpu, immediate: u16, power: &[Power]) -> Call {
             call = Call::AwaitKick;
             SUCCESS
         }
-        _ if function == KICK => match number(first, power.len()) {
+        _ if function == KICK => match number(first) {
             Some(cpu) => {
                 call = Call::Kick(cpu);
                 SUCCESS
@@ -360,7 +362,8 @@ fn base(function: u32) -> Option<u32> {
 
 /// The vCPU that has this affinity, written as in MPIDR_EL1. The bits there that are no affinity don't
 /// count.
-fn number(mpidr: u64, cpus: usize) -> Option<usize> {
-    let affinity = mpidr & 0xff_00ff_ffff;
-    (0..cpus).find(|&cpu| u64::from(gic::affinity(cpu)) == affinity)
+fn number(mpidr: u64, numbering: Numbering, cpus: usize) -> Option<usize> {
+    // Affinity 3 is in the upper half, and no vCPU has one.
+    let affinity = u32::try_from(mpidr & 0xff_00ff_ffff).ok()?;
+    numbering.vcpu(affinity, cpus)
 }

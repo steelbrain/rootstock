@@ -101,7 +101,9 @@ pub fn quick(
         }
         SysReg::ICC_EOIR0_EL1 if masked => gic.end(number, 0, value),
         SysReg::ICC_EOIR1_EL1 if masked => gic.end(number, 1, value),
-        SysReg::ICC_SGI1R_EL1 if masked || gic::receivers(number, value) >> number & 1 == 0 => {
+        SysReg::ICC_SGI1R_EL1
+            if masked || gic.numbering().receivers(number, value) >> number & 1 == 0 =>
+        {
             gic.send(number, value, true)
         }
         _ => return None,

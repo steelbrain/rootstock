@@ -27,6 +27,8 @@ const HANGS: Duration = Duration::from_secs(300);
 /// What to run. [`Machine::new`] has a default for all but the monitor.
 pub struct Machine<'a> {
     pub cpus: u32,
+    /// How the ARM system numbers them, as `Boot` has it.
+    pub cpu_numbers: u32,
     /// The monitor gets a vCPU of its own beside those, of which the ARM machine isn't told, if this process may use a hardware thread
     /// more than they are.
     pub own_cpu: bool,
@@ -401,6 +403,7 @@ impl<'a> Machine<'a> {
     pub fn new(monitor: Vec<u8>) -> Machine<'a> {
         Machine {
             cpus: 1,
+            cpu_numbers: abi::CPUS_BY_16,
             own_cpu: true,
             heap: 64 * MIB,
             cache: 64 * MIB,
@@ -462,6 +465,7 @@ impl<'a> Machine<'a> {
         };
         let boot = Boot {
             cpus: self.cpus,
+            cpu_numbers: self.cpu_numbers,
             heap: of(self.heap),
             cache: of(self.cache),
             ram: self.ram,

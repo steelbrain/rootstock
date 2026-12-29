@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use std::vec::Vec;
 
 use a64::{SysOp, SysReg};
-use gic::{Cpu as GicCpu, Frame, Gic, Kicks, Spi};
+use gic::{Cpu as GicCpu, Frame, Gic, Kicks, Numbering, Spi};
 use mmu::Regime;
 use state::Vcpu;
 use unit::Ctx;
@@ -30,6 +30,7 @@ const IDENTITY: Identity = Identity {
         lse2: false,
         cryptography: false,
     },
+    numbering: Numbering::By16,
     before: None,
 };
 const VECTORS: u64 = 0xffff_8000_0010_0000;
@@ -1771,7 +1772,7 @@ const INVALID: u64 = -2i64 as u64;
 
 fn call(fixture: &mut Fixture, power: &[Power], x: [u64; 4]) -> (Call, u64) {
     fixture.vcpu.cpu.x[..4].copy_from_slice(&x);
-    let call = hvc(&mut fixture.vcpu, 0, power);
+    let call = hvc(&mut fixture.vcpu, 0, Numbering::By16, power);
     assert_eq!(fixture.vcpu.cpu.x[1..4], x[1..]);
     (call, fixture.vcpu.cpu.x[0])
 }
@@ -1802,6 +1803,26 @@ fn a_vcpu_is_switched_on_once_and_off_again() {
     let on = [0x8400_0003, 7 << 32 | 1, entry, 9 << 32 | 8];
     assert_eq!(call(&mut fixture, &power, on), (Call::Wake(1), 0));
     assert_eq!(power[1].orders(), Some((entry, 8)));
+}
+
+/// macOS goes by a description that numbers its CPUs in a row, and stops for good if one of them doesn't start.
+#[test]
+fn a_vcpu_over_16_starts_by_the_number_that_its_machine_gives_it() {
+    let mut fixture = Fixture::new();
+    for (numbering, right, wrong) in [
+        (Numbering::By16, 0x101, 0x11),
+        (Numbering::InARow, 0x11, 0x101),
+    ] {
+        let power = [const { Power::new(false) }; 18];
+        let mut on = |cpu| {
+            fixture.vcpu.cpu.x[..4].copy_from_slice(&[0xc400_0003, cpu, 0x1000, 7]);
+            let call = hvc(&mut fixture.vcpu, 0, numbering, &power);
+            (call, fixture.vcpu.cpu.x[0])
+        };
+        assert_eq!(on(wrong), (Call::NoCpu(wrong), INVALID));
+        assert_eq!(on(right), (Call::Wake(17), 0));
+        assert_eq!(power[17].orders(), Some((0x1000, 7)));
+    }
 }
 
 /// On two real CPUs, if the host has them: one gives orders while the other looks for them all the time.
@@ -1889,7 +1910,7 @@ fn psci_refuses_what_does_not_exist() {
 fn a_kernel_that_asks_for_a_hypervisors_service_finds_the_two_calls_for_locks() {
     let mut fixture = Fixture::new();
     fixture.vcpu.cpu.x[..4].copy_from_slice(&[0x8300_ff01, 0, 0, 0]);
-    assert_eq!(hvc(&mut fixture.vcpu, 0, &[]), Call::Done);
+    assert_eq!(hvc(&mut fixture.vcpu, 0, Numbering::By16, &[]), Call::Done);
     // Its name, whose bytes the kernel reads from the last one to the first.
     let name = fixture.vcpu.cpu.x[..4].iter().rev();
     let name: Vec<u8> = name.flat_map(|x| (*x as u32).to_be_bytes()).collect();
@@ -1930,7 +1951,7 @@ fn a_kernel_may_set_the_keys_of_signatures() {
     }
     // The one that asks for keys.
     fixture.vcpu.cpu.x[..5].copy_from_slice(&[0xc100_0001, 1, 2, 3, 4]);
-    assert_eq!(hvc(&mut fixture.vcpu, 0, &[]), Call::Done);
+    assert_eq!(hvc(&mut fixture.vcpu, 0, Numbering::By16, &[]), Call::Done);
     assert_eq!(fixture.vcpu.cpu.x[..5], [0, 0, 0, 0, 4]);
     for number in [7, 0xff] {
         let function = 0xc100_0000 | number;
@@ -1990,12 +2011,18 @@ fn a_program_and_another_immediate_get_an_undefined_instruction() {
     let mut fixture = Fixture::new();
     fixture.vcpu.cpu.pc = 0x3000;
     let undefined = Call::Goto(VECTORS + 0x200);
-    assert_eq!(hvc(&mut fixture.vcpu, 1, &[Power::new(true)]), undefined);
+    assert_eq!(
+        hvc(&mut fixture.vcpu, 1, Numbering::By16, &[Power::new(true)]),
+        undefined
+    );
     assert_eq!(fixture.syndrome(), (0, 0));
     assert_eq!(fixture.get(SysReg::ELR_EL1), 0x3000);
     fixture.drop_to_el0(0x1000, 0);
     let undefined = Call::Goto(VECTORS + 0x400);
-    assert_eq!(hvc(&mut fixture.vcpu, 0, &[Power::new(true)]), undefined);
+    assert_eq!(
+        hvc(&mut fixture.vcpu, 0, Numbering::By16, &[Power::new(true)]),
+        undefined
+    );
 }
 
 #[test]

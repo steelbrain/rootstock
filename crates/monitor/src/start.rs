@@ -96,7 +96,7 @@ global_asm!(
     crash = const abi::Call::Crash as u32,
     stack = sym STACK,
     version = const abi::VERSION,
-    own = const own::WANTED | abi::FINDS_KVM | abi::LOOKS | abi::COUNTS,
+    own = const own::WANTED | abi::FINDS_KVM | abi::LOOKS | abi::NUMBERS_CPUS | abi::COUNTS,
     stack_size = const STACK_SIZE,
     first = sym first,
     tables = sym TABLES,
@@ -240,6 +240,12 @@ fn check(b: &Boot) {
         log::crash(format_args!(
             "{} vCPUs and {} of our own",
             b.cpus, b.own_cpus
+        ));
+    }
+    if !matches!(b.cpu_numbers, abi::CPUS_BY_16 | abi::CPUS_IN_A_ROW) {
+        log::crash(format_args!(
+            "the vCPUs are to be numbered in the way {}, which this monitor doesn't know",
+            b.cpu_numbers
         ));
     }
     let size = &raw const END as u64 - image();

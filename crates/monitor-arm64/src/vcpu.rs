@@ -5,6 +5,7 @@ use core::sync::atomic::{AtomicU64, Ordering::*, fence};
 use a64::{BarrierOp, ExcOp, HintOp, Inst, Reg, SysOp, decode};
 use el1::psci::{self, Call};
 use el1::{Effect, Trap};
+use gic::Numbering;
 use inplace::{
     Fate, Guest, Kernel, OTHER, Place, Restore, Tags, Thread, Way, load_through, save, vet,
 };
@@ -968,7 +969,7 @@ impl Runner {
     fn hvc(&mut self, immediate: u16) {
         const SYSTEM_RESET: u64 = 0x8400_0009;
         let power = system::power();
-        match psci::hvc(&mut self.vcpu, immediate, power) {
+        match psci::hvc(&mut self.vcpu, immediate, Numbering::By16, power) {
             Call::Done => {}
             Call::Goto(_) => return,
             Call::Wake(cpu) => system::wake(cpu),
@@ -989,7 +990,7 @@ impl Runner {
                 format_args!(
                     "the ARM system starts a CPU that it calls {cpu:#x}, and there is none: this machine has {}, and the last one is {:#x}",
                     power.len(),
-                    gic::affinity(power.len() - 1)
+                    Numbering::By16.affinity(power.len() - 1)
                 ),
             ),
             Call::NotOffered(function) => system::once(

@@ -1665,6 +1665,156 @@ mod tests {
         );
     }
 
+    /// Each vCPU looks whether MPIDR_EL1 and its redistributor have the number that its machine is to give it, and wakes the next one by an SGI, the last one
+    /// the first. All are started by their numbers. The guest resets the machine if something isn't so.
+    fn ring(cpus: u32, guest: u32, numbers: u32) -> Outcome {
+        let program = [
+            0x9240_1c14_u32, // start: and x20, x0, #0xff
+            0xd348_3c15,     // ubfx x21, x0, #8, #8
+            0xd350_5c16,     // ubfx x22, x0, #16, #8
+            0xd360_fc17,     // lsr x23, x0, #32
+            0x2a00_03f8,     // mov w24, w0
+            0x1000_0a7a,     // adr x26, end
+            0xaa17_03e1,     // mov x1, x23
+            0x9400_0041,     // bl aff
+            0xd538_00a3,     // mrs x3, mpidr_el1
+            0x9240_5c63,     // and x3, x3, #0xffffff
+            0xeb02_007f,     // cmp x3, x2
+            0x5400_0741,     // b.ne fail
+            0xb500_0097,     // cbnz x23, 1f
+            0xd2a1_0004,     // mov x4, #0x8000000
+            0x5280_0245,     // mov w5, #0x12
+            0xb900_0085,     // str w5, [x4]
+            0xd2a1_0144,     // 1: mov x4, #0x80a0000
+            0x8b17_4484,     // add x4, x4, x23, lsl #17
+            0xb940_0c85,     // ldr w5, [x4, #12]
+            0xeb02_00bf,     // cmp x5, x2
+            0x5400_0621,     // b.ne fail
+            0xb900_149f,     // str wzr, [x4, #0x14]
+            0x9140_4084,     // add x4, x4, #0x10, lsl #12
+            0x1280_0005,     // mov w5, #-1
+            0xb900_8085,     // str w5, [x4, #0x80]
+            0x5280_0045,     // mov w5, #2
+            0xb901_0085,     // str w5, [x4, #0x100]
+            0xd280_1fe5,     // mov x5, #0xff
+            0xd518_4605,     // msr icc_pmr_el1, x5
+            0xd280_0025,     // mov x5, #1
+            0xd518_cce5,     // msr icc_igrpen1_el1, x5
+            0xd503_3fdf,     // isb
+            0xb837_7b45,     // str w5, [x26, x23, lsl #2]
+            0xb400_0197,     // cbz x23, first
+            0xd503_207f,     // 2: wfi
+            0xd538_cc05,     // mrs x5, icc_iar1_el1
+            0xf100_04bf,     // cmp x5, #1
+            0x54ff_ffa1,     // b.ne 2b
+            0xd518_cc25,     // msr icc_eoir1_el1, x5
+            0x9100_06e1,     // add x1, x23, #1
+            0xeb14_003f,     // cmp x1, x20
+            0x9a81_03e1,     // csel x1, xzr, x1, eq
+            0x9400_0023,     // bl sgi
+            0xd503_207f,     // 3: wfi
+            0x17ff_ffff,     // b 3b
+            0xd280_0039,     // first: mov x25, #1
+            0xaa19_03e1,     // 4: mov x1, x25
+            0x9400_0019,     // bl aff
+            0xaa02_03e1,     // mov x1, x2
+            0xd2b8_8000,     // mov x0, #0xc4000000
+            0x9100_0c00,     // add x0, x0, #3
+            0x10ff_f9a2,     // adr x2, start
+            0xaa19_8303,     // orr x3, x24, x25, lsl #32
+            0xd400_0002,     // hvc #0
+            0xb500_01e0,     // cbnz x0, fail
+            0xb879_7b45,     // 5: ldr w5, [x26, x25, lsl #2]
+            0x34ff_ffe5,     // cbz w5, 5b
+            0x9100_0739,     // add x25, x25, #1
+            0xeb14_033f,     // cmp x25, x20
+            0x54ff_fe61,     // b.ne 4b
+            0xd280_0021,     // mov x1, #1
+            0x9400_0010,     // bl sgi
+            0xd503_207f,     // 6: wfi
+            0xd538_cc05,     // mrs x5, icc_iar1_el1
+            0xf100_04bf,     // cmp x5, #1
+            0x54ff_ffa1,     // b.ne 6b
+            0xd2b0_8000,     // mov x0, #0x84000000
+            0x9100_2000,     // add x0, x0, #8
+            0xd400_0002,     // hvc #0
+            0xd2b0_8000,     // fail: mov x0, #0x84000000
+            0x9100_2400,     // add x0, x0, #9
+            0xd400_0002,     // hvc #0
+            0xd344_fc26,     // aff: lsr x6, x1, #4
+            0x9ad5_20c6,     // lsl x6, x6, x21
+            0x9240_0c22,     // and x2, x1, #15
+            0xaa06_0042,     // orr x2, x2, x6
+            0xd65f_03c0,     // ret
+            0xd344_fc26,     // sgi: lsr x6, x1, #4
+            0x9ad6_20c6,     // lsl x6, x6, x22
+            0x9240_0c27,     // and x7, x1, #15
+            0xd280_0028,     // mov x8, #1
+            0x9ac7_2108,     // lsl x8, x8, x7
+            0xaa06_0108,     // orr x8, x8, x6
+            0xb268_0108,     // orr x8, x8, #0x1000000
+            0xd503_3f9f,     // dsb sy
+            0xd518_cba8,     // msr icc_sgi1r_el1, x8
+            0xd503_3fdf,     // isb
+            0xd65f_03c0,     // ret
+        ];
+        // By what a number's upper part is shifted: in MPIDR_EL1, and in an SGI, whose list has the lower part.
+        let (affinity, sgi) = match guest {
+            abi::CPUS_IN_A_ROW => (4, 44),
+            _ => (8, 16),
+        };
+        let mut machine = Machine::new(flat(&file("ROOTSTOCK_MONITOR")).unwrap());
+        (machine.cpus, machine.cpu_numbers) = (cpus, numbers);
+        // Each vCPU keeps more than 2 MiB for itself, page tables included.
+        machine.heap = 256 << 20;
+        machine.own_cpu = false;
+        machine.arm_x0 = u64::from(cpus | affinity << 8 | sgi << 16);
+        let bytes = program.iter().flat_map(|word| word.to_le_bytes()).collect();
+        machine.load.push((machine.arm_entry, bytes));
+        machine.run().unwrap()
+    }
+
+    /// macOS numbers up to 32 vCPUs in a row, and other systems by 16.
+    #[test]
+    #[ignore = "needs /dev/kvm and the monitor: cargo xtask vm; not in QEMU: its `virt` numbers them by 16 alone"]
+    fn more_than_16_vcpus_are_started_and_reached_by_their_numbers() {
+        for numbers in [abi::CPUS_BY_16, abi::CPUS_IN_A_ROW] {
+            for cpus in [2, 16, 17, 18, 24, 32, 64] {
+                let outcome = ring(cpus, numbers, numbers);
+                assert_eq!(outcome.end, End::Off, "{cpus}, {numbers}: {}", outcome.log);
+                println!("{cpus} vCPUs, numbered {numbers}: {:?}", outcome.ran);
+            }
+        }
+    }
+
+    /// The guest is told nothing but "invalid parameters", and mostly gives up. A user then sees a machine that starts again and again.
+    #[test]
+    #[ignore = "needs /dev/kvm and the monitor: cargo xtask vm; not in QEMU: its `virt` numbers them by 16 alone"]
+    fn a_guest_that_numbers_its_vcpus_otherwise_is_told_of_in_the_log() {
+        for (guest, numbers, asked, last) in [
+            (abi::CPUS_IN_A_ROW, abi::CPUS_BY_16, "0x10", "0x101"),
+            (abi::CPUS_BY_16, abi::CPUS_IN_A_ROW, "0x100", "0x11"),
+        ] {
+            let outcome = ring(18, guest, numbers);
+            assert_eq!(outcome.end, End::Reset, "{}", outcome.log);
+            let line = format!(
+                "a CPU that it calls {asked}, and there is none: this machine has 18, and the last one is {last}"
+            );
+            assert!(outcome.log.contains(&line), "{}", outcome.log);
+            assert!(
+                outcome.log.contains("the ARM system resets the machine"),
+                "{}",
+                outcome.log
+            );
+        }
+        let refused = ring(2, abi::CPUS_BY_16, 7);
+        assert!(
+            refused.log.contains("numbered in the way 7"),
+            "{}",
+            refused.log
+        );
+    }
+
     /// Two vCPUs read the counter, each against what both have seen before. One does nothing else; the other sleeps for its timer 50
     /// times, for 0.96 s together, and then reads 2,000 times each: with one reading it could be half a microsecond ahead unseen. In the
     /// middle of that the host sleeps, and its own counter runs on by three minutes, or goes back by as many. The guest starts the machine

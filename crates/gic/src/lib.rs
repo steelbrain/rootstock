@@ -100,10 +100,61 @@ const SPURIOUS: u64 = 1023;
 /// 64 interrupts to a word, up to 1023.
 const WORDS: usize = 16;
 
-/// A vCPU's Aff3.Aff2.Aff1.Aff0, which its `MPIDR_EL1` has to show. An SGI reaches 16 values of Aff0.
-#[must_use]
-pub const fn affinity(cpu: usize) -> u32 {
-    ((cpu >> 4) << 8 | cpu & 15) as u32
+/// By which numbers the ARM system knows the vCPUs: what `MPIDR_EL1` shows, what an SGI and a route name, and by what `CPU_ON` calls them. It is the
+/// machine's, as its description says the same numbers to the system. For up to 16 vCPUs they are the same in both.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Numbering {
+    /// 16 in Aff0, then on in Aff1: vCPU 16 is 0x100. An SGI's list has 16 values of Aff0, so each vCPU is in one. Most machines have it so.
+    #[default]
+    By16,
+    /// All in Aff0: vCPU 16 is 0x10. An SGI for it says from which value on its list is, in the range selector.
+    InARow,
+}
+
+impl Numbering {
+    /// A vCPU's Aff3.Aff2.Aff1.Aff0.
+    #[must_use]
+    pub const fn affinity(self, cpu: usize) -> u32 {
+        match self {
+            Numbering::By16 => ((cpu >> 4) << 8 | cpu & 15) as u32,
+            Numbering::InARow => cpu as u32,
+        }
+    }
+
+    /// The vCPU that has this affinity, among so many.
+    #[must_use]
+    pub const fn vcpu(self, affinity: u32, cpus: usize) -> Option<usize> {
+        let cpu = match self {
+            Numbering::By16 => affinity >> 8 << 4 | affinity & 15,
+            Numbering::InARow => affinity,
+        } as usize;
+        if cpu < cpus && self.affinity(cpu) == affinity {
+            Some(cpu)
+        } else {
+            None
+        }
+    }
+
+    /// The vCPUs that vCPU `from` names in this value for `ICC_SGI1R_EL1` or one of its like, a bit each. Some may not be there.
+    #[must_use]
+    pub fn receivers(self, from: usize, value: u64) -> u64 {
+        if field(value, 40, 1) != 0 {
+            // All but the sender.
+            return !(1 << from);
+        }
+        let upper = field(value, 48, 8) << 16 | field(value, 32, 8) << 8 | field(value, 16, 8);
+        let list = u64::from(field(value, 0, 16));
+        let sixteen = match self {
+            // What stands in the range selector is of no account, as the registers say that there is none.
+            Numbering::By16 => upper,
+            Numbering::InARow if upper == 0 => field(value, 44, 4),
+            Numbering::InARow => return 0,
+        };
+        match sixteen {
+            0..4 => list << (16 * sixteen),
+            _ => 0,
+        }
+    }
 }
 
 /// The vCPUs that are to ask [`Gic::signal`], a bit each.
@@ -355,6 +406,7 @@ struct Lines {
 pub struct Gic<'a> {
     cpus: &'a [Cpu],
     spis: &'a [Spi],
+    numbering: Numbering,
     /// The groups that are on in `GICD_CTLR`, a bit each.
     distributed: AtomicU32,
     /// vCPUs whose redistributors are awake.
@@ -377,6 +429,7 @@ impl<'a> Gic<'a> {
         Ok(Gic {
             cpus,
             spis,
+            numbering: Numbering::By16,
             distributed: AtomicU32::new(0),
             awake: AtomicU64::new(0),
             enabled: [const { AtomicU64::new(0) }; 2],
@@ -387,6 +440,27 @@ impl<'a> Gic<'a> {
                 }
             }; WORDS],
         })
+    }
+
+    /// The same with vCPUs that are numbered so. Up to 16 are the same machine in both, which has no range selector: what stands there is of no
+    /// account.
+    #[must_use]
+    pub const fn numbered(mut self, numbering: Numbering) -> Gic<'a> {
+        self.numbering = match numbering {
+            Numbering::InARow if self.cpus.len() > 16 => numbering,
+            _ => Numbering::By16,
+        };
+        self
+    }
+
+    #[must_use]
+    pub const fn numbering(&self) -> Numbering {
+        self.numbering
+    }
+
+    /// Whether some Aff0 is over 15, so that an SGI needs the range selector.
+    fn has_ranges(&self) -> bool {
+        self.numbering == Numbering::InARow
     }
 
     /// What `cpu` is signalled now, for this vCPU itself to ask. The crate's docs say when.
@@ -531,9 +605,7 @@ impl Gic<'_> {
             let from_first = part.rotate_right(first as u32);
             return (part != 0).then(|| (first + from_first.trailing_zeros() as usize) % 64);
         }
-        let route = state.affinity();
-        let cpu = (route >> 8 << 4 | route & 15) as usize;
-        (cpu < self.cpus.len() && affinity(cpu) == route).then_some(cpu)
+        self.numbering.vcpu(state.affinity(), self.cpus.len())
     }
 
     /// The state of an interrupt that waits for `cpu`.
@@ -713,15 +785,16 @@ impl Gic<'_> {
             }
             Kind::DistributorType => {
                 // Affinity 3 may be other than 0 and interrupt numbers have 10 bits.
-                u64::from(1 << 24 | 9 << 19 | (self.intids() / 32 - 1))
+                let ranges = u32::from(self.has_ranges()) << 26;
+                u64::from(ranges | 1 << 24 | 9 << 19 | (self.intids() / 32 - 1))
             }
             // Arm's JEP106 code, as we have none, and product 0, which it does not use.
             Kind::Implementer => 0x43b,
             Kind::Identity => identity(owner, at),
             Kind::RedistributorType => {
                 let last = cpu + 1 == self.cpus.len();
-                let value =
-                    u64::from(affinity(cpu)) << 32 | (cpu as u64) << 8 | u64::from(last) << 4;
+                let affinity = self.numbering.affinity(cpu);
+                let value = u64::from(affinity) << 32 | (cpu as u64) << 8 | u64::from(last) << 4;
                 part(value, at, size)
             }
             Kind::Waker => {
@@ -988,7 +1061,10 @@ impl Gic<'_> {
             AP0R0 => own.active().of(0).into(),
             AP1R0 => own.active().of(1).into(),
             // Affinity 3 may be other than 0; 16 bits of interrupt number.
-            CTLR => u64::from(1 << 15 | (PRIORITY_BITS - 1) << 8 | own.control().mode()),
+            CTLR => {
+                let ranges = u32::from(self.has_ranges()) << 18;
+                u64::from(ranges | 1 << 15 | (PRIORITY_BITS - 1) << 8 | own.control().mode())
+            }
             // The system registers are always on, and there is no bypass.
             SRE => 0b111,
             IGRPEN0 => self.enabled[0].load(SeqCst) >> cpu & 1,
@@ -1123,7 +1199,9 @@ impl Gic<'_> {
     pub fn send(&self, from: usize, value: u64, group1: bool) -> Kicks {
         let intid = field(value, 24, 4);
         let mut kicks = Kicks::NONE;
-        for cpu in bits(receivers(from, value)).take_while(|cpu| *cpu < self.cpus.len()) {
+        for cpu in
+            bits(self.numbering.receivers(from, value)).take_while(|cpu| *cpu < self.cpus.len())
+        {
             kicks |= self.change(Id::Private { cpu, intid }, |state| {
                 if group1 || state.group() == 0 {
                     state.with(LATCH, true)
@@ -1138,20 +1216,6 @@ impl Gic<'_> {
 
 fn field(value: u64, at: u32, bits: u32) -> u32 {
     (value >> at) as u32 & ((1 << bits) - 1)
-}
-
-/// The vCPUs that vCPU `from` names in this value for `ICC_SGI1R_EL1` or one of its like, a bit each. Some may not be there.
-#[must_use]
-pub fn receivers(from: usize, value: u64) -> u64 {
-    if field(value, 40, 1) != 0 {
-        // All but the sender.
-        return !(1 << from);
-    }
-    let cluster = field(value, 48, 8) << 16 | field(value, 32, 8) << 8 | field(value, 16, 8);
-    match cluster {
-        0..4 => u64::from(field(value, 0, 16)) << (16 * cluster),
-        _ => 0,
-    }
 }
 
 /// The name of a system register that is not here, or not in this direction.

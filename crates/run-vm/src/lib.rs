@@ -67,7 +67,7 @@ pub use machine::{Saved, Wide};
 /// The device tree that a kernel gets in this machine, without first programs or random bytes.
 #[must_use]
 pub fn device_tree(cpus: u32, ram: abi::Span, command_line: &str) -> Vec<u8> {
-    tree::of_machine(cpus, ram, command_line, None, &[])
+    tree::of_machine((cpus, abi::CPUS_BY_16), ram, command_line, None, &[])
 }
 
 /// What was attempted, and why it failed.

@@ -53,6 +53,7 @@ fn identity() -> Identity {
         midr: identity::MIDR,
         code_line: 64,
         absent: Absent::default(),
+        numbering: gic::Numbering::By16,
         before: None,
     }
 }

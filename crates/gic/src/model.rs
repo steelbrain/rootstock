@@ -57,6 +57,8 @@ struct Pe {
 }
 
 pub(crate) struct Model {
+    /// How many PEs differ in Aff0 alone.
+    in_aff0: usize,
     enable_group: [bool; 2],
     pes: Vec<Pe>,
     spis: Vec<Interrupt>,
@@ -79,7 +81,7 @@ pub(crate) enum Op {
 const INTID_SPURIOUS: u32 = 1023;
 
 impl Model {
-    pub(crate) fn new(cpus: usize, spis: usize) -> Model {
+    pub(crate) fn new(cpus: usize, spis: usize, in_aff0: usize) -> Model {
         let own: Vec<_> = (0..32).map(|n| Interrupt::new(n < 16)).collect();
         let pe = || Pe {
             own: own.clone(),
@@ -92,6 +94,7 @@ impl Model {
             ap: [0; 2],
         };
         Model {
+            in_aff0,
             enable_group: [false; 2],
             pes: (0..cpus).map(|_| pe()).collect(),
             spis: vec![Interrupt::new(false); spis],
@@ -161,8 +164,14 @@ impl Model {
     }
 
     /// Aff3 to Aff0.
-    fn affinity(cpu: usize) -> [u8; 4] {
-        [0, 0, (cpu / 16) as u8, (cpu % 16) as u8]
+    fn affinity(&self, cpu: usize) -> [u8; 4] {
+        let [aff1, aff0] = [cpu / self.in_aff0, cpu % self.in_aff0];
+        [0, 0, aff1 as u8, aff0 as u8]
+    }
+
+    /// GICD_TYPER.RSS and ICC_CTLR_EL1.RSS: "targeted SGIs with affinity level 0 values of 0 - 255 are supported".
+    fn rss(&self) -> bool {
+        (0..self.pes.len()).any(|cpu| self.affinity(cpu)[3] > 15)
     }
 
     /// Section 2.3.2.
@@ -180,7 +189,7 @@ impl Model {
             return true;
         }
         if !interrupt.routing_mode {
-            return interrupt.affinity == Model::affinity(cpu);
+            return interrupt.affinity == self.affinity(cpu);
         }
         let cpus = self.pes.len();
         (0..cpus)
@@ -305,8 +314,12 @@ impl Model {
             [0, 12, 9, 0] => pe.ap[1].into(),
             [0, 12, 11, 3] => self.running_priority(cpu).into(),
             [0, 12, 12, 4] => {
-                // A3V, PRIbits = 4, EOImode, CBPR
-                0x8000 + 0x400 + 2 * u64::from(pe.eoi_mode) + u64::from(pe.cbpr)
+                // RSS, A3V, PRIbits = 4, EOImode, CBPR
+                0x4_0000 * u64::from(self.rss())
+                    + 0x8000
+                    + 0x400
+                    + 2 * u64::from(pe.eoi_mode)
+                    + u64::from(pe.cbpr)
             }
             [0, 12, 12, 5] => 7,
             [0, 12, 12, 6] => pe.igrpen[0].into(),
@@ -350,11 +363,12 @@ impl Model {
         let intid = (value >> 24 & 15) as usize;
         let to_others = value >> 40 & 1 == 1;
         for cpu in 0..self.pes.len() {
-            let [aff3, aff2, aff1, aff0] = Model::affinity(cpu);
+            let [aff3, aff2, aff1, aff0] = self.affinity(cpu);
             let listed = value >> 48 & 0xff == u64::from(aff3)
                 && value >> 32 & 0xff == u64::from(aff2)
                 && value >> 16 & 0xff == u64::from(aff1)
-                && value >> aff0 & 1 == 1;
+                && (!self.rss() || value >> 44 & 15 == u64::from(aff0 / 16))
+                && value >> (aff0 % 16) & 1 == 1;
             let sgi = &mut self.pes[cpu].own[intid];
             if (if to_others { cpu != from } else { listed }) && (both || sgi.group == 0) {
                 sgi.set_pending = true;
@@ -474,7 +488,7 @@ impl Model {
                 let [zero, one] = self.enable_group.map(u64::from);
                 0x50 + 2 * one + zero
             }
-            (None, 4) => 0x0148_0000 + lines,
+            (None, 4) => 0x0400_0000 * u64::from(self.rss()) + 0x0148_0000 + lines,
             (None, 8) | (Some(_), 4) => 0x43b,
             (None, 0xc | 0x10) | (Some(_), 0 | 0x10) => 0,
             (Some(pe), 8) => {
@@ -482,7 +496,7 @@ impl Model {
                 (pe as u64) * 0x100 + last * 0x10
             }
             (Some(pe), 0xc) => {
-                let [_, _, aff1, aff0] = Model::affinity(pe);
+                let [_, _, aff1, aff0] = self.affinity(pe);
                 u64::from(aff1) * 0x100 + u64::from(aff0)
             }
             (Some(pe), 0x14) => {

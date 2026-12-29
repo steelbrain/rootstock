@@ -15,7 +15,7 @@ use core::sync::atomic::{
 use a64::SysReg;
 use el1::psci::Power;
 use el1::{Effect, Identity, Place, Shown, Why, identity, timer};
-use gic::{Frame, Gic, Kicks, MAX_CPUS, MAX_SPIS, REDISTRIBUTOR_SIZE, Spi};
+use gic::{Frame, Gic, Kicks, MAX_CPUS, MAX_SPIS, Numbering, REDISTRIBUTOR_SIZE, Spi};
 use runtime::Next;
 use state::Vcpu;
 
@@ -44,6 +44,14 @@ pub(crate) fn spis() -> usize {
     (start::boot().spis as usize).min(MAX_SPIS)
 }
 
+/// By which numbers the ARM system knows the vCPUs. `start` has seen that it is one of the two.
+pub(crate) fn numbering() -> Numbering {
+    match start::boot().cpu_numbers {
+        abi::CPUS_IN_A_ROW => Numbering::InARow,
+        _ => Numbering::By16,
+    }
+}
+
 /// What the CPUs say about themselves, in a machine that starts anew.
 pub(crate) fn own_identity() -> Identity {
     let boot = start::boot();
@@ -53,6 +61,7 @@ pub(crate) fn own_identity() -> Identity {
         midr: identity::MIDR,
         code_line: 64,
         absent: identity::Absent::default(),
+        numbering: numbering(),
         before: None,
     }
 }
@@ -66,7 +75,8 @@ pub(crate) fn identity() -> &'static Identity {
 pub(crate) fn make(before: Option<&'static Shown>) {
     let boot = start::boot();
     let gic = Gic::new(&CPUS[..boot.cpus as usize], &SPIS[..spis()])
-        .unwrap_or_else(|bad| log::crash(format_args!("{bad}")));
+        .unwrap_or_else(|bad| log::crash(format_args!("{bad}")))
+        .numbered(numbering());
     SHARED.set(Shared {
         gic,
         identity: Identity {
