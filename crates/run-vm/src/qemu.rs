@@ -157,9 +157,10 @@ pub(crate) fn run(machine: Machine, program: &Path) -> Result<Outcome, Error> {
     if machine.keeps_out.is_some() || machine.host_sleeps.is_some() {
         return Err(Error::new("nothing holds a machine up in QEMU"));
     }
-    if machine.forgets.is_some() || machine.small_pages || !machine.count.is_empty() {
+    let has_own_disk = machine.forgets.is_some() || machine.disk_takes.is_some();
+    if has_own_disk || machine.small_pages || !machine.count.is_empty() {
         return Err(Error::new(
-            "QEMU says nothing of its memory, nor of events of the CPU",
+            "QEMU says nothing of its memory, nor of events of the CPU, and reads its files itself",
         ));
     }
     let directory = Directory::new()?;

@@ -377,6 +377,31 @@ mod tests {
         start();
     }
 
+    /// However long the disk takes, a vCPU is out of the guest for one question at a time, and hears its interrupts between two. Here each read takes
+    /// half a second, and nobody has any page in memory.
+    #[test]
+    #[ignore = "needs /dev/kvm, the monitor and the ARM programs: cargo xtask vm; not in QEMU: it reads its files itself"]
+    fn a_disk_that_takes_half_a_second_for_each_read_leaves_no_vcpu_deaf_for_as_long() {
+        let monitor = flat(&file("ROOTSTOCK_MONITOR")).unwrap();
+        let (_file, path) = in_memory();
+        kept(&monitor, &path, |_| ());
+        let takes = Duration::from_millis(500);
+        let slow = |machine: &mut Machine<'_>| machine.disk_takes = Some(takes);
+        let (_, log) = kept_told(&monitor, &path, slow);
+        let deaf = log
+            .split_once("the longest that a vCPU heard nothing: ")
+            .and_then(|(_, kinds)| kinds.split_once(" for the translation file"));
+        let deaf: u64 = deaf
+            .and_then(|(kinds, _)| kinds.rsplit(' ').next()?.parse().ok())
+            .expect("the monitor says it");
+        println!("{deaf} us at the most for the translation file");
+        assert!(
+            log.contains("one read of the translation file took"),
+            "{log}"
+        );
+        assert!(Duration::from_micros(deaf) < takes / 2, "{log}");
+    }
+
     /// A file goes by what makes its units, and by nothing else of the monitor: its text and its addresses are others here, and
     /// what it has is good for both. What another translator made, or this one for a CPU with other instructions or for macOS's
     /// machine and its register plan, is not taken, and is still there for those.

@@ -167,6 +167,8 @@ pub struct Machine<'a> {
     /// The host has no memory to spare: so often it gives up all that it has of the file, and reads it from the disk again when somebody
     /// asks for it.
     pub forgets: Option<Duration>,
+    /// The host has nothing of the file in memory, and its disk takes so much longer for each read.
+    pub disk_takes: Option<Duration>,
     /// What each vCPU counts of itself for [`Control::counts`]: events of the CPU by AMD's numbers, the unit's mask in
     /// bits 8 to 15 and what is above 255 of the number from bit 32 on. Bit 16 is for one that counts in ring 3 alone, where
     /// ARM's code runs, and bit 17 for ring 0, the monitor's. A guest has five counters at least.
@@ -828,6 +830,7 @@ impl<'a> Machine<'a> {
             store: None,
             store_len: 1 << 30,
             forgets: None,
+            disk_takes: None,
             count: Vec::new(),
             without_sha: false,
             without_avx512: false,
@@ -1093,7 +1096,7 @@ impl<'a> Machine<'a> {
             shows,
         };
         let store = store
-            .map(|(file, len)| Stored::new(file, len))
+            .map(|(file, len)| Stored::new(file, len, self.disk_takes))
             .transpose()?;
         if let Some(store) = &store {
             store.rung_by(&vm)?;

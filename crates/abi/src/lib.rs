@@ -471,8 +471,8 @@ pub enum Call {
     Refused = 9,
     /// The thread that runs this vCPU is to do the reads at some of the places at `Shared::reads_at` before it goes on: those from the one in bits
     /// 8 to 15 of what is written to the port on, and as many as bits 16 to 23 say. It never waits for a disk, nor for a lock that somebody may
-    /// hold who does. So it asks the host first what that has in its memory, without what is still on its way there (`mincore` or
-    /// `RWF_NOWAIT` on Linux, not `cachestat`).
+    /// hold who does, or who has no CPU just now. So it asks the host first what that has in its memory, without what is still on its way there
+    /// (docs/interfaces.md, section 8, says which of Linux's calls wait for what).
     Read = 10,
     /// The machine can go on from [`Boot::state`], for which [`Boot::looks_only`] has asked. It does not return.
     Fits = 11,

@@ -7,7 +7,7 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::FileExt;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
-use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
 use abi::{Call, Do, ITEMS, Item};
@@ -60,6 +60,15 @@ fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
     of.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The same for a vCPU's thread, which waits for nobody: whoever has it may have lost its CPU, and an answer that is late costs less.
+fn lock_now<T>(of: &Mutex<T>) -> Option<MutexGuard<'_, T>> {
+    match of.try_lock() {
+        Ok(has) => Some(has),
+        Err(TryLockError::Poisoned(has)) => Some(has.into_inner()),
+        Err(TryLockError::WouldBlock) => None,
+    }
+}
+
 /// What `Item::done` says.
 const DONE: u32 = 1;
 const FAILED: u32 = 2;
@@ -108,6 +117,8 @@ pub(crate) struct Stored {
     more: Condvar,
     /// The microseconds of the longest read from the disk.
     longest: AtomicU64,
+    /// The host has nothing in memory, and a read from the disk takes so much longer.
+    takes: Option<Duration>,
 }
 
 #[derive(Default)]
@@ -157,7 +168,7 @@ impl Disk {
 }
 
 impl Stored {
-    pub(crate) fn new(file: File, len: u64) -> Result<Stored, Error> {
+    pub(crate) fn new(file: File, len: u64, takes: Option<Duration>) -> Result<Stored, Error> {
         // Else what a vCPU copies from the host's memory has the host read on behind it, in the vCPU's thread, which some file systems let
         // wait for the disk. The store itself says what is to be read ahead. If it fails the reads are as they were.
         // SAFETY: it touches no memory.
@@ -170,6 +181,7 @@ impl Stored {
             disk: Mutex::default(),
             more: Condvar::new(),
             longest: AtomicU64::new(0),
+            takes,
         })
     }
 
@@ -270,15 +282,16 @@ impl Stored {
         })
     }
 
-    /// Copies what the host has in memory, and leaves the rest to a thread that may wait.
+    /// Copies what the host has in memory, and leaves the rest to a thread that may wait, for the disk or for a lock.
     fn copy(&self, low: &Memory, item: &Item) -> u32 {
         let (at, len) = (item.to, item.len);
         if !self.has(item) || !(1..=LONGEST).contains(&len) {
             return FAILED;
         }
         let had = |had: bool| if had { DONE } else { FAILED };
-        let mut disk = lock(&self.disk);
-        if let Some(n) = disk.find(at, len) {
+        if let Some(mut disk) = lock_now(&self.disk)
+            && let Some(n) = disk.find(at, len)
+        {
             if let How::Asked | How::Read | How::Void = disk.ranges[n].how {
                 return LATE;
             }
@@ -289,12 +302,13 @@ impl Stored {
             };
             return had(low.put(item.at, &bytes).is_ok());
         }
-        drop(disk);
         if self.is_in_memory(item) {
             // Unless the host needs its page just now, which costs one read of the disk.
             return had(low.fill(&self.file, item));
         }
-        let mut disk = lock(&self.disk);
+        let Some(mut disk) = lock_now(&self.disk) else {
+            return LATE;
+        };
         if disk.ranges.len() == MOST {
             let is_done = |its: &Brought| matches!(its.how, How::Here(_) | How::Failed);
             let Some(n) = disk.ranges.iter().position(is_done) else {
@@ -314,6 +328,9 @@ impl Stored {
     /// Whether the host has all of it in memory, and not on its way there: a read of that would wait. Some file systems, bcachefs and NFS among
     /// them, don't know `RWF_NOWAIT`, and `cachestat` counts what is on its way.
     fn is_in_memory(&self, item: &Item) -> bool {
+        if self.takes.is_some() {
+            return false;
+        }
         let from = item.to / PAGE * PAGE;
         let len = (item.to + item.len - from) as usize;
         let mut has = [0_u8; (LONGEST / PAGE) as usize + 2];
@@ -339,6 +356,9 @@ impl Stored {
             drop(disk);
             let mut bytes = vec![0; len as usize];
             let since = Instant::now();
+            if let Some(takes) = self.takes {
+                std::thread::sleep(takes);
+            }
             let had = self.file.read_exact_at(&mut bytes, at).is_ok();
             let took = since.elapsed().as_micros() as u64;
             self.longest.fetch_max(took, SeqCst);
@@ -385,7 +405,10 @@ mod tests {
     fn stored() -> (Stored, Memory) {
         let file = tempfile();
         file.write_all_at(&[1; LEN as usize], 0).unwrap();
-        (Stored::new(file, LEN).unwrap(), Memory::new(LEN).unwrap())
+        (
+            Stored::new(file, LEN, None).unwrap(),
+            Memory::new(LEN).unwrap(),
+        )
     }
 
     fn tempfile() -> File {
@@ -399,7 +422,12 @@ mod tests {
     /// As if the host didn't have this range in its memory.
     fn ask(stored: &Stored, at: u64, len: u64) {
         let how = How::Asked;
-        lock(&stored.disk).ranges.push(Brought { at, len, how });
+        let mut disk = lock(&stored.disk);
+        // Whoever found the lock taken had it from the host's memory, and left what the disk gave.
+        if disk.find(at, len).is_none() {
+            disk.ranges.push(Brought { at, len, how });
+        }
+        drop(disk);
         stored.more.notify_one();
     }
 
@@ -447,6 +475,23 @@ mod tests {
             }
             stored.end();
         });
+    }
+
+    #[test]
+    fn whoever_has_the_lock_and_no_cpu_holds_up_no_vcpu() {
+        let (stored, low) = stored();
+        let has = lock(&stored.disk);
+        // What the host has in memory is there all the same. The rest is late: nobody can say what has come of it.
+        assert_eq!(stored.copy(&low, &item(Do::Read, 0, 100, 300)), DONE);
+        assert_eq!(low.copy(0, 300).unwrap(), [1; 300]);
+        // Nothing was ever written behind the file's bytes, so no memory has it.
+        let file = tempfile();
+        file.set_len(LEN).unwrap();
+        let empty = Stored::new(file, LEN, None).unwrap();
+        let its = lock(&empty.disk);
+        assert_eq!(empty.copy(&low, &item(Do::Read, 0, 100, 300)), LATE);
+        drop((has, its));
+        assert_eq!(lock(&empty.disk).ranges.len(), 0);
     }
 
     #[test]
