@@ -1678,6 +1678,19 @@ fn run_loop(common: &Common, number: u32, vcpu: &Fd, page: *mut u8) -> Result<()
                 }
             }
             kvm::EXIT_INTR => (),
+            kvm::EXIT_FAIL_ENTRY => {
+                let [reason, cpu, ..] = state.words;
+                // By the table of VM-instruction errors in Intel's manual. AMD's CPUs give none.
+                let why = match reason {
+                    7 => " (on Intel: a control field is invalid, and KVM alone sets those)",
+                    8 => " (on Intel: the host's own state is invalid)",
+                    _ => "",
+                };
+                common.end(End::Broken(format!(
+                    "the host's CPU {} refused to enter the guest on vCPU {number}, with reason {reason:#x}{why}: KVM's exit 9",
+                    cpu as u32
+                )));
+            }
             other => {
                 let words = &state.words[..4];
                 common.end(End::Broken(format!("KVM's exit {other}, {words:x?}")));

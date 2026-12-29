@@ -42,6 +42,7 @@ pub(crate) const EXITS_OF_MWAIT: u64 = 1;
 
 pub(crate) const EXIT_IO: u32 = 2;
 pub(crate) const EXIT_MMIO: u32 = 6;
+pub(crate) const EXIT_FAIL_ENTRY: u32 = 9;
 pub(crate) const EXIT_INTR: u32 = 10;
 
 #[repr(C)]
