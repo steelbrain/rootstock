@@ -27,6 +27,9 @@ pub enum Call {
     Goto(u64),
     /// Vcpu `cpu` has its orders in its [`Power`]: wake it. The answer is in X0.
     Wake(usize),
+    /// A vCPU was to start that is none of this machine's, by this number of the ARM system's for it, and X0 says so: on after the instruction. For the log:
+    /// the system goes by a description of another machine, and may stop for good.
+    NoCpu(u64),
     /// Wait as for `wfi`, then go on after the instruction. The answer is in X0.
     Suspend,
     /// This vCPU stops. Once nobody can meet it any more, [`Power::set_off`], then wait for
@@ -252,7 +255,10 @@ pub fn hvc(vcpu: &mut Vcpu, immediate: u16, power: &[Power]) -> Call {
             SUCCESS
         }
         Some(CPU_ON) => match number(first, power.len()) {
-            None => INVALID_PARAMETERS,
+            None => {
+                call = Call::NoCpu(first);
+                INVALID_PARAMETERS
+            }
             Some(_) if !second.is_multiple_of(4) => INVALID_ADDRESS,
             Some(cpu) => match power[cpu].order(second, third) {
                 Ok(()) => {

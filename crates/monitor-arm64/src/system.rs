@@ -405,6 +405,8 @@ pub(crate) enum Said {
     Memory(u64, bool),
     Word(u32),
     Call(u32),
+    /// Of a call that starts a vCPU.
+    NoCpu(u64),
 }
 
 /// Writes a line to the log the first time there is something to say about `what`.

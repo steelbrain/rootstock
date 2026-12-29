@@ -984,6 +984,14 @@ impl Runner {
                 self.sleep(|system, vcpu| system.wakes(vcpu).then_some(()));
                 return self.start(entry, context);
             }
+            Call::NoCpu(cpu) => system::once(
+                Said::NoCpu(cpu),
+                format_args!(
+                    "the ARM system starts a CPU that it calls {cpu:#x}, and there is none: this machine has {}, and the last one is {:#x}",
+                    power.len(),
+                    gic::affinity(power.len() - 1)
+                ),
+            ),
             Call::NotOffered(function) => system::once(
                 Said::Call(function),
                 format_args!(

@@ -1616,6 +1616,14 @@ impl Monitor {
                     patience::run_next(cpu);
                 }
             }
+            Call::NoCpu(cpu) => system::once(
+                Said::NoCpu(cpu),
+                format_args!(
+                    "the ARM system starts a CPU that it calls {cpu:#x}, and there is none: this machine has {}, and the last one is {:#x}",
+                    power.len(),
+                    gic::affinity(power.len() - 1)
+                ),
+            ),
             Call::NotOffered(function) => system::once(
                 Said::Call(function),
                 format_args!(
@@ -1630,7 +1638,13 @@ impl Monitor {
                 counts::tell();
                 self.end(abi::Call::Off)
             }
-            Call::SystemReset => self.end(abi::Call::Reset),
+            Call::SystemReset => {
+                log::log!(
+                    "monitor: the ARM system resets the machine, {} ms after its start",
+                    hearing::since_start()
+                );
+                self.end(abi::Call::Reset)
+            }
         }
         Next::Resume
     }

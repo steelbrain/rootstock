@@ -1849,11 +1849,14 @@ fn a_vcpu_that_starts_has_all_of_its_orders() {
 fn psci_refuses_what_does_not_exist() {
     let mut fixture = Fixture::new();
     let power = [Power::new(true), Power::new(false)];
+    // Who calls vCPUs by other numbers than the machine is told of in the log.
+    for cpu in [2, 1 << 32 | 1, 1 << 39 | 1, 1 << 8 | 1] {
+        assert_eq!(
+            call(&mut fixture, &power, [0xc400_0003, cpu, 0x1000, 0]),
+            (Call::NoCpu(cpu), INVALID)
+        );
+    }
     for (x, answer) in [
-        ([0xc400_0003, 2, 0x1000, 0], INVALID),
-        ([0xc400_0003, 1 << 32 | 1, 0x1000, 0], INVALID),
-        ([0xc400_0003, 1 << 39 | 1, 0x1000, 0], INVALID),
-        ([0xc400_0003, 1 << 8 | 1, 0x1000, 0], INVALID),
         ([0xc400_0003, 1, 0x1002, 0], -9i64 as u64),
         ([0xc400_0004, 1, 1, 0], INVALID),
         ([0x8400_0000, 0, 0, 0], 0x1_0001),

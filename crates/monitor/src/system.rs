@@ -445,6 +445,8 @@ pub(crate) enum Said {
     Word(u32),
     /// Of `hvc`.
     Call(u32),
+    /// Of a call that starts a vCPU.
+    NoCpu(u64),
     /// The vector, whose code cannot be fetched.
     Vector(u64),
 }
