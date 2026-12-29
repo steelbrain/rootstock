@@ -58,6 +58,16 @@ pub const STATE_LEN: u64 = 256 << 10;
 pub const FINDS_KVM: u32 = 1 << 8;
 /// In [`ImageHeader::own_cpus`]: the monitor knows [`Boot::looks_only`]. One without this would start the machine.
 pub const LOOKS: u32 = 1 << 9;
+/// In [`ImageHeader::own_cpus`]: the monitor knows [`Boot::cpu_numbers`]. One without this numbers all by 16 and says nothing. So a VMM that wants
+/// another numbering for more than 16 vCPUs asks for this bit first.
+pub const NUMBERS_CPUS: u32 = 1 << 10;
+
+/// [`Boot::cpu_numbers`]: affinity 0 has 16 values, and affinity 1 goes on from there. vCPU 16 is 0x100.
+pub const CPUS_BY_16: u32 = 0;
+/// [`Boot::cpu_numbers`]: affinity 0 has them all. vCPU 16 is 0x10, and an SGI reaches it by the range selector. macOS's own description of a virtual
+/// Mac has its CPUs so.
+pub const CPUS_IN_A_ROW: u32 = 1;
+
 /// In [`ImageHeader::own_cpus`]: the monitor can do without the CPU's TSC deadline timer, by [`Boot::apic_hz`]. One without this can't.
 pub const COUNTS: u32 = 1 << 13;
 
@@ -130,7 +140,7 @@ pub struct ImageHeader {
     pub magic: u64,
     pub version: u32,
     /// How many vCPUs of its own it has work for, 0 or 1. A monitor from before there were any says 0. And [`FINDS_KVM`],
-    /// [`LOOKS`] and [`COUNTS`].
+    /// [`LOOKS`], [`NUMBERS_CPUS`] and [`COUNTS`].
     pub own_cpus: u32,
     /// Bytes of memory the image takes, its zeroed data included: a multiple of 4096.
     pub memory: u64,
@@ -215,7 +225,9 @@ pub struct Boot {
     /// [`Call::NoState`]. No ARM instruction runs, and nothing of the guest's changes. `store_len` is 0 meanwhile, as the translation file is the
     /// machine's own too. For a machine that starts behind it all is set up anew, as after a reset.
     pub looks_only: u32,
-    pub reserved: u32,
+    /// By which numbers the ARM system knows its vCPUs, in `MPIDR_EL1`, `CPU_ON` and the interrupt controller: [`CPUS_BY_16`] or [`CPUS_IN_A_ROW`], as the
+    /// description says that the VMM gives it. A monitor that has [`NUMBERS_CPUS`] refuses any other value. Up to 16 vCPUs the two are the same.
+    pub cpu_numbers: u32,
     /// More of the guest's memory, for its firmware: in ARM physical addresses below 4 GiB, apart from `ram`, and whole pages of any
     /// size that ARM has, so both numbers are multiples of 64 KiB.
     /// Its length is 0 where there is none.
@@ -508,6 +520,7 @@ const _: () = {
     );
     assert!(offset_of!(Boot, gicd) == 144 && offset_of!(Boot, gicr) == 152);
     assert!(offset_of!(Boot, store_len) == 160 && offset_of!(Boot, looks_only) == 168);
+    assert!(offset_of!(Boot, cpu_numbers) == 172);
     assert!(offset_of!(Boot, firmware) == 176);
     assert!(offset_of!(Boot, engine) == 192 && offset_of!(Engine, key) == 16);
     assert!(offset_of!(Boot, state) == 368 && offset_of!(Boot, own_cpus) == 384);

@@ -26,6 +26,11 @@
 #define MONITOR_FINDS_KVM 0x100
 /* There as well: it knows looks_only of the boot's. */
 #define MONITOR_LOOKS 0x200
+/* There as well: it knows cpu_numbers of the boot's. One without this numbers by 16, whatever stands there, and says nothing. */
+#define MONITOR_NUMBERS_CPUS 0x400
+/* What cpu_numbers may be: vCPU 16 is 0x100 in MPIDR_EL1, or 0x10. */
+#define MONITOR_CPUS_BY_16 0
+#define MONITOR_CPUS_IN_A_ROW 1
 /* There as well: it needs no TSC deadline timer, if the boot has apic_hz. */
 #define MONITOR_COUNTS 0x2000
 
@@ -59,7 +64,8 @@ typedef struct MonitorImageHeader {
     uint8_t jump[8];
     uint64_t magic;
     uint32_t version;
-    /* How many vCPUs of its own it has work for, 0 or 1, and MONITOR_FINDS_KVM, MONITOR_LOOKS and MONITOR_COUNTS. */
+    /* How many vCPUs of its own it has work for, 0 or 1, and MONITOR_FINDS_KVM, MONITOR_LOOKS, MONITOR_NUMBERS_CPUS and
+     * MONITOR_COUNTS. */
     uint32_t own_cpus;
     uint64_t memory;
 } MonitorImageHeader;
@@ -103,7 +109,8 @@ typedef struct MonitorBoot {
     uint64_t store_len;
     /* Not 0: only look whether the machine can go on from `state`, and make the call "fits" or "no state". */
     uint32_t looks_only;
-    uint32_t reserved;
+    /* MONITOR_CPUS_BY_16 or MONITOR_CPUS_IN_A_ROW: how the guest numbers its vCPUs. */
+    uint32_t cpu_numbers;
     MonitorSpan firmware;
     MonitorEngine engine;
     MonitorSpan state;
