@@ -122,8 +122,14 @@ pub(crate) fn make() {
     assert!(plan.map.x[31] == way::SP_HOME, "SP is not in r11");
     log::log!("monitor: register plan {}", plan.id);
     let rest = heap::left() * PAGE;
+    if !shares::is_enough(rest, cpus as u64) {
+        log::crash(format_args!(
+            "the monitor has {} MiB left behind its page tables, too little for {cpus} vCPUs: it needs more memory, or the machine fewer of them",
+            rest / (1 << 20)
+        ));
+    }
     better::begin(rest);
-    let shares = Shares::of(rest);
+    let shares = Shares::of(rest, cpus as u64);
     let second = shares::second_entries(user.tables.len().into());
     MACHINE.set(Machine {
         codes: Shared::new(

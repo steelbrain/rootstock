@@ -37,6 +37,11 @@ priority = 100
 filter = "package(run-vm) and test(/^tests::(a_program_that_is_suspended|bare_programs).*_[1-8]_of_17/)"
 threads-required = 4
 
+# Up to 32 vCPUs. Beside others some hosts have too many at once: see the first of them.
+[[profile.default.overrides]]
+filter = "package(run-vm) and test(/_16_vcpus_/)"
+threads-required = "num-test-threads"
+
 # For runs over everything there is, which take minutes: `--profile long`.
 [profile.long]
 slow-timeout = { period = "60s", terminate-after = 15 }

@@ -42,6 +42,8 @@ Monitor ABI 8, as before.
   own description of a virtual Mac. With up to 16 vCPUs the two are the same. A monitor that knows the field says so with `MONITOR_NUMBERS_CPUS` in its header, and one from before numbers by 16 without a word. So a program
   that starts macOS with more than 16 vCPUs has to look for that first. No macOS has been started with more than 16 yet.
 - A line in the log when the guest starts a CPU that the machine doesn't have, with the number that it asked for, and one when the guest resets the machine, with how long after its start.
+- A machine with more vCPUs than the monitor's memory is enough for is refused as it starts, with a sentence that says so. Before, the monitor ended with "memory allocation failed" as one of them was started.
+  The 1 GiB that QEMU gives at the least is enough for 64.
 
 ## 0.1.0-beta.5 - 2026-12-29
 

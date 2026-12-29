@@ -98,12 +98,13 @@ const NOT_YET: &[&str] = &[
     "monitor/shares.rs code",
     "monitor/shares.rs kept",
     "monitor/shares.rs least",
-    "monitor/shares.rs part",
+    "monitor/shares.rs least",
     "monitor/shares.rs part",
     "monitor/shares.rs part",
     "monitor/shares.rs part",
     "monitor/shares.rs rest",
     "monitor/shares.rs tables",
+    "monitor/shares.rs work",
 ];
 
 /// Constants that something is as long as, but nothing is thrown away for want of more, with the reason.

@@ -16,16 +16,17 @@
 //!
 //! | who | how much | what it gives up first |
 //! |---|---|---|
-//! | work | an eighth, at least 2.5 MiB, at most 32 MiB | nothing: it is free but while a unit is made. What stays for long takes none of it |
+//! | work | an eighth, at least 2.5 MiB, at most 32 MiB, and room for the largest unit on each vCPU if that is no more than a fifth | nothing: it is free but while a unit is made. What stays for long takes none of it |
 //! | lost | an eighth | nothing: what the allocator can't use |
 //! | the translation file and the units at hand | a quarter, at most 256 MiB | the units asked for longest ago |
 //! | what the code cache keeps about units | what is left | the page that has slept for longest |
 //!
 //! `work` is for the requests that can't be refused. The largest unit needs [`UNIT`] at once,
-//! and a batch for the file has a head of less than 64 KiB. All vCPUs may make one at the same time: from a heap of
-//! 512 MiB on there is room for the largest on each of 12, and for the lists of a page's entries. Those are made by one vCPU at a time, under
-//! the cache's lock, and no page has more than some 20,000 entries, so they take less than 1 MiB. If less than `work` is free, others lost more than their
-//! share is, and whoever is about to make a unit first has the units at hand given back, and then up to an eighth of the notes.
+//! and a batch for the file has a head of less than 64 KiB. All vCPUs may make one at the same time: a heap of
+//! 512 MiB has room for the largest on each of 12, and that of a monitor with 1 GiB on each of 32, and for the lists of a page's entries. Those
+//! are made by one vCPU at a time, under the cache's lock, and no page has more than some 20,000 entries, so they take less than 1 MiB. If less than `work` is free,
+//! others lost more than their share is, and whoever is about to make a unit first has the units at hand given back, and then up to an eighth of the
+//! notes.
 //! It need not lie in one block: see [`joined`](crate::joined).
 //!
 //! What vCPUs read of the translation file takes no more than half of `work`: one that finds less left makes its unit without the file.
@@ -70,7 +71,7 @@ fn programs(code: u64) -> u64 {
 /// How much of a heap of so many bytes there is for what is kept about units.
 fn notes(heap: u64, cpus: u64) -> u64 {
     let page_tables = (FRAME * cpus) << page_tables(heap / FRAME, cpus);
-    Shares::of(heap - page_tables).notes
+    Shares::of(heap - page_tables, cpus).notes
 }
 
 /// How many frames of x86 page tables each vCPU has if so many are free, as a power of two.
@@ -104,6 +105,13 @@ pub(crate) fn second_entries(tables: u64) -> u32 {
     ((tables / 8).max(16) as usize / size_of::<cache::Entry>()).next_power_of_two() as u32
 }
 
+/// Whether so much behind the page tables is enough for so many vCPUs: with less, the machine would end as one of them is started, or later.
+pub(crate) const fn is_enough(rest: u64, cpus: u64) -> bool {
+    /// What a vCPU keeps for as long as the machine runs, or more: copies of ARM's page tables, marks, and buffers.
+    const OWN: u64 = 3 << 19;
+    rest >= cpus * OWN + 2 * UNIT
+}
+
 /// Whether second versions of hot code are made with so much behind the page tables: in 192 MiB or more.
 pub(crate) const fn has_better(rest: u64) -> bool {
     lost(rest) >= BETTER
@@ -124,9 +132,13 @@ const BETTER: u64 = 24 * MIB;
 
 impl Shares {
     /// Of what the page tables have left.
-    pub(crate) fn of(rest: u64) -> Shares {
+    pub(crate) fn of(rest: u64, cpus: u64) -> Shares {
         let part = rest / 8;
-        let (work, lost) = (part.clamp(UNIT, 32 * MIB), lost(rest));
+        // The largest unit on each, and the lists of a page's entries.
+        let of_all = cpus * UNIT + MIB;
+        let least = if rest / 5 >= of_all { of_all } else { UNIT };
+        let work = part.min(32 * MIB).max(least);
+        let lost = lost(rest);
         let kept = (2 * part).min(256 * MIB);
         Shares {
             work,
@@ -153,14 +165,31 @@ mod tests {
 
     #[test]
     fn all_vcpus_can_make_the_largest_unit_at_once_while_a_page_goes() {
-        for (heap, cpus) in [(512, 12), (divide(0, 1024 * MIB, 8) / MIB, 8)] {
+        for (heap, cpus) in [
+            (512, 12),
+            (divide(0, 1024 * MIB, 8) / MIB, 8),
+            (divide(0, 1024 * MIB, 32) / MIB, 32),
+        ] {
             let page_tables = (FRAME * cpus) << page_tables(heap * MIB / FRAME, cpus);
-            let work = Shares::of(heap * MIB - page_tables).work;
+            let work = Shares::of(heap * MIB - page_tables, cpus).work;
             assert!(
                 work >= cpus * UNIT + MIB,
                 "{heap} MiB, {cpus} vCPUs: {work}"
             );
         }
+    }
+
+    #[test]
+    fn as_many_vcpus_as_there_can_be_have_enough_of_the_least_that_a_monitor_gets() {
+        // QEMU gives 1 GiB or more, and each vCPU has 256 KiB of stacks.
+        let rest = |all: u64, cpus: u64| {
+            let heap = divide(0, all * MIB, cpus) - cpus * MIB / 4;
+            heap - ((FRAME * cpus) << page_tables(heap / FRAME, cpus))
+        };
+        assert!(is_enough(rest(1024, 64), 64));
+        // As the tests of whole machines have it.
+        assert!(is_enough(rest(128, 16), 16));
+        assert!(!is_enough(rest(128, 24), 24));
     }
 
     #[test]
@@ -213,7 +242,7 @@ mod tests {
     #[test]
     fn the_shares_are_less_than_there_is_by_what_the_allocator_may_lose() {
         for rest in [12, 24, 46, 382, 1406, 1998, 9000].map(|mib| mib * MIB) {
-            let Shares { work, kept, notes } = Shares::of(rest);
+            let Shares { work, kept, notes } = Shares::of(rest, 8);
             assert_eq!(work + kept + notes + rest / 8, rest);
             assert!(notes >= rest * 2 / 5, "{rest}");
             assert!(work >= xlate::MOST_BYTES as u64, "{rest}");
