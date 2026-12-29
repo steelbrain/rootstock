@@ -158,7 +158,14 @@ impl Emitter<'_> {
 
     // ------------------------------------------------------------------ twice as wide
 
-    fn multiply_long(&mut self, op: V3LongOp, esz: Size, lanes: Lanes, [d, n]: [V; 2], by: By) {
+    pub(super) fn multiply_long(
+        &mut self,
+        op: V3LongOp,
+        esz: Size,
+        lanes: Lanes,
+        [d, n]: [V; 2],
+        by: By,
+    ) {
         use V3LongOp::*;
         let [t0, t1, _] = self.vector_scratch();
         let (upper, wide) = (lanes == Lanes::Full, wider(esz));

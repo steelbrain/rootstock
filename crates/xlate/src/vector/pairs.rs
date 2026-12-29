@@ -93,6 +93,9 @@ impl Emitter<'_> {
     /// The instructions of this module, with those behind them.
     pub(crate) fn vector_pairs(&mut self, inst: &Inst) -> Done {
         use V3LongOp::*;
+        if self.sums_of_products(inst).is_ok() {
+            return Ok(());
+        }
         let first = Half::new(inst).ok_or(Uncovered)?;
         let next = self.next().ok_or(Uncovered)?;
         let second = Half::new(&next).ok_or(Uncovered)?;
@@ -190,7 +193,7 @@ impl Emitter<'_> {
     }
 
     /// The register = `product`, in a scratch register, or its sum or difference with that.
-    fn write_product(&mut self, op: V3LongOp, wide: Size, d: V, product: Xmm) {
+    pub(super) fn write_product(&mut self, op: V3LongOp, wide: Size, d: V, product: Xmm) {
         use V3LongOp::*;
         let [_, _, t2] = self.vector_scratch();
         let to = self.vector_dest(d, product);

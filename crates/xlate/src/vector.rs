@@ -13,6 +13,7 @@ mod pairs;
 pub(crate) mod rounds;
 mod saturate;
 mod shift;
+mod sums;
 mod together;
 
 use a64::{Lanes, Size, V};

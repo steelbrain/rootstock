@@ -230,6 +230,56 @@ fn program(random: &mut Random) -> Vec<u32> {
     words
 }
 
+/// Up to eight products of 16 bits for up to four registers, in any order, mostly with sources that none of them writes: what the turns
+/// of a transform are made of.
+fn sums(random: &mut Random) -> Vec<u32> {
+    const RESULTS: [u32; 4] = [0, 3, 17, 30];
+    let (results, count) = (1 + random.below(4), 2 + random.below(7));
+    let halves = random.below(16);
+    let mut product = || {
+        let result = random.below(results);
+        // MULL, MLAL, MLSL, mostly the last two, as the first begins a sum again.
+        let op = [0, 1, 1, 1, 2, 2][random.below(6) as usize];
+        let source = |random: &mut Random| match random.below(16) {
+            0 => RESULTS[random.below(4) as usize],
+            _ => [1, 2, 4, 29][random.below(4) as usize],
+        };
+        let second = if random.below(3) == 0 {
+            [0x0e60_c000, 0x0e60_8000, 0x0e60_a000][op] | source(random) << 16
+        } else {
+            let lane = random.below(4) << 20 | random.below(2) << 11;
+            [0x0f40_a000, 0x0f40_2000, 0x0f40_6000][op] | lane | (4 + random.below(2)) << 16
+        };
+        let upper = halves >> result & 1 ^ u32::from(random.below(16) == 0);
+        second | (upper * UPPER) | source(random) << 5 | RESULTS[result as usize]
+    };
+    (0..count).map(|_| product()).collect()
+}
+
+/// Both halves of a register from numbers twice as wide, each as near as it gets, mostly by the same shift, and FPSR's word on it. The
+/// second half may be of what the first has written.
+fn narrows(random: &mut Random) -> Vec<u32> {
+    // From D it is done one half at a time.
+    let size = [0, 0, 1, 1, 2][random.below(5) as usize];
+    let how = if random.below(3) == 0 {
+        // SQXTN, UQXTN, SQXTUN
+        [0x0e21_4800, 0x2e21_4800, 0x2e21_2800][random.below(3) as usize] | size << 22
+    } else {
+        // SQSHRN, UQSHRN, SQSHRUN, and the same rounded
+        let op = [0x0f00_9400, 0x2f00_9400, 0x2f00_8400][random.below(3) as usize];
+        let bits = 8 << size;
+        op | random.below(2) << 11 | (bits + random.below(bits)) << 16
+    };
+    let to = random.register();
+    let mut second = how | UPPER | random.register() << 5 | to;
+    if random.below(8) == 0 {
+        second ^= 1 << [0, 11, 16, 29][random.below(4) as usize];
+    }
+    // MSR FPSR, XZR and MRS X1, FPSR
+    let first = how | random.register() << 5 | to;
+    vec![0xd51b_443f, first, second, 0xd53b_4421]
+}
+
 /// The smallest of 16 bytes, its move to a general register and a branch over one instruction if it is zero
 /// or if it isn't, mostly with the right registers, and something between.
 fn searches(random: &mut Random) -> Vec<u32> {
@@ -431,6 +481,16 @@ fn a_search_is_told_from_a_copy_of_its_bytes_between_two_loads() {
 #[test]
 fn halves_do_together_what_they_do_alone() {
     together_as_alone(program, 6_000, Features::default()).unwrap();
+}
+
+#[test]
+fn sums_of_products_do_together_what_they_do_alone() {
+    together_as_alone(sums, 6_000, Features::default()).unwrap();
+}
+
+#[test]
+fn halves_made_narrower_do_together_what_they_do_alone() {
+    together_as_alone(narrows, 6_000, Features::default()).unwrap();
 }
 
 #[test]

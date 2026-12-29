@@ -13,10 +13,10 @@ use crate::emit::{Done, Emitter, Uncovered};
 use crate::vop::*;
 
 use super::multiply::By;
-use super::shift::{PMOVSX, PMOVZX, Right};
+use super::shift::{PMOVSX, Right};
 use super::{
-    PABS, PADD, PCMPEQ, PCMPGT, PMAXS, PMAXU, PMINU, PSLL, PSRA, PSUB, SLLQ, SLLW, SRAD, SRAW,
-    SRLD, SRLQ, SRLW, covered, of, ones, sign, splat, wider,
+    PABS, PADD, PCMPEQ, PCMPGT, PMAXS, PMAXU, PMINU, PSLL, PSRA, PSRL, PSUB, SLLQ, SLLW, SRAD,
+    SRAW, SRLD, SRLQ, SRLW, covered, of, ones, sign, splat, wider,
 };
 
 const PADDS: [Vop; 2] = [VPADDSB, VPADDSW];
@@ -109,6 +109,10 @@ impl Emitter<'_> {
                 vd,
                 vn,
             } => {
+                if let Some(other) = self.upper_half_too(inst) {
+                    self.narrow_both(op, None, esz, vd, [vn, other]);
+                    return Ok(());
+                }
                 let from = self.vector_read(vn, t0);
                 self.asm.vector_copy(t0, from);
                 self.narrow_saturating(op, esz, lanes, vd);
@@ -131,6 +135,14 @@ impl Emitter<'_> {
                     Sqrshrun => (true, true, VNarrowOp::Sqxtun),
                     Shrn | Rshrn => return Err(Uncovered),
                 };
+                // By one, a sum on the way could overflow.
+                if !(round && amount == 1)
+                    && let Some(other) = self.upper_half_too(inst)
+                {
+                    let how = Right { signed, round };
+                    self.narrow_both(narrow, Some((how, amount)), esz, vd, [vn, other]);
+                    return Ok(());
+                }
                 let from = self.vector_read(vn, t0);
                 self.shift_right(Right { signed, round }, wider(esz), t0, from, amount);
                 self.narrow_saturating(narrow, esz, lanes, vd);
@@ -476,6 +488,134 @@ impl Emitter<'_> {
 
     // ------------------------------------------------------------------ half as wide
 
+    /// The source of the next instruction, if that is this one for the upper half, as SQRSHRN2 is behind SQRSHRN. It is then part of
+    /// this one.
+    fn upper_half_too(&mut self, inst: &Inst) -> Option<V> {
+        let next = self.next()?;
+        // What both have to have in common, the half and the source.
+        let parts = |inst: Inst| match inst {
+            Inst::VNarrow {
+                op,
+                esz,
+                lanes,
+                vd,
+                vn,
+            } => Some(((Some(op), None, esz, vd, 0), lanes, vn)),
+            Inst::VShiftNarrow {
+                op,
+                esz,
+                lanes,
+                vd,
+                vn,
+                amount,
+            } => Some(((None, Some(op), esz, vd, amount), lanes, vn)),
+            _ => None,
+        };
+        let (same, Lanes::Low, _) = parts(*inst)? else {
+            return None;
+        };
+        let (other, Lanes::Full, from) = parts(next)? else {
+            return None;
+        };
+        let (_, _, esz, d, _) = same;
+        if other != same || esz == Size::S || from == d {
+            return None;
+        }
+        self.fuse();
+        Some(from)
+    }
+
+    /// `d` = the elements of both, which are twice `esz` wide, shifted to the right first, each as near as `esz` gets. Not of D to S.
+    ///
+    /// A number fits an unsigned element if its upper half is zero, and a signed one if that is so once half of the range is added.
+    /// So one test does for both sources.
+    fn narrow_both(
+        &mut self,
+        op: VNarrowOp,
+        shift: Option<(Right, u8)>,
+        esz: Size,
+        d: V,
+        [n, m]: [V; 2],
+    ) {
+        let [t0, t1, t2] = self.vector_scratch();
+        let wide = wider(esz);
+        let signed = op == VNarrowOp::Sqxtn;
+        let half = splat(wide, sign(esz));
+        let upper = splat(wide, ones(esz) << esz.bits());
+        // x86 takes the numbers for signed ones, whatever they become.
+        let to_unsigned = of([VPACKUSWB, VPACKUSDW], esz);
+        if let Some((how, by)) = shift {
+            let add = if signed { half } else { 0 };
+            for (to, from) in [(t0, n), (t1, m)] {
+                let from = self.vector_read(from, to);
+                self.shift_and_add(how, wide, to, from, by, add);
+            }
+            let to = self.vector_dest(d, t2);
+            self.asm.vector(to_unsigned, to, t0, t1);
+            if signed {
+                self.vector_flip(to, to.into(), splat(esz, sign(esz)));
+            }
+            self.vector_write(d, to);
+            self.asm.vector(VPOR, t0, t0, t1);
+        } else if signed {
+            let half = self.asm.constant(half);
+            for (to, from) in [(t0, n), (t1, m)] {
+                let from = self.vector_read(from, to);
+                self.asm.vector(of(PADD, wide), to, from, half);
+            }
+            self.asm.vector(VPOR, t0, t0, t1);
+        } else {
+            let (a, b) = self.vector_either(n, m, t0);
+            self.asm.vector(VPOR, t0, a, b);
+        }
+        self.vector_keep(t0, t0.into(), upper);
+        self.saturated(t0, Lanes::Full, wide);
+        if shift.is_some() {
+            return;
+        }
+        let to = self.vector_dest(d, t0);
+        if op == VNarrowOp::Uqxtn {
+            let most = self.asm.constant(splat(wide, ones(esz)));
+            for (to, from) in [(t0, n), (t1, m)] {
+                let from = self.vector_read(from, to);
+                self.asm.vector(of(PMINU, wide), to, from, most);
+            }
+            self.asm.vector(to_unsigned, to, t0, t1);
+        } else {
+            let pack = if signed {
+                of([VPACKSSWB, VPACKSSDW], esz)
+            } else {
+                to_unsigned
+            };
+            let (a, b) = (self.vector_read(n, t0), self.vector_operand(m));
+            self.asm.vector(pack, to, a, b);
+        }
+        self.vector_write(d, to);
+    }
+
+    /// `to = (from >> by) + add`, for H and S, by less than their bits, and by more than one if it is rounded.
+    fn shift_and_add(&mut self, how: Right, esz: Size, to: Xmm, from: Xmm, by: u8, add: u128) {
+        let right = of(if how.signed { PSRA } else { PSRL }, esz);
+        let sum = of(PADD, esz);
+        if how.round && (esz != Size::H || !how.signed) {
+            // By one less, then by one with the last bit added, and what else is to be added along with that.
+            self.vector_shift(right, to, from, by - 1);
+            let both = self.asm.constant(splat(esz, 1) + (add << 1));
+            self.asm.vector(sum, to, to, both);
+            return self.vector_shift(right, to, to, 1);
+        }
+        if how.round {
+            let factor = self.asm.constant(splat(esz, 1 << (15 - by)));
+            self.asm.vector(VPMULHRSW, to, from, factor);
+        } else {
+            self.vector_shift(right, to, from, by);
+        }
+        if add != 0 {
+            let add = self.asm.constant(add);
+            self.asm.vector(sum, to, to, add);
+        }
+    }
+
     /// `d` = the elements of `t0`, which are twice `esz` wide, each as near as `esz` gets.
     fn narrow_saturating(&mut self, op: VNarrowOp, esz: Size, lanes: Lanes, d: V) {
         let [t0, t1, t2] = self.vector_scratch();
@@ -514,11 +654,17 @@ impl Emitter<'_> {
             };
             self.asm.vector(of(table, esz), t1, t0, zero);
         }
-        // It saturated where the way back gives another number.
-        let back = if signed { PMOVSX } else { PMOVZX };
-        self.vector1(of(back, esz), t2, t1);
-        self.asm.vector(VPXOR, t2, t2, t0);
-        self.saturated(t2, from, wide);
+        if signed {
+            // It saturated where the way back gives another number.
+            self.vector1(of(PMOVSX, esz), t2, t1);
+            self.asm.vector(VPXOR, t2, t2, t0);
+            self.saturated(t2, from, wide);
+        } else {
+            // And here where the upper half is not zero.
+            let upper = splat(wide, ones(esz) << esz.bits());
+            self.vector_keep(t2, t0.into(), upper & covered(from, wide));
+            self.saturated(t2, Lanes::Full, wide);
+        }
         self.narrowed(true, esz, lanes, d);
     }
 
