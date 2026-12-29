@@ -307,6 +307,8 @@ pub(crate) const VSHA512RNDS2: Vop = Vop::new(PF2, 2, 0xcb, W0, NO).wide();
 pub(crate) const VPDPBSSD: Vop = Vop::new(PF2, 2, 0x50, W0, NO);
 pub(crate) const VPDPBSUD: Vop = Vop::new(PF3, 2, 0x50, W0, NO);
 pub(crate) const VPDPBUUD: Vop = Vop::new(NP, 2, 0x50, W0, NO);
+// Of `Features::VNNI`: the first is not signed. AVX-512's is `VPDPBUSD`.
+pub(crate) const VPDPBUSD_VEX: Vop = Vop::new(P66, 2, 0x50, W0, NO);
 #[cfg(test)]
 pub(crate) const WIDE: &[(&str, Vop)] = &[
     ("VBROADCASTI128", VBROADCASTI128),
@@ -320,6 +322,7 @@ pub(crate) const WIDE: &[(&str, Vop)] = &[
     ("VPDPBSSD", VPDPBSSD),
     ("VPDPBSUD", VPDPBSUD),
     ("VPDPBUUD", VPDPBUUD),
+    ("VPDPBUSD", VPDPBUSD_VEX),
 ];
 
 macro_rules! evex {

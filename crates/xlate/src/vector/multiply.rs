@@ -319,7 +319,9 @@ impl Emitter<'_> {
             self.asm.vector(VPADDD, to, t0, sum);
             return self.vector_finish(d, lanes, Size::S, to);
         }
-        if self.avx512() && self.dot_at_once(op, [d, n], by) {
+        if let Some(add) = self.unsigned_by_signed()
+            && self.dot_at_once(add, op, [d, n], by)
+        {
             return self.vector_finish(d, lanes, Size::S, t0);
         }
         let extend = |signed: bool| -> Vop {
@@ -339,10 +341,19 @@ impl Emitter<'_> {
         self.vector_finish(d, lanes, Size::S, to);
     }
 
-    /// `VPDPBUSD` adds the products of an unsigned factor and a signed one, in the first scratch register.
+    /// `VPDPBUSD`, if the CPU has it.
+    fn unsigned_by_signed(&self) -> Option<Vop> {
+        if self.avx512() {
+            return Some(VPDPBUSD);
+        }
+        let has = self.plan.features.has(state::Features::VNNI);
+        has.then_some(VPDPBUSD_VEX)
+    }
+
+    /// `VPDPBUSD`, which `add` is, adds the products of an unsigned factor and a signed one, in the first scratch register.
     /// Where both are signed or both are not, one is off by 128 to be the other, and the same number of
     /// times the other factor makes up for it. False: a factor is in memory where it can't be.
-    fn dot_at_once(&mut self, op: V3Op, [d, n]: [V; 2], by: By) -> bool {
+    fn dot_at_once(&mut self, add: Vop, op: V3Op, [d, n]: [V; 2], by: By) -> bool {
         let [t0, t1, t2] = self.vector_scratch();
         let (a, b) = (self.vector_operand(n), self.factor(by));
         let bytes = |value| splat(Size::B, value);
@@ -357,7 +368,7 @@ impl Emitter<'_> {
                     }
                 };
                 self.vector_set(t0, 0);
-                self.asm.vector(VPDPBUSD, t0, unsigned, signed);
+                self.asm.vector(add, t0, unsigned, signed);
             }
             V3Op::Udot => {
                 let ((Vm::Reg(a), b) | (b, Vm::Reg(a))) = (a, b) else {
@@ -365,19 +376,19 @@ impl Emitter<'_> {
                 };
                 self.vector_flip(t1, b, bytes(0x80));
                 self.vector_set(t0, 0);
-                self.asm.vector(VPDPBUSD, t0, a, t1);
+                self.asm.vector(add, t0, a, t1);
                 let half = self.asm.constant(bytes(0x40));
-                self.asm.vector(VPDPBUSD, t0, a, half);
-                self.asm.vector(VPDPBUSD, t0, a, half);
+                self.asm.vector(add, t0, a, half);
+                self.asm.vector(add, t0, a, half);
             }
             _ => {
                 // The lane is overwritten below.
                 self.vector_flip(t1, b, bytes(0x80));
                 self.vector_set(t0, 0);
-                self.asm.vector(VPDPBUSD, t0, t1, a);
+                self.asm.vector(add, t0, t1, a);
                 self.vector_set(t2, bytes(0x80));
                 self.vector_set(t1, 0);
-                self.asm.vector(VPDPBUSD, t1, t2, a);
+                self.asm.vector(add, t1, t2, a);
                 self.asm.vector(VPSUBD, t0, t0, t1);
             }
         }
@@ -427,7 +438,7 @@ impl Emitter<'_> {
             V3Op::Ummla if dot => Some((VPDPBUUD, true)),
             V3Op::Usmmla if dot => Some((VPDPBSUD, false)),
             // For the other two it takes as long to make up for the sign as this takes without it.
-            V3Op::Usmmla if self.avx512() => Some((VPDPBUSD, true)),
+            V3Op::Usmmla => self.unsigned_by_signed().map(|add| (add, true)),
             _ => None,
         };
         if let Some((add, rows_first)) = at_once {

@@ -587,7 +587,9 @@ fn a_disassembler_gives_every_opcode_its_name() {
     let read = disassembled("opcodes", asm.finish(&mut Buffers::default()));
     assert_eq!(read.len(), expected.len());
     for ((at, text), (meant_at, high, name)) in read.into_iter().zip(expected) {
-        let mut read = text.split(' ').next().unwrap_or_default();
+        // Where there is a form for more registers too, it says which one this is.
+        let mut read = text.trim_start_matches("{vex} ");
+        read = read.split(' ').next().unwrap_or_default();
         if read.starts_with("vpclmul") {
             // Its immediate gives it other names too.
             read = "vpclmulqdq";

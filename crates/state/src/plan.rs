@@ -36,6 +36,8 @@ impl Features {
     pub const DOT: Features = Features(1 << 3);
     /// SHA-512's instructions, on 256 bits.
     pub const SHA512: Features = Features(1 << 4);
+    /// AVX-VNNI: AVX-512's sums of products of unsigned bytes and signed ones, on the first 16 registers.
+    pub const VNNI: Features = Features(1 << 5);
 
     /// From EBX and ECX of CPUID's leaf 7, EAX and EDX of its subleaf 1, and the parts of the registers
     /// that can be used, as XCR0 has them.
@@ -61,6 +63,9 @@ impl Features {
         }
         if eax & 1 != 0 {
             all = all.with(Features::SHA512);
+        }
+        if eax & 1 << 4 != 0 {
+            all = all.with(Features::VNNI);
         }
         if ebx & EBX == EBX && ecx & ECX == ECX && registers & REGISTERS == REGISTERS {
             all = all.with(Features::AVX512);
@@ -242,6 +247,7 @@ mod tests {
         assert_eq!(Features::of([u32::MAX, 1 << 8], [0; 2], 0xe7), few);
         assert_eq!(Features::of([0; 2], [0; 2], 0xe7), Features::default());
         assert_eq!(Features::of([0; 2], [1, 0], 7), Features::SHA512);
+        assert_eq!(Features::of([0; 2], [1 << 4, 0], 7), Features::VNNI);
         assert_eq!(Features::of([0; 2], [0, 1 << 4], 7), Features::DOT);
     }
 

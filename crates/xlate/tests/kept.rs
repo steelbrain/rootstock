@@ -25,10 +25,12 @@ fn no_instruction_needs_what_an_interrupt_loses() {
     let mut random = Random(0);
     let every = Features::AVX512.with(Features::GFNI).with(Features::SHA);
     let new = Features::DOT.with(Features::SHA512);
+    let vnni = Features::VNNI;
     let plans = [
         Plan::new(Features::default()),
         Plan::for_macos(every),
         Plan::new(new),
+        Plan::new(vnni),
     ];
     for leaf in table.leaves.iter().filter(|leaf| leaf.decoded()) {
         for _ in 0..60 {
@@ -38,7 +40,7 @@ fn no_instruction_needs_what_an_interrupt_loses() {
             }
             for words in [[ANDS, word, CSET, RET], [ANDS, word, ANDS, RET]] {
                 // The second has the tag taken out of its address.
-                for (plan, tagged) in plans.iter().zip([&[][..], &[1]]) {
+                for (plan, tagged) in plans.iter().zip([&[][..], &[1], &[], &[]]) {
                     let request = Request {
                         words: &words,
                         entry: 0,
