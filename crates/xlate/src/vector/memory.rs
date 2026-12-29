@@ -310,42 +310,10 @@ impl Emitter<'_> {
     fn load_structures(&mut self, esz: Size, q: bool, regs: u8, vt: V, at: Mem) {
         let [t0, t1, t2] = self.vector_scratch();
         let bytes = esz.bytes() as u8;
-        let size = if q { Size::Q } else { Size::D };
-        // The blocks of 16 bytes, and half a one at the end of three 64-bit registers.
-        let total = regs * size.bytes() as u8;
-        let blocks = total.div_ceil(16);
-        let part = |n: u8| {
-            if total - n * 16 < 16 {
-                Size::D
-            } else {
-                Size::Q
-            }
-        };
         if regs == 3 {
-            for n in 0..blocks {
-                self.fetch(part(n), t0, above(at, i32::from(n) * 16));
-                self.asm.vector_store_all(Self::waiting(n), t0);
-            }
-            for r in 0..3 {
-                for n in 0..blocks {
-                    // Byte `i` of the register is this one of all.
-                    let mask = shuffle(|i| {
-                        let from = (i / bytes * 3 + r) * bytes + i % bytes;
-                        let here = i < size.bytes() as u8 && from / 16 == n;
-                        if here { from % 16 } else { ZERO }
-                    });
-                    let to = if n == 0 { t0 } else { t1 };
-                    self.asm.vector_load_all(to, Self::waiting(n));
-                    let mask = self.asm.constant(mask);
-                    self.asm.vector(VPSHUFB, to, to, mask);
-                    if n != 0 {
-                        self.asm.vector(VPOR, t0, t0, t1);
-                    }
-                }
-                self.vector_write_low(nth(vt, r), size, t0);
-            }
-            return;
+            return self.load_threes(esz, q, vt, at);
         }
+        let blocks = if q { regs } else { regs / 2 };
         // Within each block, the elements of one register next to each other.
         let group = 16 / regs;
         let sorted = shuffle(|i| (i % group / bytes * regs + i / group) * bytes + i % bytes);
@@ -379,6 +347,61 @@ impl Emitter<'_> {
             self.vector_write_low(nth(vt, r + 1), Size::D, to);
             self.vector_end(nth(vt, r), Size::D, from);
         }
+    }
+
+    /// LD3: of each block of 16 bytes that is in both halves of a register of the CPU, a shuffle takes one ARM register's bytes in
+    /// one half and the next one's in the other.
+    fn load_threes(&mut self, esz: Size, q: bool, vt: V, at: Mem) {
+        let [t0, t1, t2] = self.vector_scratch();
+        let bytes = esz.bytes() as u8;
+        let size = if q { 16 } else { 8 };
+        // Byte `i` of register `r`, if it is in this block.
+        let place = |n: u8, r: u8, i: u8| {
+            let from = (i / bytes * 3 + r) * bytes + i % bytes;
+            let here = i < size && from / 16 == n;
+            if here { from % 16 } else { ZERO }
+        };
+        if !q {
+            // Two registers fit in a half. The last block is 8 bytes.
+            for (n, load, to) in [(0, VBROADCASTI128, t0), (1, VPBROADCASTQ.wide(), t1)] {
+                self.vector1(load, to, above(at, i32::from(n) * 16));
+                let two = shuffle(|i| place(n, i / 8, i % 8));
+                let masks = [two, shuffle(|i| place(n, 2, i))];
+                let masks = self.asm.constant_pair(masks);
+                self.asm.vector(VPSHUFB.wide(), to, to, masks);
+            }
+            self.asm.vector(VPOR.wide(), t0, t0, t1);
+            self.asm.vector_into(VEXTRACTI128, t1, t0, Some(1));
+            self.vector_write_low(nth(vt, 2), Size::D, t1);
+            let to = self.vector_dest(nth(vt, 1), t1);
+            self.asm.vector_shift(VPSRLDQ_3, 3, to, t0, 8);
+            self.vector_write_low(nth(vt, 1), Size::D, to);
+            return self.vector_end(vt, Size::D, t0);
+        }
+        let blocks = [0, 1, 2].map(|n| (n, above(at, i32::from(n) * 16)));
+        for (n, block) in blocks {
+            let to = if n == 0 { t0 } else { t1 };
+            self.vector1(VBROADCASTI128, to, block);
+            let masks = [0, 1].map(|r| shuffle(|i| place(n, r, i)));
+            let masks = self.asm.constant_pair(masks);
+            self.asm.vector(VPSHUFB.wide(), to, to, masks);
+            if n != 0 {
+                self.asm.vector(VPOR.wide(), t0, t0, t1);
+            }
+        }
+        // The third register before the first one is written, as a load may fault.
+        for (n, block) in blocks {
+            let to = if n == 0 { t1 } else { t2 };
+            self.asm.vector_load_all(to, block);
+            let mask = self.asm.constant(shuffle(|i| place(n, 2, i)));
+            self.asm.vector(VPSHUFB, to, to, mask);
+            if n != 0 {
+                self.asm.vector(VPOR, t1, t1, t2);
+            }
+        }
+        self.upper_to(nth(vt, 1), t0);
+        self.vector_write(vt, t0);
+        self.vector_write(nth(vt, 2), t1);
     }
 
     /// LD2 and LD4 of whole registers, by 256 bits. `sorted` puts the elements of one register next to
