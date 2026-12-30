@@ -547,8 +547,8 @@ pub struct CodePage { pub words: usize, pub frame: u64 }                        
   **What it asks of a unit**: an instruction that may raise one is not in code that lies apart from its row, and comes before any change of an ARM register.
   `Runtime::float_traps` counts them, each a few hundred nanoseconds. One kind is common enough to be tested for instead: a number that no integer of the size is near enough to, which
   JavaScript engines convert, or round by FRINT32Z, to see if it is an integer. The translator does that off the main way. Not for vectors: a start of macOS has fewer
-  than a hundred thousand of both, and the test costs half as much again as the conversion. Zero by zero, zero times infinity in FRECPS and FRSQRTS,
-  FSQRT of a number below zero, which a compiler makes of `sqrt(d > 0 ? d : 0)`, and a NaN in FCMPE, FMAX, FMIN, FMADD, FMLA and their kind are common in few places: where one has raised an exception 100 times (`Translate::learns`), its word goes into `tagged`, and a unit made from then on does it without. Another kind in a hot loop would need units that mask invalid operations and test each result.
+  than a hundred thousand of both, and the test costs half as much again as the conversion. What is invalid in FADD, FSUB, FMUL, FDIV, FABD, FNMUL, FRECPS and FRSQRTS,
+  FSQRT of a number below zero, which a compiler makes of `sqrt(d > 0 ? d : 0)`, and a NaN in FCMPE, FMAX, FMIN, FMADD, FMLA and their kind are common in few places: where one has raised an exception 100 times (`Translate::learns`), its word goes into `tagged`, and a unit made from then on does it without.
 - The first form leaves translated code for each stub, saving every register. Shorter ways for the frequent ones come once they are measured.
 
 ## 7. Code cache (`cache`)

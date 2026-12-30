@@ -234,11 +234,12 @@ the unit is made again and does them by itself (`fp::learns`).
 | A NaN | FCMPE, FCCMPE; FCMGE, FCMGT, FCMLE, FCMLT, FACGE, FACGT; FMAX, FMIN, FMAXNM, FMINNM; FMADD and its kind; FMLA, FMLS; FCVTZS, FCVTNS, FCVTMS, FCVTPS of S lanes, and of one D | learns |
 | | FMAXP, FMAXV and their kind; FRECPS, FRSQRTS; FCMLA; FCVTAS and those to integers without a sign, of lanes | asks |
 | Below zero | FSQRT | learns |
-| Zero by zero, zero times infinity in FRECPS and FRSQRTS | | learns |
-| Infinity less infinity, zero times infinity | the four operations, FMADD, FMLA | asks |
+| Infinity less infinity, zero times infinity, zero by zero, infinity by infinity | FADD, FSUB, FABD, FMUL, FNMUL, FDIV; FRECPS, FRSQRTS for the product | learns |
+| | FMADD and its kind; FMLA, FMLS; FMULX; FADDP | asks |
 | Too large for the integer | FCVTZS, FCVTNS, FCVTMS, FCVTPS of S lanes, and of one D | learns |
 | | the other FCVT of lanes; FRINTA of one S from 2^31 on, and of one D from 2^63 on | asks |
-| Any | FRINT32 and FRINT64 of vectors; FRECPE and FRSQRTE of D; FRECPX; FCVTXN; URECPE, URSQRTE; SQRDMLAH and SQRDMLSH of S lanes; SQSHL, UQSHL, SQRSHL and UQRSHL by a register, of S and D lanes; all with FPCR's FZ, DN or AHP set, but for ordinary numbers | asks |
+| Any | FRINT32 and FRINT64 of vectors; FRECPE and FRSQRTE of D; FRECPX; FCVTXN; URECPE, URSQRTE; SQRDMLAH and SQRDMLSH of S lanes; SQSHL, UQSHL, SQRSHL and UQRSHL by a register, of S and D lanes; but for ordinary numbers also all with FPCR's AHP set, and with FZ or DN those that don't learn | asks |
+| A denormal number, with FPCR's FZ set | all, until FPSR has told of one | asks |
 
 FADD, FSUB, FMUL, FDIV, FCMP and FCMEQ take a NaN in the unit from the start, and FRECPE and FRSQRTE of S take zeros and infinities, but no NaN, off the main way.
 A signaling NaN always asks.
