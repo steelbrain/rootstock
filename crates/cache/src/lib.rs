@@ -583,8 +583,8 @@ pub struct RoomLeft {
     /// The percent of the room for the code of EL0 and EL1, and of that for notes, that nothing has let go of.
     pub code: [u64; 2],
     pub notes: u64,
-    /// How many units ever went to make room.
-    pub gone: u64,
+    /// How many units ever went to make room for notes, and for code.
+    pub gone: [u64; 2],
 }
 
 /// What [`Cache::tally`] says.
@@ -2419,7 +2419,7 @@ impl Cache {
         RoomLeft {
             code: [0, 1].map(|level| percent(Why::Code, level)),
             notes: percent(Why::Notes, 0),
-            gone: inner.gone[Why::Notes as usize] + inner.gone[Why::Code as usize],
+            gone: [Why::Notes, Why::Code].map(|why| inner.gone[why as usize]),
         }
     }
 

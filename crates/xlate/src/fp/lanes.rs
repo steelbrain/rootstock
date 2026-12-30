@@ -29,8 +29,8 @@ const LESS_QUIET: u8 = 0x11;
 /// An operation on S and on D: of one lane, and of all.
 #[derive(Clone, Copy)]
 pub(super) struct Float {
-    one: [Vop; 2],
-    all: [Vop; 2],
+    pub(super) one: [Vop; 2],
+    pub(super) all: [Vop; 2],
 }
 
 macro_rules! float {
@@ -63,6 +63,13 @@ pub(super) struct Shape {
 }
 
 impl Shape {
+    pub(super) const fn one(esz: Size) -> Shape {
+        Shape {
+            lanes: Lanes::One,
+            esz,
+        }
+    }
+
     pub(super) fn of(self, float: Float) -> Vop {
         let ops = if self.lanes == Lanes::One {
             float.one
@@ -123,7 +130,7 @@ impl Emitter<'_> {
                             from: vm,
                             lane: None,
                         };
-                        if self.meets_nans() && self.is_again() {
+                        if self.is_again() {
                             let minus = op == V3Op::Fmls;
                             let op = if minus { NMADD } else { MADD };
                             self.sum_and_nans(op, [false, minus], shape, vd, [vd, vn], factor);
@@ -170,7 +177,7 @@ impl Emitter<'_> {
                 let shape = Shape { lanes, esz };
                 let [t, ..] = self.vector_scratch();
                 let is_sum = matches!(op, V3Op::Fmla | V3Op::Fmls);
-                if is_sum && self.meets_nans() && self.is_again() {
+                if is_sum && self.is_again() {
                     let minus = op == V3Op::Fmls;
                     let op = if minus { NMADD } else { MADD };
                     let factor = Factor {
@@ -188,7 +195,8 @@ impl Emitter<'_> {
                     let clean = self.is_clear(vn, shape);
                     let n = self.source(vn, shape, t);
                     let known = self.vector_has_numbers(vn, number_bits(lanes, esz))
-                        && self.vector_has_numbers(vm, number_bits(Lanes::One, esz) << idx);
+                        && self.vector_has_numbers(vm, number_bits(Lanes::One, esz) << idx)
+                        && !self.has_met(self.word());
                     self.calculate(MUL, shape, vd, n, m.into(), clean);
                     self.numbers_from(known, shape, vd);
                 }
@@ -491,30 +499,61 @@ impl Emitter<'_> {
         self.ctx.has(Ctx::FP_FLUSH) || self.ctx.has(Ctx::FP_ONE_NAN)
     }
 
-    /// The checks of the module above, on a scratch register. `tiny`: a result may be the smallest
-    /// normal number. Overwrites the last two scratch registers.
+    /// The checks of the module above, on a scratch register. `tiny`: a result may be the smallest normal number. Where one is, or a NaN if
+    /// only one may come out, the instruction is done [again](Emitter::is_again), and this gives it the NaN then. Overwrites the last two
+    /// scratch registers.
     pub(super) fn check_lanes(&mut self, shape: Shape, value: Xmm, tiny: bool) {
+        if self.is_again() {
+            self.settle_nans(shape, value, tiny);
+        } else if let Some(is_odd) = self.look_at_results(shape, value, tiny) {
+            self.again_if(is_odd);
+        }
+    }
+
+    /// The same for an instruction that has no other code for it: the runtime does it.
+    pub(super) fn check_or_leave_lanes(&mut self, shape: Shape, value: Xmm, tiny: bool) {
+        if let Some(is_odd) = self.look_at_results(shape, value, tiny) {
+            self.rare_if(is_odd);
+        }
+    }
+
+    /// Leaves it to the runtime if this operand is a NaN and only one may come out.
+    pub(super) fn leave_nan(&mut self, size: Size, value: Xmm) {
+        self.check_or_leave_lanes(Shape::one(size), value, false);
+    }
+
+    /// What holds where there is something to see to. Overwrites the second scratch register.
+    fn look_at_results(&mut self, shape: Shape, value: Xmm, tiny: bool) -> Option<Cc> {
         let [_, u, _] = self.vector_scratch();
         let tiny = tiny && self.flushes();
+        if !tiny && !self.one_nan() {
+            return None;
+        }
+        let smallest = power(shape.esz, least(shape.esz));
         if shape.lanes == Lanes::One {
-            return match tiny {
-                true => self.check_result(shape.esz, value),
-                false => self.check_nan(shape.esz, value),
-            };
+            let op = shape.packed(VUCOMISS, VUCOMISD);
+            if !tiny {
+                self.asm.vector_flags(op, value, value);
+                return Some(Cc::P);
+            }
+            let digits = self.asm.constant((sign(shape.esz) - 1).into());
+            let smallest = self.asm.constant(smallest.into());
+            self.asm.vector(VANDPS, u, value, digits);
+            self.asm.vector_flags(op, u, smallest);
+            // Or a NaN.
+            return Some(Cc::E);
         }
         if tiny {
-            let digits = splat(shape.esz, sign(shape.esz) - 1);
-            let least = power(shape.esz, least(shape.esz));
-            let digits = self.asm.constant(digits);
-            let least = self.asm.constant(splat(shape.esz, least));
+            let digits = self.asm.constant(splat(shape.esz, sign(shape.esz) - 1));
+            let smallest = self.asm.constant(splat(shape.esz, smallest));
             self.asm.vector(VANDPS, u, value, digits);
-            self.compare_into(shape, EQUAL_OR_UNORDERED, u, u, least);
-        } else if self.one_nan() {
-            self.compare_into(shape, UNORDERED, u, value, value);
+            self.compare_into(shape, EQUAL_OR_UNORDERED, u, u, smallest);
         } else {
-            return;
+            self.compare_into(shape, UNORDERED, u, value, value);
         }
-        self.rare_if_any(shape, u);
+        self.lanes_to_general(shape, RAX, u);
+        self.asm.test(Width::B32, RAX, RAX);
+        Some(Cc::Ne)
     }
 
     /// Traps if a lane of either is a NaN, also a quiet one, where what x86 makes of it is not ARM's.
@@ -530,7 +569,7 @@ impl Emitter<'_> {
 
     /// Traps for a denormal operand where the instructions for the operation don't. Overwrites the second
     /// scratch register.
-    fn look_at_lanes(&mut self, shape: Shape, value: Xmm) {
+    pub(super) fn look_at_lanes(&mut self, shape: Shape, value: Xmm) {
         let [_, u, _] = self.vector_scratch();
         if !self.flushes() {
             return;
@@ -560,14 +599,17 @@ impl Emitter<'_> {
         self.again_if(Cc::Ne);
     }
 
-    /// Leaves it to the runtime if any lane is a denormal number. Overwrites the last scratch register.
-    fn look_for_denormals(&mut self, shape: Shape, n: Xmm, m: Vm) {
+    /// With FPCR.FZ set, traps for a denormal operand, also beside a NaN in the other register, until FPSR has told of one. Overwrites the last
+    /// scratch register.
+    pub(super) fn look_at_operands(&mut self, shape: Shape, n: Xmm, m: Vm) {
+        if !self.flushes() {
+            return;
+        }
         let [_, _, w] = self.vector_scratch();
-        self.between_zero_and(least(shape.esz), shape, w, n);
-        self.rare_if_any(shape, w);
-        self.vector1(VMOVAPS, w, m);
-        self.between_zero_and(least(shape.esz), shape, w, w);
-        self.rare_if_any(shape, w);
+        for from in [n.into(), m] {
+            self.vector1(VMOVAPS, w, from);
+            self.compare_into(shape, EQUAL, w, w, w);
+        }
     }
 
     /// `to` = ones where a lane is no zero, and without its sign below 2 to the power of `exponent`. No number traps here.
@@ -592,8 +634,21 @@ impl Emitter<'_> {
     fn calculate(&mut self, op: Float, shape: Shape, vd: V, n: Xmm, m: Vm, clear: bool) {
         let checked = self.is_checked();
         let is_sum = op.all[0] != VMULPS;
-        if is_sum && self.is_again() {
-            self.look_for_denormals(shape, n, m);
+        if self.is_again() {
+            let [t, ..] = self.vector_scratch();
+            self.look_at_operands(shape, n, m);
+            let lanes = match shape.lanes {
+                // Each is there twice.
+                Lanes::Low if op.all[0] == VDIVPS => Lanes::Full,
+                lanes => lanes,
+            };
+            let all = Shape { lanes, ..shape };
+            self.calculate_any(op, all, n, m);
+            self.settle_nans(all, t, !is_sum);
+            return self.write_lanes(vd, shape, t, shape.lanes == Lanes::Full);
+        }
+        if self.has_met(self.word()) {
+            self.look_for_invalid(op, shape, n, m);
         }
         // Zeros of 64 bits stay zeros, but for a difference that is rounded down: that is -0.
         let clear = match shape.lanes {
@@ -623,7 +678,10 @@ impl Emitter<'_> {
         let n = self.source(vn, shape, t);
         let m = self.second(vm, shape, u);
         let bits = number_bits(shape.lanes, shape.esz);
-        let known = self.vector_has_numbers(vn, bits) && self.vector_has_numbers(vm, bits);
+        // Where what is invalid doesn't trap, a NaN may come of numbers.
+        let known = self.vector_has_numbers(vn, bits)
+            && self.vector_has_numbers(vm, bits)
+            && !self.has_met(self.word());
         let is_product = op.all[0] == VMULPS;
         let than = is_product.then(|| self.factors_no_smaller(shape.esz, vn, vm));
         self.calculate(op, shape, vd, n, m, clear);
@@ -637,10 +695,15 @@ impl Emitter<'_> {
         let n = self.source(vn, shape, t);
         let m = self.second(vm, shape, u);
         if self.is_again() {
-            self.look_for_denormals(shape, n, m);
+            self.look_at_operands(shape, n, m);
+            self.calculate_any(SUB, shape, n, m);
+        } else {
+            if self.has_met(self.word()) {
+                self.look_for_invalid(SUB, shape, n, m);
+            }
+            self.asm.vector(shape.of(SUB), t, n, m);
+            self.look_beside_nans(shape, t);
         }
-        self.asm.vector(shape.of(SUB), t, n, m);
-        self.look_beside_nans(shape, t);
         self.check_lanes(shape, t, false);
         // Of one lane, what is beside it goes too.
         let digits = match shape.lanes {
@@ -748,7 +811,7 @@ impl Emitter<'_> {
             self.vector1(VMOVQ, w, from);
         }
         // The checks see any NaN.
-        if !enough && self.meets_nans() {
+        if !enough && self.meets_nans() && !self.is_checked() {
             self.look_for_nans(shape, sum, n);
             if !direct {
                 self.vector1(VMOVQ, w, from);
@@ -844,9 +907,9 @@ impl Emitter<'_> {
         [w, u]
     }
 
-    /// Whether this FSQRT is done by [this](Emitter::roots_of_any). With FPCR.DN each NaN goes to the runtime.
+    /// Whether this FSQRT is done by [this](Emitter::roots_of_any).
     pub(super) fn meets_negatives(&self) -> bool {
-        self.has_met(self.word()) && !self.one_nan()
+        self.has_met(self.word())
     }
 
     /// FSQRT where it has often met numbers below zero, whose roots x86 calls invalid. Of these it takes the root of zero, and puts ARM's
@@ -874,7 +937,10 @@ impl Emitter<'_> {
             self.asm.general_from(signs, Width::B32, RAX, t);
             self.tell_invalid_if(shape);
         }
-        self.write_lanes(vd, shape, u, shape.lanes != Lanes::One);
+        // This leaves EFLAGS as they are too.
+        self.asm.vector_copy(t, u);
+        self.settle_nans(shape, t, false);
+        self.write_lanes(vd, shape, t, shape.lanes != Lanes::One);
     }
 
     /// Notes in FPSR that an operation was invalid if the lowest lane of `t` is all ones, and not if it is zero. Overwrites `t` and `w`.
@@ -907,12 +973,18 @@ impl Emitter<'_> {
         let [t, u, w] = self.vector_scratch();
         let n = self.source(vn, shape, w);
         let m = self.source(vm, shape, u);
-        let known = self.trap_unknown_nans(shape, t, [(vn, n), (vm, m)]);
+        let ([n, m], known) = self.step_of_numbers(shape, [(vn, n), (vm, m)]);
         let [n, m] = self.zero_together(shape, n, m);
         let two = self.lanes_of(shape, power(shape.esz, 1));
         self.vector1(VMOVAPS, t, two);
         self.asm.vector(shape.of(NMADD), t, n, m);
-        self.write_lanes(vd, shape, t, shape.lanes != Lanes::Low);
+        self.nans_of_step(shape, [vn, vm]);
+        let clear = match shape.lanes {
+            Lanes::Full => true,
+            Lanes::Low => false,
+            Lanes::One => !self.is_again(),
+        };
+        self.write_lanes(vd, shape, t, clear);
         self.numbers_from(known, shape, vd);
     }
 
@@ -923,7 +995,7 @@ impl Emitter<'_> {
         let [t, u, w] = self.vector_scratch();
         let n = self.source(vn, shape, w);
         let m = self.source(vm, shape, u);
-        let known = self.trap_unknown_nans(shape, t, [(vn, n), (vm, m)]);
+        let ([n, m], known) = self.step_of_numbers(shape, [(vn, n), (vm, m)]);
         let half = self.lanes_of(shape, power(shape.esz, -1));
         let factors = if shape.esz == Size::S && self.vector_no_smaller(vm).is_some() {
             self.asm.vector(shape.of(MUL), u, m, half);
@@ -938,7 +1010,13 @@ impl Emitter<'_> {
         let from = self.lanes_of(shape, one_and_a_half(shape.esz));
         self.vector1(VMOVAPS, t, from);
         self.asm.vector(shape.of(NMADD), t, n, m);
-        self.write_lanes(vd, shape, t, shape.lanes != Lanes::Low);
+        self.nans_of_step(shape, [vn, vm]);
+        let clear = match shape.lanes {
+            Lanes::Full => true,
+            Lanes::Low => false,
+            Lanes::One => !self.is_again(),
+        };
+        self.write_lanes(vd, shape, t, clear);
         self.numbers_from(known, shape, vd);
         if shape.esz == Size::S {
             // The product has 48 digits, so what is left of 3 is zero or no less than 2^-46.
@@ -948,7 +1026,12 @@ impl Emitter<'_> {
 
     /// [Traps](Emitter::trap_nans) for a NaN in one of two registers with these values, unless none is known to be there. Whether that is
     /// known then: if so, the result is a number too.
-    fn trap_unknown_nans(&mut self, shape: Shape, scratch: Xmm, of: [(V, Xmm); 2]) -> bool {
+    pub(super) fn trap_unknown_nans(
+        &mut self,
+        shape: Shape,
+        scratch: Xmm,
+        of: [(V, Xmm); 2],
+    ) -> bool {
         let [(vn, n), (vm, m)] = of;
         let bits = number_bits(shape.lanes, shape.esz);
         if self.vector_has_numbers(vn, bits) && self.vector_has_numbers(vm, bits) {
@@ -1120,7 +1203,7 @@ impl Emitter<'_> {
             _ => self.vector1_imm(VPERMILPD, w, n, 0b11),
         }
         self.asm.vector(shape.of(MADD), t, w, factor);
-        self.check_lanes(shape, t, true);
+        self.check_or_leave_lanes(shape, t, true);
         self.write_lanes(vd, shape, t, true);
     }
 
@@ -1166,10 +1249,14 @@ impl Emitter<'_> {
             Order::Less => (LESS, true),
         };
         let predicate = if predicate != EQUAL && self.meets_nans() {
+            let [t, u, w] = self.vector_scratch();
             if self.is_again() {
+                // Zeros may be in the last one.
+                if m != w {
+                    self.look_at_operands(shape, n, m.into());
+                }
                 self.tell_invalid();
             } else {
-                let [t, u, w] = self.vector_scratch();
                 let other = [t, u, w].into_iter().find(|&it| it != n && it != m);
                 let other = other.unwrap_or(t);
                 self.compare_into(shape, UNORDERED, other, n, m);
@@ -1681,7 +1768,7 @@ impl Emitter<'_> {
 }
 
 /// The exponent of the least normal number.
-const fn least(esz: Size) -> i32 {
+pub(super) const fn least(esz: Size) -> i32 {
     match esz {
         Size::D => -1022,
         _ => -126,

@@ -188,7 +188,7 @@ impl core::fmt::Debug for EngineKey {
     }
 }
 
-/// Written by the VMM before the start, only read after it.
+/// Written by the VMM before the start. After it only the monitor writes here, as it starts: the keys of `engine`, and the border at [`Boot::heap`].
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Boot {
@@ -199,6 +199,10 @@ pub struct Boot {
     /// The image as loaded with its zeroed data: `ImageHeader::memory` bytes.
     pub image: Span,
     /// The monitor's to use: page tables, stacks, tables.
+    ///
+    /// Where `cache` begins right behind it, the monitor moves the border between the two as it starts, and writes both back here: the lengths first and
+    /// then `cache.at`. From then on they stay until the VMM writes the block anew. So a VMM can tell which of this memory is translated code. A
+    /// monitor from before 30 December 2026 moves the border and doesn't say so.
     pub heap: Span,
     /// Translated code, within 2 GiB of the image.
     pub cache: Span,

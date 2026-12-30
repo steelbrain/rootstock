@@ -5,15 +5,18 @@ use alloc::vec::Vec;
 use core::ptr::null_mut;
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering::*};
 
-use abi::{Do, ITEMS, Item};
-use cache::store::{Act, Begins, Fetched, Host, Identity, Kept, Miss, Part, Room, Sink};
+use abi::{Boot, Do, ITEMS, Item, Span};
+use cache::RoomLeft;
+use cache::store::{
+    Act, Begins, Ends, Fetched, HEADS_AT, Head, Host, Identity, Kept, Miss, Part, Room, Sink,
+};
 use state::Plan;
 use xlate::{MadeBy, Maker};
 
 use crate::counts::{self, What};
 use crate::layout::PAGE;
 use crate::lock::Lock;
-use crate::shares::Shares;
+use crate::shares::{self, Shares, Short};
 use crate::{apart, better, heap, hearing, log, noted, patience, start, x86};
 
 /// Of the file no more than this is used.
@@ -73,7 +76,7 @@ fn is_through() -> bool {
     shared.saved.load(Acquire) == shared.given.load(Relaxed)
 }
 
-/// The [`ITEMS`] places for reads, in the heap for ever, and those of them that a vCPU has just now.
+/// The [`ITEMS`] places for reads, in the heap's first page for ever, and those of them that a vCPU has just now.
 static PLACES: AtomicPtr<Item> = AtomicPtr::new(null_mut());
 static TAKEN: AtomicU64 = AtomicU64::new(0);
 const _: () = assert!(ITEMS == u64::BITS as u64);
@@ -81,6 +84,114 @@ const _: () = assert!(ITEMS == u64::BITS as u64);
 const AT_ONCE: usize = 16;
 /// A read has so many bytes at most.
 const LONGEST: usize = 1 << 20;
+
+/// Behind the places there is room for the file's heads.
+const HEADS: u64 = ITEMS * size_of::<Item>() as u64;
+const _: () = assert!(HEADS + (HEADS_AT.len() * size_of::<Head>()) as u64 <= PAGE);
+
+/// What of the memory for the heap is for that.
+pub(crate) const fn behind_places(heap: Span) -> Span {
+    Span {
+        at: heap.at + PAGE,
+        len: heap.len - PAGE,
+    }
+}
+
+/// What the last runs with the file came to, if there is one and its disk has an answer soon: what is wanted of it is read again right behind this, so
+/// hardly any time goes. It is the first vCPU's alone, before there is a heap.
+///
+/// # Safety
+/// The first page of the heap's memory can be reached at its guest-physical address, and nobody else uses it yet.
+pub(crate) unsafe fn ends(boot: &Boot) -> Ends {
+    /// Of a second.
+    const PATIENT: u64 = 2;
+    if boot.store_len == 0 {
+        return Ends::default();
+    }
+    let (at, heads) = (boot.heap.at, boot.heap.at + HEADS);
+    let places = at as *mut Item;
+    let each = size_of::<Head>() as u64;
+    for n in 0..ITEMS {
+        let head = HEADS_AT.get(n as usize).map(|&to| Item {
+            what: Do::Read as u32,
+            at: heads + n * each,
+            to: to as u64,
+            len: each,
+            ..Item::default()
+        });
+        // SAFETY: the caller's, and all of them lie in that page.
+        unsafe {
+            places
+                .wrapping_add(n as usize)
+                .write(head.unwrap_or_default())
+        };
+    }
+    log::shared().reads_at.store(at, Relaxed);
+    let until = x86::rdtsc() + PATIENT * boot.tsc_hz;
+    let count = HEADS_AT.len();
+    // SAFETY: they were just written, and the VMM writes there only during the call.
+    let items = unsafe { core::slice::from_raw_parts(places, count) };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the machine's first moment, and the disk is what everybody waits for"
+    )]
+    while x86::rdtsc() < until {
+        x86::call_vmm_with(abi::Call::Read as u32 | (count as u32) << 16);
+        let done = |item: &Item| item.done.load(Acquire);
+        if items.iter().all(|item| done(item) == 1) {
+            // SAFETY: the VMM has filled both, and is through with them.
+            let [first, second] = unsafe { &*(heads as *const [Head; 2]) };
+            return Ends::in_heads([first, second]);
+        }
+        if items.iter().any(|item| !matches!(done(item), 1 | 3)) {
+            break;
+        }
+        let next = x86::rdtsc() + boot.tsc_hz / 10_000;
+        while x86::rdtsc() < next {
+            core::hint::spin_loop();
+        }
+    }
+    Ends::default()
+}
+
+/// Notes what this run comes to, for the next one: the part of the room for each side that would have let both run full together. All that it was
+/// told so far counts, each by how many units went since the time before, so that a long run's last minutes are no more than they are. For whoever tells of
+/// the minute, and before the end.
+pub(crate) fn note_ends(kept: &Kept<'_>, room: &RoomLeft) {
+    /// Where units go for code though programs have so much room, in percent, it was the kernel's.
+    const KERNELS: u64 = 80;
+    static GONE: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+    static ENDS: AtomicU64 = AtomicU64::new(0);
+    static OF: AtomicU64 = AtomicU64::new(0);
+    let boot = start::boot();
+    let (cpus, ram) = (boot.cpus.into(), boot.ram.len);
+    let Some(divided) = start::divided().filter(|_| boot.store_len != 0) else {
+        return;
+    };
+    let went = |side: usize| {
+        let gone = room.gone[side];
+        gone.saturating_sub(GONE[side].swap(gone, Relaxed))
+    };
+    let [for_notes, for_code] = [0, 1].map(went);
+    let programs = room.code[0];
+    let (went, short, other) = if for_notes > for_code {
+        (for_notes, Short::Notes, programs)
+    } else {
+        (for_code, Short::Code, room.notes)
+    };
+    if went == 0 || short == Short::Code && programs < KERNELS {
+        return;
+    }
+    let its = went * u64::from(shares::wanted(divided, cpus, ram, short, other));
+    let (ends, of) = (
+        ENDS.fetch_add(its, Relaxed) + its,
+        OF.fetch_add(went, Relaxed) + went,
+    );
+    kept.ended(
+        shares::size(divided[0] + divided[1], cpus, ram),
+        (ends / of) as u16,
+    );
+}
 
 /// The bytes of the heap that nothing here may use: [`Shares::work`].
 static WORK: AtomicU64 = AtomicU64::new(0);
@@ -109,13 +220,8 @@ fn made(plan: &Plan, shares: Shares, begins: Begins) -> Kept<'static> {
     let mut room = Room::of(shares.kept as usize);
     if start::boot().store_len != 0 {
         noted::begin();
-        let places: Vec<Item> = (0..ITEMS).map(|_| Item::default()).collect();
-        let places = places.leak().as_mut_ptr();
-        PLACES.store(places, Relaxed);
-        let shared = log::shared();
-        shared
-            .reads_at
-            .store(heap::physical(places.cast()), Relaxed);
+        // `ends` has made them, and told the VMM.
+        PLACES.store(heap::reach(start::boot().heap.at).cast(), Relaxed);
     } else {
         let others = room.profiles + room.entries;
         (room.at_hand, room.waiting) = (shares.kept as usize - others, 0);

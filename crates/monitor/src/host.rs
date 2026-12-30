@@ -122,6 +122,14 @@ pub(crate) fn make() {
     };
     assert!(plan.map.x[31] == way::SP_HOME, "SP is not in r11");
     log::log!("monitor: register plan {}", plan.id);
+    if let Some([heap, code]) = start::divided() {
+        let mib = |bytes: u64| bytes >> 20;
+        log::log!(
+            "monitor: {} MiB of memory for translated code, {} for all else",
+            mib(code),
+            mib(heap)
+        );
+    }
     let rest = heap::left() * PAGE;
     if !shares::is_enough(rest, cpus as u64) {
         log::crash(format_args!(
@@ -186,6 +194,13 @@ pub(crate) fn cache() -> &'static Cache {
 /// `None`: it isn't made yet, or never is, as in a self-test.
 pub(crate) fn cache_if_there() -> Option<&'static Cache> {
     MACHINE.try_get().map(|machine| &machine.codes.cache)
+}
+
+/// What this run comes to, for the next one with its translation file.
+pub(crate) fn note_ends(room: &cache::RoomLeft) {
+    if let Some(machine) = MACHINE.try_get() {
+        store::note_ends(machine.kept, room);
+    }
 }
 
 /// Where the machine's units have the ARM registers.
@@ -1527,6 +1542,7 @@ impl Monitor {
     /// The machine is about to stop; until it does, this vCPU must do nothing more.
     fn end(&mut self, call: abi::Call) -> ! {
         cache().away(self.here.number);
+        note_ends(&cache().room());
         store::finish(MACHINE.get().kept);
         noted::tell();
         better::tell_all();

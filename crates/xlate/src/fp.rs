@@ -39,6 +39,7 @@ use a64::{
 use state::Flags;
 use unit::Ctx;
 
+use self::lanes::{ADD, DIV, Float, MUL, SUB, Shape};
 use crate::asm::{Alu, Cc, Count, Gpr, Mem, RAX, RCX, RDX, Rm, Shift, Vm, Vop, Width, Xmm};
 use crate::emit::{Done, Emitter, Form, Test, Uncovered};
 use crate::integer::holds;
@@ -115,11 +116,7 @@ const fn width(sf: bool) -> Width {
 #[must_use]
 pub fn learns(word: u32) -> bool {
     let size = match decode(word) {
-        Inst::Fp2 {
-            op: Fp2Op::Div | Fp2Op::Max | Fp2Op::Min | Fp2Op::MaxNm | Fp2Op::MinNm,
-            size,
-            ..
-        }
+        Inst::Fp2 { size, .. }
         | Inst::Fp1 {
             op: Fp1Op::Sqrt,
             size,
@@ -137,11 +134,16 @@ pub fn learns(word: u32) -> bool {
         } => size,
         Inst::V3 { op, esz, .. } => {
             use V3Op::{
-                Facge, Facgt, Fcmge, Fcmgt, Fmax, Fmaxnm, Fmin, Fminnm, Fmla, Fmls, Frecps, Frsqrts,
+                Fabd, Facge, Facgt, Fadd, Fcmge, Fcmgt, Fdiv, Fmax, Fmaxnm, Fmin, Fminnm, Fmla,
+                Fmls, Fmul, Frecps, Frsqrts, Fsub,
             };
             if !matches!(
                 op,
-                Facge
+                Fabd | Fadd
+                    | Fsub
+                    | Fmul
+                    | Fdiv
+                    | Facge
                     | Facgt
                     | Fcmge
                     | Fcmgt
@@ -159,7 +161,7 @@ pub fn learns(word: u32) -> bool {
             esz
         }
         Inst::VElem {
-            op: V3Op::Fmla | V3Op::Fmls,
+            op: V3Op::Fmul | V3Op::Fmla | V3Op::Fmls,
             esz,
             ..
         }
@@ -256,9 +258,9 @@ impl Emitter<'_> {
                 vn,
                 vm,
             } => match op {
-                Fp2Op::Add => self.arithmetic(VADDSS, VADDSD, size, vd, vn, vm),
-                Fp2Op::Sub => self.arithmetic(VSUBSS, VSUBSD, size, vd, vn, vm),
-                Fp2Op::Div => self.arithmetic(VDIVSS, VDIVSD, size, vd, vn, vm),
+                Fp2Op::Add => self.arithmetic(ADD, size, vd, vn, vm),
+                Fp2Op::Sub => self.arithmetic(SUB, size, vd, vn, vm),
+                Fp2Op::Div => self.arithmetic(DIV, size, vd, vn, vm),
                 Fp2Op::Mul => self.multiply(false, size, vd, vn, vm),
                 Fp2Op::Nmul => self.multiply(true, size, vd, vn, vm),
                 // A quiet NaN is an invalid operand for x86 here, so the two kinds are one.
@@ -381,30 +383,14 @@ impl Emitter<'_> {
         }
     }
 
-    /// Leaves a NaN to the runtime if there is only one that may come out.
+    /// Sees to it that a NaN is the one that may come out, if there is only one: [`Emitter::check_lanes`]. `value` is a scratch register then.
     fn check_nan(&mut self, size: Size, value: Xmm) {
-        if self.one_nan() {
-            self.asm
-                .vector_flags(by(size, VUCOMISS, VUCOMISD), value, value);
-            self.rare_if(Cc::P);
-        }
+        self.check_lanes(Shape::one(size), value, false);
     }
 
-    /// The same for a result that may be the smallest normal number: x86 has then rounded up to it, and
-    /// ARM flushed it before that.
+    /// The same for a result that may be the smallest normal number.
     fn check_result(&mut self, size: Size, value: Xmm) {
-        if !self.flushes() {
-            return self.check_nan(size, value);
-        }
-        let [_, u, _] = self.vector_scratch();
-        let digits = self.asm.constant(sign(size) - 1);
-        let smallest = power(size, if size == Size::D { -1022 } else { -126 });
-        let smallest = self.asm.constant(smallest.into());
-        self.asm.vector(VANDPS, u, value, digits);
-        self.asm
-            .vector_flags(by(size, VUCOMISS, VUCOMISD), u, smallest);
-        // Or a NaN.
-        self.rare_if(Cc::E);
+        self.check_lanes(Shape::one(size), value, true);
     }
 
     /// Traps for a denormal operand where the instructions for the operation don't.
@@ -584,12 +570,13 @@ impl Emitter<'_> {
         if direct { self.vector_dest(vd, t) } else { t }
     }
 
-    fn arithmetic(&mut self, single: Vop, double: Vop, size: Size, vd: V, vn: V, vm: V) {
+    fn arithmetic(&mut self, op: Float, size: Size, vd: V, vn: V, vm: V) {
         let [t, u, _] = self.vector_scratch();
+        let one = Shape::one(size);
         if size == Size::H {
             self.widen_half(t, vn);
             self.widen_half(u, vm);
-            self.asm.vector(single, t, t, u);
+            self.asm.vector(Shape::one(Size::S).of(op), t, t, u);
             self.check_nan(Size::S, t);
             return self.write_half(vd, t);
         }
@@ -597,37 +584,22 @@ impl Emitter<'_> {
         let n = self.vector_read_low(vn, size, t);
         let m = self.vector_operand(vm);
         if self.is_again() {
-            return self.zero_by_zero(vd, size, clean);
+            self.look_at_operands(one, n, m);
+            self.calculate_any(op, one, n, m);
+            self.settle_nans(one, t, false);
+            return self.write_float(vd, size, t, false);
         }
-        // JavaScriptCore does that some 7,000 times a second in a page that makes functions, always at the same place.
-        let meets_zeros = double == VDIVSD && self.has_met(self.word());
-        if meets_zeros {
-            self.asm.vector(VORPS, u, n, m);
-            self.asm.low_half(RAX, u);
-            if size == Size::S {
-                self.asm.alu(Width::B32, Alu::Add, RAX, RAX);
-            } else {
-                self.asm.alu(Width::B64, Alu::Add, RAX, RAX);
-            }
-            self.again_if(Cc::E);
+        // JavaScriptCore divides zero by zero some 7,000 times a second in a page that makes functions, always at the same place.
+        let learnt = self.has_met(self.word());
+        if learnt {
+            self.look_for_invalid(op, one, n, m);
         }
         let to = self.result(vd, clean && !self.one_nan());
-        self.asm.vector(by(size, single, double), to, n, m);
+        self.asm.vector(one.of(op), to, n, m);
         self.check_nan(size, to);
         let known = [vn, vm].map(|v| self.vector_has_numbers(v, number_bits(Lanes::One, size)));
         self.write_float(vd, size, to, clean);
-        self.numbers_from_one(known == [true; 2] && !meets_zeros, size, vd);
-    }
-
-    /// ARM's NaN for that, and FPSR has it.
-    fn zero_by_zero(&mut self, vd: V, size: Size, clean: bool) {
-        let [t, ..] = self.vector_scratch();
-        self.tell_invalid();
-        // All of the exponent, and the first digit.
-        let digits = if size == Size::S { 22 } else { 51 };
-        let nan = self.asm.constant(sign(size) - (1 << digits));
-        self.vector1(VMOVAPS, t, nan);
-        self.write_float(vd, size, t, clean);
+        self.numbers_from_one(known == [true; 2] && !learnt, size, vd);
     }
 
     fn multiply(&mut self, negate: bool, size: Size, vd: V, vn: V, vm: V) {
@@ -650,18 +622,32 @@ impl Emitter<'_> {
         let clean = self.is_clean(vn, size);
         let n = self.vector_read_low(vn, size, t);
         let m = self.vector_operand(vm);
+        let one = Shape::one(size);
+        let minus = self.asm.constant(sign(size));
+        if self.is_again() {
+            self.look_at_operands(one, n, m);
+            self.calculate_any(MUL, one, n, m);
+            self.settle_nans(one, t, true);
+            if negate {
+                self.asm.vector(VXORPS, t, t, minus);
+            }
+            return self.write_float(vd, size, t, false);
+        }
+        let learnt = self.has_met(self.word());
+        if learnt {
+            self.look_for_invalid(MUL, one, n, m);
+        }
         let direct = clean && !negate && !self.one_nan() && !self.flushes();
         let to = self.result(vd, direct);
         self.asm.vector(by(size, VMULSS, VMULSD), to, n, m);
         self.check_result(size, to);
         if negate {
-            let sign = self.asm.constant(sign(size));
-            self.asm.vector(VXORPS, to, to, sign);
+            self.asm.vector(VXORPS, to, to, minus);
         }
         let known = [vn, vm].map(|v| self.vector_has_numbers(v, number_bits(Lanes::One, size)));
         let than = self.factors_no_smaller(size, vn, vm);
         self.write_float(vd, size, to, clean);
-        self.numbers_from_one(known == [true; 2], size, vd);
+        self.numbers_from_one(known == [true; 2] && !learnt, size, vd);
         self.product_is_no_smaller(vd, than);
     }
 
@@ -674,10 +660,7 @@ impl Emitter<'_> {
             (by(size, VMINSS, VMINSD), VORPS)
         };
         if size != Size::H && self.meets_nans() {
-            let shape = lanes::Shape {
-                lanes: Lanes::One,
-                esz: size,
-            };
+            let shape = Shape::one(size);
             return self.extremes_and_nans(largest, to_numbers, shape, vd, [vn, vm]);
         }
         if size == Size::H {
@@ -723,12 +706,9 @@ impl Emitter<'_> {
             return self.write_half(vd, t);
         }
         let meets_nans = self.meets_nans();
-        if meets_nans && self.is_again() {
+        if self.is_again() {
             let (op, turned) = nans::of_scalars(op);
-            let shape = lanes::Shape {
-                lanes: Lanes::One,
-                esz: size,
-            };
+            let shape = Shape::one(size);
             let factor = nans::Factor {
                 from: vm,
                 lane: None,
@@ -856,10 +836,7 @@ impl Emitter<'_> {
             return self.write_half(vd, t);
         }
         if self.meets_negatives() {
-            let shape = lanes::Shape {
-                lanes: Lanes::One,
-                esz: size,
-            };
+            let shape = Shape::one(size);
             return self.roots_of_any(shape, vd, vn);
         }
         let to = self.result(vd, !self.one_nan());
@@ -1105,7 +1082,7 @@ impl Emitter<'_> {
                     self.asm.vector_imm(VINSERTPS, t, n, n, 0b1110);
                     n = t;
                 }
-                self.check_nan(from, n);
+                self.leave_nan(from, n);
                 let to = self.vector_dest(vd, t);
                 self.asm.vector_into(VCVTPS2PH, to, n, Some(AS_MXCSR));
                 self.vector_write_low(vd, Size::H, to);

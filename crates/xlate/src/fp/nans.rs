@@ -1,10 +1,14 @@
 //! Instructions that have often met a NaN, or a number that no integer is near enough to.
 //!
-//! In a comparison, an extreme, a product with an addend and a conversion x86 calls a quiet NaN invalid, or takes another one than ARM.
+//! In a comparison, an extreme, a product with an addend and a conversion x86 calls a quiet NaN invalid, or takes another one than ARM. And where
+//! an operation makes one, of infinity less infinity or of zero times infinity, it is x86's own.
 //! So the ordinary code raises an exception for one, and the runtime does the instruction (docs/interfaces.md, section 6). That costs
 //! nothing where there is none, and most programs have none. Some have them at one place all the time: `undefined < 1` in JavaScript, or
 //! the state of a filter that has met one once. An instruction that has raised 100 exceptions ([`learns`](super::learns)) gets the code
 //! here. It looks for such numbers by comparisons that a quiet NaN passes, and sees to them off the main way.
+//!
+//! With FPCR.DN set only one NaN may come out, and x86 gives any. There a result that is one has the instruction done once more off the main way,
+//! from the start on, which ends with [`Emitter::settle_nans`].
 //!
 //! A signaling NaN raises an exception in these comparisons too, before anything has changed. So every NaN from there on is a quiet one, and
 //! ARM's result, if it is a NaN, is one of the operands as it is.
@@ -13,12 +17,12 @@ use a64::{Fp3Op, Lanes, Size, V};
 
 use super::lanes::{
     EQUAL, Float, GREATER_OR_EQUAL, MADD, MAX, MIN, MSUB, NMADD, NMSUB, NOT_LESS, ORDERED, Shape,
-    UNORDERED,
+    UNORDERED, least,
 };
 use super::power;
-use crate::asm::{Alu, Cc, Gpr, RAX, RCX, RDX, Vm, Width, Xmm};
+use crate::asm::{Alu, Cc, Gpr, Mem, RAX, RCX, RDX, Vm, Width, Xmm};
 use crate::emit::Emitter;
-use crate::vector::{SRLD, sign, splat};
+use crate::vector::{SRLD, number_bits, sign, splat};
 use crate::vop::*;
 
 /// Added to a predicate of `VCMPPS` that a quiet NaN doesn't pass, it does.
@@ -32,9 +36,240 @@ pub(super) struct Factor {
 }
 
 impl Emitter<'_> {
-    /// Whether this instruction gets the code here. If FPCR isn't in its default state the runtime does each NaN as before.
+    /// Whether this instruction gets the code here.
     pub(super) fn meets_nans(&self) -> bool {
-        self.has_met(self.word()) && !self.is_checked() && !self.is_alternate()
+        self.has_met(self.word()) && !self.is_alternate()
+    }
+
+    /// The NaN that ARM makes itself, in each lane.
+    fn made_nan(&mut self, shape: Shape) -> Vm {
+        // All of the exponent, and the first digit.
+        let digits = if shape.esz == Size::S { 22 } else { 51 };
+        self.lanes_of(shape, sign(shape.esz) - (1 << digits))
+    }
+
+    /// The end of what is done again: with FPCR.DN each NaN of `value`, a scratch register, becomes the only one there is. `tiny`: with FPCR.FZ
+    /// a result that may have been rounded up to the smallest normal number goes to the runtime. Overwrites the last two scratch registers.
+    pub(super) fn settle_nans(&mut self, shape: Shape, value: Xmm, tiny: bool) {
+        let [_, u, _] = self.vector_scratch();
+        if self.one_nan() {
+            self.compare_into(shape, UNORDERED, u, value, value);
+            self.asm.vector(VPANDN, value, u, value);
+            let nan = self.made_nan(shape);
+            self.asm.vector(VPAND, u, u, nan);
+            self.asm.vector(VPOR, value, value, u);
+        }
+        if tiny && self.flushes() {
+            let digits = self.lanes_of(shape, sign(shape.esz) - 1);
+            // In all lanes, or the zeros of those that don't count would be the same.
+            let smallest = splat(shape.esz, power(shape.esz, least(shape.esz)));
+            let smallest = self.asm.constant(smallest);
+            self.asm.vector(VPAND, u, value, digits);
+            self.compare_into(shape, EQUAL, u, u, smallest);
+            self.lanes_to_general(shape, RAX, u);
+            self.asm.test(Width::B32, RAX, RAX);
+            // What it has written until now are scratch words, and FPSR's bit for what is invalid, which comes again.
+            self.rare_if_put_back(Cc::Ne);
+        }
+    }
+
+    /// Infinity in all lanes, also those that don't count: there it is not the same as the zeros that a magnitude has.
+    fn infinity(&mut self, shape: Shape) -> Vm {
+        self.asm.constant(splat(shape.esz, infinity(shape.esz)))
+    }
+
+    /// `to` = a bit for each lane of `from` that is infinite or a NaN. Overwrites the last scratch register.
+    fn without_end(&mut self, shape: Shape, to: Gpr, from: Vm) {
+        let [_, _, w] = self.vector_scratch();
+        let digits = self.lanes_of(shape, sign(shape.esz) - 1);
+        let infinity = self.infinity(shape);
+        self.vector1(VMOVAPS, w, from);
+        self.asm.vector(VPAND, w, w, digits);
+        self.compare_into(shape, NOT_LESS | PASSES, w, w, infinity);
+        self.lanes_to_general(shape, to, w);
+    }
+
+    /// Goes to [the code below](Emitter::calculate_any) before a sum, difference, product or quotient that may be invalid: no operand of such
+    /// a sum is finite, nor both factors, and the divisor is zero or infinite. `n` and `m` are not in the last scratch register, which this
+    /// overwrites.
+    pub(super) fn look_for_invalid(&mut self, op: Float, shape: Shape, n: Xmm, m: Vm) {
+        let [_, _, w] = self.vector_scratch();
+        match op.all[0] {
+            VMULPS => {
+                self.without_end(shape, RAX, n.into());
+                self.without_end(shape, RCX, m);
+            }
+            VDIVPS => {
+                self.without_end(shape, RAX, m);
+                self.vector1(VMOVAPS, w, m);
+                let zero = self.asm.constant(0);
+                self.compare_into(shape, EQUAL, w, w, zero);
+                self.lanes_to_general(shape, RCX, w);
+            }
+            _ => {
+                self.without_end(shape, RAX, n.into());
+                self.asm.test(Width::B32, RAX, RAX);
+                return self.again_if(Cc::Ne);
+            }
+        }
+        self.asm.alu(Width::B32, Alu::Or, RAX, RCX);
+        self.again_if(Cc::Ne);
+    }
+
+    /// The first scratch register = `op` of any two numbers, which may be in the first two. What is invalid is told of and becomes the NaN that
+    /// ARM makes. Of two NaNs x86 takes the first, as ARM does. Overwrites all scratch registers. Above a single lane there is anything.
+    pub(super) fn calculate_any(&mut self, op: Float, shape: Shape, n: Xmm, m: Vm) {
+        let [t, u, w] = self.vector_scratch();
+        let [first, second, invalid] = [0, 1, 2].map(Self::waiting);
+        self.asm.vector_store_all(first, n);
+        self.vector1(VMOVAPS, u, m);
+        self.asm.vector_store_all(second, u);
+        let digits = self.lanes_of(shape, sign(shape.esz) - 1);
+        let infinity = self.infinity(shape);
+        let zero = self.asm.constant(0);
+        // `t` = the lanes in which it is.
+        match op.all[0] {
+            VMULPS => {
+                for (none, all) in [(first, second), (second, first)] {
+                    self.asm.vector_load_all(t, none);
+                    self.compare_into(shape, EQUAL, t, t, zero);
+                    self.asm.vector_load_all(u, all);
+                    self.asm.vector(VPAND, u, u, digits);
+                    self.compare_into(shape, EQUAL, u, u, infinity);
+                    self.asm.vector(VPAND, t, t, u);
+                    if none == first {
+                        self.asm.vector_store_all(invalid, t);
+                    }
+                }
+                self.asm.vector(VPOR, t, t, invalid);
+            }
+            VDIVPS => {
+                self.asm.vector_load_all(t, first);
+                self.asm.vector(VPOR, w, t, u);
+                self.asm.vector(VPAND, w, w, digits);
+                self.compare_into(shape, EQUAL, w, w, zero);
+                self.asm.vector(VPAND, t, t, digits);
+                self.compare_into(shape, EQUAL, t, t, infinity);
+                self.asm.vector(VPAND, u, u, digits);
+                self.compare_into(shape, EQUAL, u, u, infinity);
+                self.asm.vector(VPAND, t, t, u);
+                self.asm.vector(VPOR, t, t, w);
+            }
+            its => {
+                if its == VADDPS {
+                    let signs = self.lanes_of(shape, sign(shape.esz));
+                    self.asm.vector(VPXOR, u, u, signs);
+                }
+                self.asm.vector_load_all(t, first);
+                self.compare_into(shape, EQUAL, u, t, u);
+                self.asm.vector(VPAND, t, t, digits);
+                self.compare_into(shape, EQUAL, t, t, infinity);
+                self.asm.vector(VPAND, t, t, u);
+            }
+        }
+        self.asm.vector_store_all(invalid, t);
+        self.lanes_to_general(shape, RAX, t);
+        // Zeros there, over one.
+        self.asm.vector(VPANDN, w, t, first);
+        self.asm.vector(VPANDN, u, t, second);
+        if op.all[0] == VDIVPS {
+            let one = self.lanes_of(shape, power(shape.esz, 0));
+            self.asm.vector(VPAND, t, t, one);
+            self.asm.vector(VPOR, u, u, t);
+            if self.flushes() {
+                self.quotient_by_zero(shape, second);
+            }
+        }
+        self.asm.vector(shape.of(op), w, w, u);
+        self.asm.vector_load_all(u, invalid);
+        self.asm.vector(VPANDN, t, u, w);
+        let nan = self.made_nan(shape);
+        self.asm.vector(VPAND, u, u, nan);
+        self.asm.vector(VPOR, t, t, u);
+        self.asm.test(Width::B32, RAX, RAX);
+        let valid = self.asm.skip_if(Cc::E);
+        self.tell_invalid();
+        self.asm.land(valid);
+    }
+
+    /// With FPCR.FZ set a division by zero may trap too, until FPSR has told of a denormal operand. So the dividend, in the last scratch register,
+    /// becomes infinite over a divisor that is zero, in the second: that has the same quotient. `kept`: scratch words. Overwrites the first
+    /// scratch register.
+    fn quotient_by_zero(&mut self, shape: Shape, kept: Mem) {
+        /// FPSR's bit for it.
+        const BY_ZERO: i32 = 1 << 1;
+        let [t, u, w] = self.vector_scratch();
+        let digits = self.lanes_of(shape, sign(shape.esz) - 1);
+        let infinity = self.infinity(shape);
+        let zero = self.asm.constant(0);
+        self.asm.vector_store_all(kept, u);
+        self.compare_into(shape, EQUAL, t, u, zero);
+        self.compare_into(shape, ORDERED, u, w, w);
+        self.asm.vector(VPAND, t, t, u);
+        // Infinity by zero is no division by zero.
+        self.asm.vector(VPAND, u, w, digits);
+        self.compare_into(shape, EQUAL, u, u, infinity);
+        self.asm.vector(VPANDN, u, u, t);
+        self.lanes_to_general(shape, RDX, u);
+        self.asm.vector(VPAND, u, t, infinity);
+        self.asm.vector(VPAND, t, t, digits);
+        self.asm.vector(VPANDN, w, t, w);
+        self.asm.vector(VPOR, w, w, u);
+        self.asm.vector_load_all(u, kept);
+        self.asm.test(Width::B32, RDX, RDX);
+        let none = self.asm.skip_if(Cc::E);
+        let fpsr = Mem::state(core::mem::offset_of!(state::Cpu, fpsr));
+        self.asm.alu_imm(Width::B32, Alu::Or, fpsr, BY_ZERO);
+        self.asm.land(none);
+    }
+
+    /// The operands of FRECPS and FRSQRTS, from the last scratch register and the second or from their homes, as numbers: a NaN traps. Where that
+    /// was often so they are zeros there, and [`Emitter::nans_of_step`] is to come. The second result: whether the step's is known to be a number.
+    /// Overwrites the first scratch register.
+    pub(super) fn step_of_numbers(
+        &mut self,
+        shape: Shape,
+        [(vn, n), (vm, m)]: [(V, Xmm); 2],
+    ) -> ([Xmm; 2], bool) {
+        let [t, u, w] = self.vector_scratch();
+        let bits = number_bits(shape.lanes, shape.esz);
+        if !self.has_met(self.word())
+            || self.vector_has_numbers(vn, bits) && self.vector_has_numbers(vm, bits)
+        {
+            return ([n, m], self.trap_unknown_nans(shape, t, [(vn, n), (vm, m)]));
+        }
+        let (n, m) = (self.known(n, w), self.known(m, u));
+        if self.is_again() && self.flushes() {
+            for operand in [n, m] {
+                self.compare_into(shape, EQUAL, t, operand, operand);
+            }
+        }
+        self.compare_into(shape, UNORDERED, t, n, m);
+        if !self.is_again() {
+            self.again_if_any(shape, t);
+            return ([n, m], false);
+        }
+        self.asm.vector(VPANDN, w, t, n);
+        self.asm.vector(VPANDN, u, t, m);
+        ([w, u], false)
+    }
+
+    /// The first scratch register = the NaNs of such a step where there was one, and its own elsewhere. ARM changes the sign of the first operand,
+    /// a NaN's too.
+    pub(super) fn nans_of_step(&mut self, shape: Shape, [vn, vm]: [V; 2]) {
+        if !self.is_again() {
+            return;
+        }
+        let [t, u, w] = self.vector_scratch();
+        for (from, turned) in [(vm, false), (vn, true)] {
+            self.copy_of(from, shape, u);
+            if turned {
+                let signs = self.lanes_of(shape, sign(shape.esz));
+                self.asm.vector(VXORPS, u, u, signs);
+            }
+            self.take_nans(shape, t, u, w);
+        }
+        self.settle_nans(shape, t, false);
     }
 
     /// The register, or a copy in `scratch` if it is one that comparisons don't know: they know 16.
@@ -60,7 +295,7 @@ impl Emitter<'_> {
     }
 
     /// `to` = a bit for each lane of `mask`.
-    fn lanes_to_general(&mut self, shape: Shape, to: Gpr, mask: Xmm) {
+    pub(super) fn lanes_to_general(&mut self, shape: Shape, to: Gpr, mask: Xmm) {
         let op = shape.packed(VMOVMSKPS, VMOVMSKPD);
         self.asm.general_from(op, Width::B32, to, mask);
         if shape.lanes == Lanes::One {
@@ -95,6 +330,7 @@ impl Emitter<'_> {
             self.again_if_any(shape, w);
             return self.write_extremes(largest, shape, vd, [vn, vm], [n, m]);
         }
+        self.look_at_operands(shape, n, m.into());
         if to_numbers {
             // Where one is a NaN, the other twice.
             self.compare_into(shape, UNORDERED, w, n, n);
@@ -132,6 +368,7 @@ impl Emitter<'_> {
                 self.take_nans(shape, t, u, w);
             }
         }
+        self.settle_nans(shape, t, false);
         self.write_lanes(vd, shape, t, shape.lanes != Lanes::One);
     }
 
@@ -163,14 +400,18 @@ impl Emitter<'_> {
         // Beside an addend that is a NaN, zero times infinity still is invalid.
         self.copy_of(va, shape, t);
         self.last_factor(shape, m);
+        self.look_at_operands(shape, t, u.into());
         self.compare_into(shape, UNORDERED, w, t, t);
         self.lanes_to_general(shape, RAX, w);
         self.copy_of(vn, shape, w);
+        if self.flushes() {
+            self.compare_into(shape, EQUAL, w, w, w);
+            self.copy_of(vn, shape, w);
+        }
         for (to, factor) in [(RCX, w), (RDX, u)] {
             let digits = self.lanes_of(shape, sign(shape.esz) - 1);
             self.asm.vector(VPAND, w, factor, digits);
-            let infinity = power(shape.esz, if shape.esz == Size::D { 1024 } else { 128 });
-            let infinity = self.lanes_of(shape, infinity);
+            let infinity = self.infinity(shape);
             self.compare_into(shape, EQUAL, w, w, infinity);
             self.lanes_to_general(shape, to, w);
         }
@@ -200,6 +441,7 @@ impl Emitter<'_> {
             self.take_nans(shape, t, u, w);
         }
         self.vector_scratch_is_gone();
+        self.settle_nans(shape, t, true);
         // Zero less zero is -0 if it is rounded down.
         let clear = match shape.lanes {
             Lanes::Full => true,
@@ -264,6 +506,7 @@ impl Emitter<'_> {
     pub(super) fn double_to_nearest(&mut self, rounding: Option<u8>, shape: Shape, vd: V, vn: V) {
         let [t, ..] = self.vector_scratch();
         let mut n = self.source(vn, shape, t);
+        self.look_at_lanes(shape, n);
         if let Some(rounding) = rounding {
             // Those out of reach are integers.
             self.asm.vector_imm(VROUNDSD, t, n, n, rounding);
@@ -277,10 +520,24 @@ impl Emitter<'_> {
     pub(super) fn signal_flags(&mut self, swapped: bool, size: Size, vn: V, vm: Option<V>) {
         self.float_flags(false, swapped, size, vn, vm);
         let numbers = self.asm.skip_if(Cc::Np);
+        if self.flushes() {
+            // Beside a NaN x86 says nothing of a denormal operand.
+            let [t, u, _] = self.vector_scratch();
+            for (operand, scratch) in [(Some(vn), t), (vm, u)] {
+                if let Some(operand) = operand {
+                    let operand = self.vector_read_low(operand, size, scratch);
+                    self.look_at(size, operand);
+                }
+            }
+        }
         self.tell_invalid();
         self.float_flags(false, swapped, size, vn, vm);
         self.asm.land(numbers);
     }
+}
+
+const fn infinity(size: Size) -> u64 {
+    power(size, if matches!(size, Size::D) { 1024 } else { 128 })
 }
 
 /// What [`Emitter::sum_and_nans`] takes for these.
