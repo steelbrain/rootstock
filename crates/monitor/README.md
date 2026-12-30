@@ -42,7 +42,8 @@ requests for which a `dsb` waits is sent [20 to 50 us late](src/checks/held_back
 said in [`checks.rs`](src/checks.rs).
 
 It looks at every fourth entry to EL0 and every sixteenth to EL1, so what is wrong for a few milliseconds may pass unseen, and a
-run without a line says less than it seems. `cargo xtask vm --checks the_checks_tell` shows that they find what they are there
+run without a line says less than it seems. A vCPU whose check took over a millisecond, as they all wait for each other on a host with too few CPUs,
+goes without for as long, and the lines say for how many entries. `cargo xtask vm --checks the_checks_tell` shows that they find what they are there
 for: in its machines some `TLBI`s and `IC`s take effect 40 ms late, and every entry is looked at meanwhile. See [`plant.rs`](src/plant.rs).
 
 To see where the time goes, `cargo xtask vm --counts --no-capture linux_runs` starts Linux on a monitor with the

@@ -31,16 +31,16 @@ const CPUS: u64 = 2;
 /// The other vCPU rests too.
 static RESTS: Line = Line::new();
 /// Of an app.
-const PAGES: u64 = 200;
+pub(crate) const PAGES: u64 = 200;
 /// Words of a function, and functions of a page.
 const LEN: usize = 64;
 /// Of a function, never taken.
 const BRANCHES: usize = 13;
 const EACH: usize = PAGE as usize / 4 / LEN;
-const FUNCTIONS: u64 = PAGES * EACH as u64;
+pub(crate) const FUNCTIONS: u64 = PAGES * EACH as u64;
 const ROUNDS: usize = 2;
 /// Where the pages of an app's functions are.
-const fn code_at(app: usize) -> u64 {
+pub(crate) const fn code_at(app: usize) -> u64 {
     TEXT + (app as u64 + 1) * RUN
 }
 
@@ -156,13 +156,17 @@ fn call(number: usize, first: u64, pages: u64) -> u64 {
     let sum = run_el0(TEXT, at, at + pages * PAGE);
     let took = now() - since;
     let first = number as u64 * FUNCTIONS + first * EACH as u64;
-    let its = first..first + pages * EACH as u64;
-    let right = its.fold(0u64, |sum, number| number ^ sum.rotate_right(7));
+    let right = sum_of(first..first + pages * EACH as u64);
     if sum != right {
         say!("app {number} came to {sum:#x} and not to {right:#x}");
         crate::psci::off();
     }
     took
+}
+
+/// What the functions of these numbers come to, called one after the other.
+pub(crate) fn sum_of(functions: impl Iterator<Item = u64>) -> u64 {
+    functions.fold(0, |sum, number| number ^ sum.rotate_right(7))
 }
 
 pub(crate) fn day() -> ! {

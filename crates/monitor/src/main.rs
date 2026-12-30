@@ -16,6 +16,7 @@
 //! - `percpu`: a vCPU's stacks, descriptor tables and data. `traps`: every exception and interrupt.
 //! - `meltdown`: whether the CPU has the fault that lets a program read its kernel. It is tested on any other machine too.
 //! - `alone`: keeps other vCPUs out of ARM code for a moment. `patience`: how a vCPU waits for another, which the host may not be running. `rest`: how it waits for work.
+//!   `kicks`: how one that waits for a lock is told that it has it.
 //!   `waits`: how the CPU does that without running.
 //! - `x86`: the instructions Rust has no word for. `apic`: interrupts between vCPUs, and the timer.
 //! - `idle`: what is done while a vCPU has no work. `hot`: samples of where vCPUs are. `calls`: who calls whom, by these samples.
@@ -49,6 +50,9 @@ mod copies;
 mod deaf;
 #[cfg(any(target_os = "none", test))]
 mod frames;
+#[cfg(any(target_os = "none", test))]
+#[cfg_attr(test, expect(dead_code, reason = "its users are not in the tests"))]
+mod kicks;
 #[cfg(any(target_os = "none", test))]
 #[cfg_attr(test, expect(dead_code, reason = "its users are not in the tests"))]
 mod lock;

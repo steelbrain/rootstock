@@ -140,6 +140,9 @@ impl Cache {
         });
         self.retire_regions(inner);
         if !slots.is_empty() {
+            if !inner.has_others(&key, slots) {
+                inner.remember(&key);
+            }
             self.cut(inner, key, Some(slots), Why::Code);
         }
     }

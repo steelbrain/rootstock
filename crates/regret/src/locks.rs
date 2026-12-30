@@ -212,12 +212,12 @@ impl Longest {
 }
 
 /// All waits of one place for another one.
-#[cfg(any(test, feature = "counts"))]
 struct Row {
     /// The two places, or 0.
     name: AtomicU64,
     times: AtomicU64,
     cycles: AtomicU64,
+    #[cfg(any(test, feature = "counts"))]
     longest: AtomicU64,
 }
 
@@ -226,16 +226,15 @@ struct Row {
 static ROWS: [Row; 1 << 12] = [const { Row::new() }; 1 << 12];
 
 /// So many rows are looked at for a pair, as whoever notes a wait mostly has the lock by then: others wait for this.
-#[cfg(any(test, feature = "counts"))]
 const LOOKS: usize = 16;
 
-#[cfg(any(test, feature = "counts"))]
 impl Row {
     const fn new() -> Row {
         Row {
             name: AtomicU64::new(0),
             times: AtomicU64::new(0),
             cycles: AtomicU64::new(0),
+            #[cfg(any(test, feature = "counts"))]
             longest: AtomicU64::new(0),
         }
     }
@@ -249,18 +248,62 @@ impl Row {
         let taken = self.name.compare_exchange(0, name, Relaxed, Relaxed);
         taken.map_or_else(|its| its == name, |_| true)
     }
+
+    fn note(&self, cycles: u64) {
+        self.times.fetch_add(1, Relaxed);
+        self.cycles.fetch_add(cycles, Relaxed);
+    }
+}
+
+/// All waits since they were last told of, by the place that had the lock for longest meanwhile. Whoever has waited has time for this.
+pub struct Holders([Row; 1 << 7]);
+
+/// What the waits for one place came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sum {
+    pub holder: Place,
+    pub times: u64,
+    pub cycles: u64,
+}
+
+impl Holders {
+    #[must_use]
+    #[expect(clippy::new_without_default, reason = "it is in a static")]
+    pub const fn new() -> Holders {
+        Holders([const { Row::new() }; 1 << 7])
+    }
+
+    pub fn note(&self, holder: Place, cycles: u64) {
+        row_for(&self.0, (Place::NOWHERE, holder)).note(cycles);
+    }
+
+    /// Those that were waited for the most, the first of them first. All begin anew.
+    pub fn take<const MOST: usize>(&self) -> impl Iterator<Item = Sum> + use<MOST> {
+        let mut most = [None::<Sum>; MOST];
+        for row in &self.0 {
+            let mut next = Some(Sum {
+                holder: Place(row.name.load(Relaxed) as u32),
+                times: row.times.swap(0, Relaxed),
+                cycles: row.cycles.swap(0, Relaxed),
+            });
+            for its in &mut most {
+                if next.map(|sum| sum.cycles) > its.map(|sum| sum.cycles) {
+                    core::mem::swap(its, &mut next);
+                }
+            }
+        }
+        most.into_iter().flatten().filter(|sum| sum.times > 0)
+    }
 }
 
 #[cfg(any(test, feature = "counts"))]
 fn note(here: Place, waited: &Waited) {
     let row = row_for(&ROWS, (here, waited.holder));
     let cycles = waited.until.wrapping_sub(waited.since);
-    row.times.fetch_add(1, Relaxed);
-    row.cycles.fetch_add(cycles, Relaxed);
+    row.note(cycles);
     row.longest.fetch_max(cycles, Relaxed);
 }
 
-#[cfg(any(test, feature = "counts"))]
 fn row_for(rows: &[Row], (here, holder): (Place, Place)) -> &Row {
     let name = u64::from(here.0) << 32 | u64::from(holder.0);
     let last = rows.len() - 1;
@@ -316,6 +359,32 @@ mod tests {
         let its = here.location().unwrap();
         assert_eq!((its.file(), its.line()), (file!(), line!() - 2));
         assert!(Place::NOWHERE.location().is_none());
+    }
+
+    #[test]
+    fn the_places_that_were_waited_for_the_most_are_told_once() {
+        let holders = Holders::new();
+        let places = [(); 3].map(|()| Place::here());
+        let far = Place(places[0].0 ^ 0x55_5550);
+        for (place, cycles) in [
+            (places[0], 5),
+            (far, 100),
+            (Place::NOWHERE, 7),
+            (places[0], 4),
+        ] {
+            holders.note(place, cycles);
+        }
+        let sum = |holder, times, cycles| Sum {
+            holder,
+            times,
+            cycles,
+        };
+        let told: Vec<Sum> = holders.take::<2>().collect();
+        assert_eq!(told, [sum(far, 1, 100), sum(places[0], 2, 9)]);
+        assert_eq!(holders.take::<2>().count(), 0, "it has begun anew");
+        holders.note(far, 1);
+        let told: Vec<Sum> = holders.take::<4>().collect();
+        assert_eq!(told, [sum(far, 1, 1)]);
     }
 
     #[test]
