@@ -10,6 +10,7 @@ them. They say whether a machine treats exceptions, system registers, page table
 | `psci` | vCPUs switched on and off |
 | `steps` | One instruction at a time, as a debugger has it: what each kind leaves behind, at EL0 and EL1 |
 | `floating` | Floating point switched off and on, and at its first use, as kernels do |
+| `halves` | Every instruction in half precision, at both levels: what it makes of numbers of all kinds, with three settings of FPCR. A machine may say in its ID registers that it has none, but has to run them for programs that don't look |
 | `signed` | Signed returns, calls and loads, and the checks behind them, at both levels, many times over; constants among such code, read by loads of all kinds |
 | `paging-16k`, `paging-4k` | Page tables with either granule: rights, sizes, faults, memory types, TLBI, address spaces, AT |
 | `timers` | Both timers, their interrupts, and loops that are interrupted |

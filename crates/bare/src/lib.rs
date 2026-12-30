@@ -17,6 +17,7 @@ extern crate std;
 
 use core::fmt;
 
+pub mod halves;
 pub mod relay;
 
 /// Where everything is in a machine.
@@ -152,6 +153,7 @@ pub const PROGRAMS: &[Program] = programs! {
     "kicked" RACERS
     "rests" 2
     "steps" 1
+    "halves" 1
 };
 
 /// A program that measures, for `cargo xtask case`. Nobody compares what it writes.

@@ -9,6 +9,7 @@ mod exceptions;
 mod exclusives;
 mod floating;
 mod gaps;
+mod halves;
 mod handoff;
 mod hot;
 mod interrupts;
@@ -98,6 +99,7 @@ pub(crate) fn run(number: usize, name: &str) {
         "allocator" => allocator::run(),
         "signed" => signed::run(),
         "steps" => steps::run(),
+        "halves" => halves::run(),
         "tables" => tables::run(),
         "pointers" => pointers::run(),
         "paging-16k" => paging::run(Granule::K16),
