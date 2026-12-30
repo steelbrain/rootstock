@@ -6,11 +6,7 @@ name: Programs
 on:
   # The cache of the default branch is there for all others.
   push:
-    branches: [master]
-    paths:
-      - scripts/programs/**
-      - xtask/src/programs.rs
-      - .github/workflows/programs.yml
+    branches: ["public/try/**"]
   schedule:
     - cron: "31 9 * * *"
   workflow_dispatch:
