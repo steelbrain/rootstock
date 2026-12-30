@@ -11,7 +11,7 @@ use image::GRAIN;
 use crate::area::Entry;
 use crate::links::displacement_of;
 use crate::moments::{Moment, Moments};
-use crate::x86::{EXIT_LINK, Guesses, NO_LINK};
+use crate::x86::{EXIT_CALL, EXIT_LINK, Guesses, NO_LINK};
 use crate::{Addresses, Block, Cache, Inner, NONE, Old, PAGE_NOTES, Retired, level};
 
 /// Whose a range of an area is.
@@ -143,7 +143,7 @@ impl Inner {
         Map::new(all, self.code[level].area.len(), "code")
     }
 
-    /// Links of units that can be found lead to such ones, and those of a unit that somebody may still be in to room that is not free.
+    /// Links of units that can be found lead to such ones, and a unit that somebody may still be in leads nowhere.
     fn assert_ways(
         &self,
         level: usize,
@@ -167,8 +167,12 @@ impl Inner {
                 let whose = map.at(to);
                 let is_there = whose.slot().is_some_and(|its| {
                     let can_be_found = self.placed[its].is_live();
-                    its == slot || can_be_found || !live
+                    its == slot || can_be_found
                 });
+                assert!(
+                    live || to == exit - EXIT_CALL,
+                    "slot {slot} is gone and leads to {to:#x}"
+                );
                 assert!(
                     is_there,
                     "slot {slot}, live: {live}, jumps at {at:#x} to {to:#x}: {whose:?}"

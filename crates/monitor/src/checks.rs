@@ -14,8 +14,8 @@
 //!   a page that the vCPU has the mark of, or is about to let go of, and ARM's tables lead to its frame. The code there goes on at
 //!   the pair's ARM address.
 //! - **Units**: the one to be entered, those of the return stack, and some of the pages with marks. Their code is what was
-//!   placed, each way out leads to the unit of its ARM address and past no gate that it has to ask, each gate asks for its
-//!   own page's mark, and the page still has the words that the unit was made from. If it hasn't, the `IC IVAU` may be still to
+//!   placed, each way out leads to the unit of its ARM address and past no gate that it has to ask, or nowhere if the unit has gone,
+//!   each gate asks for its own page's mark, and the page still has the words that the unit was made from. If it hasn't, the `IC IVAU` may be still to
 //!   come, and only one that has been says that the unit should be gone: [`said`](crate::said).
 //! - **An interrupt between the call and the jump** with which a unit goes to a stub, once in each unit that is looked at, as if one
 //!   had come there: the only place where a word on the return stack is no half of a pair.

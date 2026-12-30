@@ -2866,8 +2866,8 @@ impl Walks for Meanwhile<'_> {
 /// program comes to it. While that one is at its tables somebody needs room: the unit goes, then the page that it leads to. The first
 /// page stays, as it has another unit.
 #[test]
-fn a_unit_that_goes_as_a_vcpu_looks_at_its_tables_is_not_what_it_finds() {
-    let mut led_there = 0;
+fn a_unit_that_goes_as_a_vcpu_looks_at_its_tables_leads_it_nowhere() {
+    let mut went = 0;
     for times in 0.. {
         let (b, _) = marking();
         let (both, one) = (key(1, A), key(2, A + PAGE));
@@ -2894,7 +2894,7 @@ fn a_unit_that_goes_as_a_vcpu_looks_at_its_tables_is_not_what_it_finds() {
         assert_eq!(jump(from.host + 3), to.host, "one run");
         b.cache.quiet(1);
         b.cache.go_to(1, SpaceId(6));
-        let mut has_gone = false;
+        let has_gone = Cell::new(false);
         let mut goes = || {
             for (key, unit) in [(both, from.unit), (one, to.unit)] {
                 // While vCPU 1 has the lock nobody makes room.
@@ -2902,7 +2902,7 @@ fn a_unit_that_goes_as_a_vcpu_looks_at_its_tables_is_not_what_it_finds() {
                     return;
                 };
                 b.cache.cut(&mut inner, key, Some(&[unit.slot]), Why::Code);
-                has_gone = true;
+                has_gone.set(true);
             }
         };
         let mut second = Meanwhile {
@@ -2911,23 +2911,30 @@ fn a_unit_that_goes_as_a_vcpu_looks_at_its_tables_is_not_what_it_finds() {
             act: Some(&mut goes),
         };
         let found = b.cache.find_by(1, &both, 0, b.cache.now(), &mut second);
-        // Where nothing went it finds the unit, and else nothing: what is left of the page isn't entered there.
+        if has_gone.get() {
+            // Whoever may still be in it is not led on.
+            #[cfg(feature = "checks")]
+            assert_eq!(b.cache.look_over_all(&b.at), None);
+            b.asked(from);
+            went += 1;
+        }
+        // The unit may be what it finds all the same, as if it had gone right after that.
+        assert!(
+            found == Some(from) || has_gone.get(),
+            "at its tables for time {times}"
+        );
         let is_through = second.act.is_some();
-        let expected = (!has_gone).then_some(from);
-        assert_eq!(found, expected, "at its tables for time {times}");
         if is_through {
             break;
         }
-        // Later on it has seen that it lacks the other page, and that link goes to a gate.
-        led_there += u32::from(has_gone && jump(from.host + 3) == to.host);
     }
-    assert!(led_there > 0);
+    assert!(went > 0);
 }
 
-/// Why a vCPU that has got a mark goes to no unit that went before that, and empties its return stacks: here one would return there. A page goes
-/// that leads to the gate of another, then that one goes too. The run that it was of is found by a program that has another page there.
+/// A vCPU may return to a unit that went while it looked for code, and the look may have got it a mark. Here a page goes that leads to the gate of
+/// another, then that one goes too. The run that it was of is found by a program that has another page there: that gate still asks for its mark.
 #[test]
-fn a_unit_that_is_gone_leads_past_a_gate_that_a_later_mark_opens() {
+fn a_unit_that_is_gone_leads_to_no_gate_that_a_later_mark_opens() {
     let (b, marks) = marking();
     let [from, stays, goes] = [key(1, A), key(2, FAR), key(3, FAR + PAGE)];
     let to = goes.va_page - from.va_page;
@@ -2950,7 +2957,7 @@ fn a_unit_that_is_gone_leads_past_a_gate_that_a_later_mark_opens() {
     };
     let find = |key: &Key| b.cache.find(1, key, 0, b.cache.now(), look);
     assert!(find(&from).is_some());
-    let (way, now) = (jump(unit.host + 3), b.cache.now());
+    let way = jump(unit.host + 3);
     let (host, _, run) = gate(way);
     let opens = || marks[1][run.unwrap() as usize].load(Ordering::SeqCst) != 0;
     assert_eq!(host, there.host);
@@ -2960,13 +2967,15 @@ fn a_unit_that_is_gone_leads_past_a_gate_that_a_later_mark_opens() {
     }
     assert!(!opens());
     assert!(find(&stays).is_some());
-    assert_eq!((jump(unit.host + 3), gate(way).0), (way, there.host));
+    assert_eq!(gate(way).0, there.host);
     assert!(opens());
-    assert_ne!(
-        b.cache.now(),
-        now,
-        "by that it knows that it has to be quiet"
-    );
+    #[cfg(feature = "checks")]
+    assert_eq!(b.cache.look_over_all(&b.at), None);
+    // It asks, and gets no link again.
+    let exit = b.asked(unit);
+    let again = b.place(goes, &piece(0, 0)).unwrap();
+    assert!(!b.cache.link(exit, again));
+    assert_eq!(b.asked(unit), exit);
 }
 
 /// Something waits for the vCPU at every single look.
@@ -6868,6 +6877,42 @@ fn each_flaw_of_a_unit_and_of_a_way_to_it_is_seen() {
     let again = b.find(&key(0xc000, PC + PAGE), 0).unwrap();
     assert_eq!(again.host, to.host);
     assert!(of_words().since > began);
+}
+
+/// Its page stays, and so does the one that it went to straight.
+#[cfg(feature = "checks")]
+#[test]
+fn a_unit_that_has_gone_and_leads_somewhere_is_seen() {
+    let (b, _) = marking();
+    let (from, to) = (key(1, A), key(2, A + PAGE));
+    b.place(from, &piece(8, 0)).unwrap();
+    let from = b.place(from, &piece(0, PAGE.cast_signed())).unwrap();
+    let to = b.place(to, &piece(0, 0)).unwrap();
+    assert!(b.cache.link(b.asked(from), to));
+    let way = jump(from.host + 3);
+    assert_eq!(way, to.host, "one run");
+    {
+        let mut inner = b.cache.inner.lock();
+        let its = [from.unit.slot];
+        b.cache.cut(&mut inner, key(1, A), Some(&its), Why::Code);
+    }
+    let looks = || b.cache.look_over(from.host, &b.at, |_| &WORDS).unwrap().2;
+    assert_eq!((looks(), b.cache.look_over_all(&b.at)), (None, None));
+    let leads_to = |host: u64| {
+        let at = (from.host + 4 - b.at.0) as u32;
+        let distance = host.wrapping_sub(from.host + 8) as u32;
+        b.cache.inner.lock().code[0].area.store(at, distance);
+    };
+    let asks = jump(from.host + 3);
+    leads_to(way);
+    let flaw = Flaw::Exit {
+        pc: to.pc,
+        host: way,
+    };
+    assert_eq!(looks(), Some(flaw));
+    assert_eq!(b.cache.look_over_all(&b.at), Some((key(1, A), flaw)));
+    leads_to(asks);
+    assert_eq!(looks(), None);
 }
 
 /// A page that slept wakes, and somebody may still be in it from before. Once a link leads there that is noted with its earlier moment
