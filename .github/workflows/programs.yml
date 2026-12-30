@@ -1,0 +1,60 @@
+# Other people's programs in run-user, a shell, Python, SQLite, compressors and more, whose outputs have to be those of a real ARM CPU: `cargo xtask
+# programs`. They once found a wrong switch that no test had. An ARM machine of GitHub's builds them from their makers' source and notes what each does
+# there; then a machine with an x86-64 CPU runs the same ones. They stay in the cache, which only the workflows here read.
+name: Programs
+
+on:
+  # The cache of the default branch is there for all others.
+  push:
+    branches: [master]
+    paths:
+      - scripts/programs/**
+      - xtask/src/programs.rs
+      - .github/workflows/programs.yml
+  schedule:
+    - cron: "31 9 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  made:
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: made
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: made
+          key: programs-recorded-${{ hashFiles('scripts/programs/build.sh', 'scripts/programs/src/*', 'xtask/src/programs.rs') }}
+      # As `cargo xtask programs make` does it, but for the programs for x86-64, which only `speed` runs.
+      - if: steps.made.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          rustup toolchain install
+          mkdir made
+          for what in "" signed; do
+            docker run --rm --volume "$PWD/scripts/programs:/source:ro" --volume "$PWD/made:/made" alpine:3.20 sh /source/build.sh $what
+          done
+          sudo chown -R "$USER" made
+          cargo xtask programs record made
+
+  run:
+    needs: made
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: made
+          key: programs-recorded-${{ hashFiles('scripts/programs/build.sh', 'scripts/programs/src/*', 'xtask/src/programs.rs') }}
+          fail-on-cache-miss: true
+      - run: cargo xtask programs run made
