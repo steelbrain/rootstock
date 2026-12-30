@@ -220,6 +220,7 @@ impl Moments {
         fence(Ordering::SeqCst);
         let (mut behind, mut last) = (0, moment);
         for (cpu, Line(owed)) in self.owed.iter().enumerate() {
+            step();
             let its = moment.max(Moment(owed.awaited.load(Ordering::SeqCst)));
             if self.is_behind(cpu, its) {
                 behind |= 1 << cpu;

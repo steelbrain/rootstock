@@ -81,18 +81,27 @@ impl Code {
     pub(crate) fn last_place(&self) -> Option<Key> {
         step();
         let va_page = self.va_page.load(Ordering::Acquire);
-        (va_page != NOWHERE).then(|| Key {
-            frame: self.frame.load(Ordering::Acquire),
-            va_page,
-            ctx: Ctx(self.ctx.load(Ordering::Acquire)),
+        (va_page != NOWHERE).then(|| {
+            step();
+            let frame = self.frame.load(Ordering::Acquire);
+            step();
+            let ctx = Ctx(self.ctx.load(Ordering::Acquire));
+            Key {
+                frame,
+                va_page,
+                ctx,
+            }
         })
     }
 
     /// Where the page will be good for, once it [stands](Code::stand).
     pub(crate) fn set_place(&self, place: &Key) {
         assert!(!self.life().is_multiple_of(2), "a page moved as it stood");
+        step();
         self.frame.store(place.frame, Ordering::Release);
+        step();
         self.ctx.store(place.ctx.0, Ordering::Release);
+        step();
         self.va_page.store(place.va_page, Ordering::Release);
     }
 
@@ -115,8 +124,10 @@ impl Code {
         if self.life().is_multiple_of(2) {
             self.go();
         }
+        step();
         self.va_page.store(NOWHERE, Ordering::Release);
         self.set_run(Code::ASLEEP);
+        step();
         self.starts.store(ptr::null_mut(), Ordering::Release);
         self.used.store(false, Ordering::Relaxed);
         self.set_came(Moment::PAST);
