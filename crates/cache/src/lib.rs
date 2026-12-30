@@ -1418,35 +1418,25 @@ impl Cache {
         let mut walks = self.counted(cpu, walks);
         let mut tried = Vec::new();
         let mut turns = 0;
-        let look = |(number, life): (Number, u32), code: &Code| {
-            self.entries((code, life), |entries| its((number, life), entries))
-        };
         let mut inner = loop {
             let mut said = None;
             // Nearly always there is a page, and this is asked very often.
             if let Some((number, life)) = self.records.at_place(key)
                 && let Some(code) = self.records.code(number)
-                && let Some((run, found)) = look((number, life), code)
+                && let Some((run, found)) =
+                    self.entries((code, life), |entries| its((number, life), entries))
             {
                 let found = found?;
                 if self.may(cpu)(run) {
                     return Some(found);
                 }
                 code.is_used();
-                if let (Some(runs), Some(asked)) = (&self.runs, run) {
-                    match runs.ask(cpu, asked, Some(key), &mut walks) {
-                        // The mark is for the pages that the run has now. What was found before may have been cut since, and its jumps
-                        // stay as they were then: one may go straight to a page that has left the run, which this vCPU has not found.
-                        // What is there now goes only to where whoever has the mark may go, and stands until this vCPU is quiet.
-                        Asking::In => {
-                            if let Some((now, found)) = look((number, life), code)
-                                && now == run
-                            {
-                                return found;
-                            }
-                        }
+                // What goes meanwhile stands until this vCPU is quiet, as if it had gone right after this, and leads nowhere.
+                if let (Some(runs), Some(run)) = (&self.runs, run) {
+                    match runs.ask(cpu, run, Some(key), &mut walks) {
+                        Asking::In => return Some(found),
                         Asking::Astray => return None,
-                        other => said = Some((asked, other)),
+                        other => said = Some((run, other)),
                     }
                 }
             }
@@ -3975,7 +3965,7 @@ impl Inner {
     }
 
     /// Makes the units of a key, or those in some slots, in order, impossible to reach: the links to them, then their
-    /// table entries, then themselves. Their memory stays as it is. Returns the slot of the first, or
+    /// table entries, then themselves. They lead nowhere from then on, and else their memory stays as it is. Returns the slot of the first, or
     /// [`NONE`], and how many there are.
     ///
     /// All regions of the page go too, or if the words are as they were and other units stay, those that are entered where one of these is.
@@ -4038,10 +4028,7 @@ impl Inner {
             let guesses = self.guess_bytes(slot);
             self.unfreed[level] += len.next_multiple_of(GRAIN) + gates + guesses;
             self.unfreed_notes += notes;
-            for exit in self.exits_of(slot) {
-                self.tell_cut(level, exit, regret::Bound::LinkGone);
-                self.unlink(level, exit);
-            }
+            self.cut_out(level, slot);
         }
         self.clear_entries(key, cut);
         let gone = number.and_then(|number| self.leave(number, key, cut, moments));

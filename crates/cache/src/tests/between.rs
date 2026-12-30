@@ -7,9 +7,6 @@ use core::cell::RefCell;
 
 use super::*;
 
-/// Whether a vCPU empties its return stack if something was dropped while it looked for code, as the runtime does it.
-const EMPTIES: bool = true;
-
 /// The page that the second program has another one in place of.
 const OTHER: usize = 2;
 /// The frame of that.
@@ -279,9 +276,6 @@ impl World {
         }
         let has_acted = looks.act.is_none();
         let vcpu = &mut *self.cpus[cpu].borrow_mut();
-        if EMPTIES && vcpu.seen != cache.now() {
-            vcpu.kept.clear();
-        }
         vcpu.kept.extend(found);
         has_acted
     }
