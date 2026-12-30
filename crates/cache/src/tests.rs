@@ -2615,6 +2615,92 @@ fn a_vcpu_that_is_called_puts_one_unused_copy_of_a_page_to_sleep() {
     }
 }
 
+/// Tables of a vCPU, and what another one does as it is at them for the `at`th time.
+struct Meanwhile<'a> {
+    own: Own,
+    at: usize,
+    act: Option<&'a mut dyn FnMut()>,
+}
+
+impl Meanwhile<'_> {
+    fn comes(&mut self) {
+        if self.at == 0
+            && let Some(act) = self.act.take()
+        {
+            act();
+        }
+        self.at = self.at.saturating_sub(1);
+    }
+}
+
+impl Walks for Meanwhile<'_> {
+    fn look(&mut self, pages: &mut [Asked]) {
+        self.comes();
+        self.own.look(pages);
+    }
+
+    fn compare(&mut self, looks: &mut [Look]) {
+        self.comes();
+        self.own.compare(looks);
+    }
+}
+
+/// Two programs have a page in common, and one of them has another behind it. A unit of the first goes there straight, and the other
+/// program comes to it. While that one is at its tables somebody needs room: the unit goes, then the page that it leads to. The first
+/// page stays, as it has another unit.
+#[test]
+fn a_unit_that_goes_as_a_vcpu_looks_at_its_tables_is_not_what_it_finds() {
+    let mut times = 0;
+    loop {
+        let (b, _) = marking();
+        let (both, one) = (key(1, A), key(2, A + PAGE));
+        for (key, unit) in [
+            (both, piece(0, PAGE.cast_signed())),
+            (both, piece(8, 0)),
+            (one, piece(0, 0)),
+        ] {
+            let now = b.cache.now();
+            b.cache.place(key, now, None, &image(&unit), &b.at).unwrap();
+        }
+        let tables = |table: u64, keys: &[Key]| Own {
+            pages: keys
+                .iter()
+                .map(|key| (key.va_page, (key.frame, key.frame)))
+                .collect(),
+            table,
+            ..Own::default()
+        };
+        let mut first = tables(1, &[both, one]);
+        let mut find = |key: &Key| b.cache.find_by(0, key, 0, b.cache.now(), &mut first);
+        let (from, to) = (find(&both).unwrap(), find(&one).unwrap());
+        assert!(b.cache.link(b.asked(from), to));
+        assert_eq!(jump(from.host + 3), to.host, "one run");
+        b.cache.quiet(1);
+        b.cache.go_to(1, SpaceId(6));
+        let mut goes = || {
+            for (key, unit) in [(both, from.unit), (one, to.unit)] {
+                let mut inner = b.cache.inner.lock();
+                b.cache.cut(&mut inner, key, Some(&[unit.slot]), Why::Code);
+            }
+        };
+        let mut second = Meanwhile {
+            own: tables(2, &[both]),
+            at: times,
+            act: Some(&mut goes),
+        };
+        let found = b.cache.find_by(1, &both, 0, b.cache.now(), &mut second);
+        if second.act.is_some() {
+            assert!(found.is_some(), "it was at them {times} times");
+            break;
+        }
+        // Whoever is in that unit still comes to the page that vCPU 1 hasn't found.
+        assert_eq!(jump(from.host + 3), to.host);
+        assert_eq!(found, None, "at its tables for time {times}");
+        times += 1;
+    }
+    assert!(times > 1);
+}
+
 /// Something waits for the vCPU at every single look.
 #[test]
 fn a_vcpu_that_is_called_has_what_a_tlbi_took_again_some_at_a_time() {
