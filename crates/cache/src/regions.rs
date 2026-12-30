@@ -487,9 +487,7 @@ impl Inner {
         let (first, pc, keys) = (unit.key(), region.pc, region.pages.clone());
         let host = self.way_to_region(slot);
         self.cut_links(level, slot, None);
-        for exit in self.exits_of(slot) {
-            self.unlink(level, exit);
-        }
+        self.cut_out(level, slot);
         for (place, empty) in self.table_places(&first, pc) {
             self.tables[level].area.clear_entry(place, host, empty);
         }
