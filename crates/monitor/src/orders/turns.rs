@@ -98,6 +98,8 @@ struct State {
     few: usize,
     /// Whether that made a difference: some code asked for it.
     few_asked: bool,
+    /// See [`Ran::cut`].
+    cut: Vec<bool>,
 }
 
 struct Turns {
@@ -186,6 +188,8 @@ pub(crate) struct Ran {
     pub(crate) others: Vec<(usize, u8)>,
     /// Whether it asked for how many are [`few`].
     pub(crate) few_asked: bool,
+    /// Of each part of a plan that is over, whether it was so by its number: then more steps are another order.
+    pub(crate) cut: Vec<bool>,
 }
 
 /// Runs the tasks in the order that `choice` says, or panics as the first one that did. By random numbers all are [`few`] or not,
@@ -214,6 +218,7 @@ pub(crate) fn run(choice: Choice, all_are_few: bool, tasks: Vec<Box<dyn FnOnce()
             has_looked: false,
             few,
             few_asked: false,
+            cut: Vec::new(),
         }),
         paused: (0..=count).map(|_| Paused::default()).collect(),
         failed: Cell::new(None),
@@ -252,6 +257,7 @@ pub(crate) fn run(choice: Choice, all_are_few: bool, tasks: Vec<Box<dyn FnOnce()
     Ran {
         others: core::mem::take(&mut state.others),
         few_asked: state.few_asked,
+        cut: core::mem::take(&mut state.cut),
     }
 }
 
@@ -334,11 +340,13 @@ impl State {
             if first.1 != 0 && !must {
                 return me;
             }
+            self.cut.push(!must);
             plan.pop_front();
             while let Some(&(to, _)) = plan.front() {
                 if not_done.has(to) {
                     return to;
                 }
+                self.cut.push(false);
                 plan.pop_front();
             }
         }
