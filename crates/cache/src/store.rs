@@ -27,6 +27,7 @@
 //!
 //! Numbers are little-endian, and nothing is padded but a batch's end.
 
+mod ends;
 mod fetch;
 mod kept;
 mod last;
@@ -53,6 +54,7 @@ use unit::Ctx;
 
 use crate::Image;
 use crate::queue::Queue;
+pub use ends::Ends;
 pub use fetch::{Counts, Fetched, Host, Part};
 use image::join;
 use image::reader::{Reader, Short};
@@ -61,6 +63,7 @@ pub use last::Begins;
 #[cfg(not(target_os = "none"))]
 pub use memory::InMemory;
 pub use regions::Region;
+pub use ring::{AT as HEADS_AT, Head};
 use ring::{Blocks, Ring};
 pub use sums::PageDigest;
 use sums::sum;

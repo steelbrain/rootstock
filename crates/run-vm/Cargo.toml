@@ -21,6 +21,7 @@ libc.workspace = true
 bare.workspace = true
 cache.workspace = true
 image.workspace = true
+unit.workspace = true
 
 [target.'cfg(all(windows, target_arch = "x86_64"))'.dev-dependencies]
 bare.workspace = true

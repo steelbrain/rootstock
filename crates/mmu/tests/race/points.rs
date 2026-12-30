@@ -3,7 +3,7 @@
 //! is out of use: no older store to it is still under way, and nothing leads to it afterwards.
 //!
 //! The random runs meet most of these moments and not all: some are two steps wide.
-use crate::arm::{LONELY_TABLE, MEMORY_MOVED, SPARE_TABLE, Space, TABLES_AT, WINDOWS};
+use crate::arm::{LONELY_TABLE, MEMORY_ENDS, MEMORY_MOVED, SPARE_TABLE, Space, TABLES_AT, WINDOWS};
 use crate::steps::{FAR, KERNEL, MEMORY, NEAR, NOT_GLOBAL, OPEN, PAGE, PRIVATE, machine_of};
 use crate::x86::{Machine, On, Pending, RESERVED};
 use mmu::{Access, Filled, Hardware, Op, Shadow, Tables, walk};
@@ -427,14 +427,20 @@ fn while_it_is_read_by_hand() {
     }
 }
 
-/// The page as a device's.
-const DEVICE: u64 = MEMORY | OPEN | NOT_GLOBAL | 4;
+/// What makes a page a device's.
+const DEVICES: u64 = OPEN | NOT_GLOBAL | 4;
+const DEVICE: u64 = MEMORY | DEVICES;
 
 /// Has ARM's tables call the page at `va` of the first space a device's, and the vCPU know that way.
 fn know_device(v: &mut Vcpu<'_>, va: u64) {
+    know_device_at(v, va, MEMORY);
+}
+
+/// The same for one at the physical address `pa`.
+fn know_device_at(v: &mut Vcpu<'_>, va: u64, pa: u64) {
     v.enter(0);
     let entry = v.h.on.machine.world().guest.entry_of(0, va);
-    v.h.on.machine.world().tables.insert(entry, DEVICE);
+    v.h.on.machine.world().tables.insert(entry, pa | DEVICES);
     let regime = v.h.on.machine.world().guest.spaces[0].regime;
     let filled = v.shadow.fill(&v.h, &regime, va, Access::Read, false, false);
     assert!(matches!(filled, Ok(Filled::ByHand(_))), "{filled:?}");
@@ -1249,6 +1255,43 @@ fn whoever_is_to_be_alone_waits_for_code_and_for_what_is_done_by_hand() {
         v.h.fence();
     });
     assert!(free > 0 && waited > 0, "by hand: {free} {waited}");
+}
+
+/// The device may take seconds to answer, and meanwhile no such pair of anybody's was ever done. But what a program calls a device's may be
+/// memory, and behind the device comes something else.
+#[test]
+fn whoever_is_to_be_alone_waits_for_nobody_at_a_device() {
+    let nobody_waited = Cell::new(0);
+    let is_read = |leads_to: u64| {
+        asked_at_every_point(|v| {
+            know_device_at(v, NEAR, leads_to);
+            let regime = v.h.on.machine.world().guest.spaces[0].regime;
+            read_device(v, NEAR, |found, went| {
+                assert!(found);
+                let is_memory = leads_to != MEMORY_ENDS;
+                assert!(!is_memory || !went, "the other thinks that it is alone");
+                nobody_waited.set(nobody_waited.get() + usize::from(went));
+            });
+            let gone = v.gone;
+            v.shadow.by_hand(&v.h, |h| {
+                let before = gone.get();
+                let found = walk(h, &regime, FAR, false).is_ok();
+                h.is_memory(0);
+                (h.before)(false);
+                assert!(
+                    !found || before == gone.get(),
+                    "the other thinks that it is alone"
+                );
+            });
+            v.h.fence();
+        })
+    };
+    let (free, waited, _) = is_read(MEMORY);
+    assert!(free > 0 && waited > 0, "memory: {free} {waited}");
+    assert_eq!(nobody_waited.get(), 0);
+    let (free, waited, _) = is_read(MEMORY_ENDS);
+    assert!(free > 0 && waited > 0, "a device: {free} {waited}");
+    assert!(nobody_waited.get() > 0);
 }
 
 /// Nobody waits for longer than he wants to, and he is told that the others are not out.

@@ -190,7 +190,9 @@ const HAS_READ: usize = 3;
 /// All that led it to the device's page where it is now: words of ARM's tables, each with its address before it.
 const WAY: usize = 4;
 const WAY_WORDS: usize = 2 * LEVELS;
-const _: () = assert!(WAY + WAY_WORDS <= CPU_WORDS);
+/// What [`BY_HAND`] was when the vCPU knew that this access is to a device alone, and to nothing in the ARM system's memory.
+const ELSEWHERE: usize = WAY + WAY_WORDS;
+const _: () = assert!(ELSEWHERE < CPU_WORDS);
 const WORDS: usize = 512;
 /// What a vCPU has about each of its frames, by the words after one another. The next frame of its list.
 const LINK: usize = 0;
@@ -1430,7 +1432,8 @@ impl Shadow {
             && !(word(HAS_READ) == by_hand && (WAY..WAY + WAY_WORDS).step_by(2).all(is_still))
     }
 
-    /// Waits until no other vCPU runs ARM code or does an access by hand. The caller, who does neither, has stored before this what has
+    /// Waits until no other vCPU runs ARM code or does an access by hand to the ARM system's memory. One at a device, which may take seconds to
+    /// answer, stores nothing there until it begins with something else, and before that it finds out that it is to stay out. The caller, who does neither, has stored before this what has
     /// each find out that it is to stay out: behind [`Shadow::wake`], and at the start of what [`Shadow::by_hand_with`] runs.
     ///
     /// Only for as long as `goes_on` says so. False if somebody was still there then.
@@ -1446,7 +1449,10 @@ impl Shadow {
         }
         for cpu in others() {
             let by_hand = h.load(self.shape.cpu(cpu, BY_HAND));
-            while by_hand & 1 != 0 && h.load(self.shape.cpu(cpu, BY_HAND)) == by_hand {
+            while by_hand & 1 != 0
+                && h.load(self.shape.cpu(cpu, ELSEWHERE)) != by_hand
+                && h.load(self.shape.cpu(cpu, BY_HAND)) == by_hand
+            {
                 if !goes_on() {
                     return false;
                 }
@@ -1850,8 +1856,9 @@ impl Shadow {
     /// The mapping of `va` for a read or a write that [`Shadow::by_hand_with`] runs, if that is a device's page which
     /// [`Shadow::fill`] has met, a walk now would end there as it did then, and the access is allowed. `None` says nothing at all.
     ///
-    /// Until the access is over, a `dsb` waits for it only if the mapping has changed. So it is all that is accessed, and nothing walks
-    /// ARM's tables behind this.
+    /// Until the access is over, a `dsb` waits for it only if the mapping has changed, and whoever is to be [alone](Shadow::wait_until_alone)
+    /// doesn't, if the page is none of the ARM system's memory. So it is all that is accessed: nothing walks ARM's tables behind this, and no
+    /// instruction's store goes to that memory.
     pub fn device<H: Hardware>(
         &self,
         h: &H,
@@ -1866,7 +1873,13 @@ impl Shadow {
             h.store(word(at), place);
             h.store(word(at + 1), entry);
         }
-        h.store(word(HAS_READ), h.load(word(BY_HAND)));
+        let by_hand = h.load(word(BY_HAND));
+        h.store(word(HAS_READ), by_hand);
+        // A program may call its memory a device's. What a device writes to memory in the middle of this, one of the VMM's or the monitor's own, is
+        // a device's store: a pair of exclusives doesn't hear of those, whenever they are.
+        if !h.is_memory(leaf.at(va)) {
+            h.store(word(ELSEWHERE), by_hand);
+        }
         Some(leaf)
     }
 

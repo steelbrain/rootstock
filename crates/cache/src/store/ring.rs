@@ -8,10 +8,10 @@
 //! there may be batches. It says a little more than there are, so not every batch needs another head: only a run that ends says it exactly.
 //! Between them and the ring is the [`table`](super::table).
 
-use alloc::vec;
 use core::mem::replace;
 use core::ops::Range;
 
+use super::ends::Ends;
 use super::sums::sum;
 use super::table::{Has, Shape};
 use super::{ALIGN, Differs, File, IDENTITY, TRANSLATOR, Translator, translator};
@@ -26,7 +26,12 @@ const HEAD: usize = 8 + 8 * 9 + IDENTITY + 8;
 const LISTED: usize = 8 + 8;
 /// And behind that the [`Old`] ones, with a sum of its own as well.
 const OLD: usize = TRANSLATOR + 8 + 8;
-pub(super) type Head = [u8; HEAD + LISTED + OLD];
+/// The [`Ends`] of the last runs, and their sum.
+const ENDS: usize = Ends::LEN + 8;
+const ALL: usize = HEAD + LISTED + OLD + ENDS;
+pub type Head = [u8; ALL];
+/// Where the heads are in the file.
+pub const AT: [usize; HEADS as usize] = [0, ALIGN];
 /// So many blocks behind the last batch the head says that there may be more: 2 MiB. A start looks at each for one.
 const AHEAD: u64 = 512;
 /// A file with fewer blocks is not used.
@@ -70,6 +75,10 @@ pub(super) struct Ring {
     by: [u8; IDENTITY],
     /// `None`: there was no other, or a monitor has written since that knows nothing of this.
     old: Option<Old>,
+    ends: Ends,
+    /// This run has one among them, and the newest head doesn't say what that is now.
+    has_ended: bool,
+    is_untold: bool,
     shape: Shape,
 }
 
@@ -156,16 +165,30 @@ impl Ring {
             is_new: true,
             by: [0; IDENTITY],
             old: None,
+            ends: Ends::default(),
+            has_ended: false,
+            is_untold: false,
             shape,
         };
         (new, false)
     }
 
     fn read(file: &dyn File, at: usize) -> Result<Ring, Short> {
-        let mut all = vec![0; HEAD + LISTED + OLD];
+        let mut all = [0; ALL];
         if file.size() < at + all.len() || !file.read(at, &mut all) {
             return Err(Short);
         }
+        Ring::of(at, &all)
+    }
+
+    /// The ends that the newer of two heads has.
+    pub(super) fn newest(heads: [&Head; 2]) -> Option<Ends> {
+        let heads = AT.into_iter().zip(heads);
+        let heads = heads.filter_map(|(at, head)| Ring::of(at, head).ok());
+        heads.max_by_key(|ring| ring.number).map(|ring| ring.ends)
+    }
+
+    fn of(at: usize, all: &Head) -> Result<Ring, Short> {
         let (head, behind) = all.split_at(HEAD);
         let mut read = Reader(head);
         if read.array()? != MAGIC
@@ -203,6 +226,8 @@ impl Ring {
             parted: u64::from_le_bytes(behind.array()?),
         };
         let is_sound = behind.array()? == Ring::sum_of_old(head, &old);
+        let ends = Ends::read(&mut behind)?;
+        let has_ends = behind.array()? == Ring::sum_of_ends(head, &ends);
         Ok(Ring {
             blocks: Blocks(shape.end(), blocks),
             first,
@@ -216,6 +241,9 @@ impl Ring {
             is_new: true,
             by: read.array()?,
             old: is_sound.then_some(old),
+            ends: if has_ends { ends } else { Ends::default() },
+            has_ended: false,
+            is_untold: false,
             shape,
         })
     }
@@ -223,6 +251,21 @@ impl Ring {
     /// What stands behind a head that knows of others.
     fn sum_of_old(head: &[u8], Old { before, parted }: &Old) -> [u8; 8] {
         sum(sum(*parted, &head[HEAD - 8..HEAD]), before).to_le_bytes()
+    }
+
+    /// What stands behind a head that knows how runs ended.
+    fn sum_of_ends(head: &[u8], ends: &Ends) -> [u8; 8] {
+        let mut bytes = [0; Ends::LEN];
+        for (to, byte) in bytes.iter_mut().zip(ends.bytes()) {
+            *to = byte;
+        }
+        sum(sum(0, &head[HEAD - 8..HEAD]), &bytes).to_le_bytes()
+    }
+
+    /// The next head says so of this run, which has a machine of that size, and one is written at the run's end for it.
+    pub(super) fn ended(&mut self, size: u64, end: u16) {
+        self.ends.say(size, end, replace(&mut self.has_ended, true));
+        self.is_untold = true;
     }
 
     /// What stands behind a head that says where a list is.
@@ -303,7 +346,14 @@ impl Ring {
 
     /// The head that says exactly how far the batches go, for a run that ends. `None` if the last one does, or there was none.
     pub(super) fn ends(&mut self) -> Option<(usize, Head)> {
-        (!self.is_new && self.told != self.end).then(|| self.head(0))
+        let has_ended = self.is_untold && !self.is_empty();
+        if self.is_new {
+            // The start may not have come as far as the batches do, for want of the disk or for one that is damaged, and the next one looks again.
+            let head = has_ended.then(|| self.head(self.told.saturating_sub(self.end)));
+            self.is_new = true;
+            return head;
+        }
+        (self.told != self.end || has_ended).then(|| self.head(0))
     }
 
     pub(super) const fn blocks(&self) -> Blocks {
@@ -369,10 +419,10 @@ impl Ring {
     /// The next head, for what is there now and so many blocks more.
     fn head(&mut self, ahead: u64) -> (usize, Head) {
         self.number += 1;
-        self.is_new = false;
+        (self.is_new, self.is_untold) = (false, false);
         self.told = (self.end + ahead).min(self.first + self.blocks.1);
         let at = (self.number % HEADS) as usize * ALIGN;
-        let mut head = [0; HEAD + LISTED + OLD];
+        let mut head = [0; ALL];
         let numbers = [
             self.number,
             self.first,
@@ -408,12 +458,18 @@ impl Ring {
         {
             *to = byte;
         }
+        let ends = self.ends.bytes();
+        let ends = ends.chain(Ring::sum_of_ends(&head[..HEAD], &self.ends));
+        for (to, byte) in head[HEAD + LISTED + OLD..].iter_mut().zip(ends) {
+            *to = byte;
+        }
         (at, head)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use alloc::vec;
     use alloc::vec::Vec;
 
     use super::super::Bytes;
@@ -504,6 +560,50 @@ mod tests {
             let (ring, had) = Ring::open(&Bytes(&torn));
             assert!(had && ring.places().end == 1 + AHEAD, "byte {byte}");
         }
+    }
+
+    #[test]
+    fn a_head_says_how_the_last_runs_ended_and_an_older_monitors_says_nothing_of_it() {
+        let mut file = empty(100);
+        let ends = |file: &[u8]| {
+            let heads = AT.map(|at| file[at..].first_chunk().unwrap());
+            Ends::in_heads(heads)
+        };
+        for run in 1..=6 {
+            let (mut ring, _) = Ring::open(&Bytes(&file));
+            write(&mut file, &ring.place(1).unwrap());
+            for end in [900, 100 * run] {
+                ring.ended(7, end);
+            }
+            let (at, head) = ring.ends().unwrap();
+            file[at..][..head.len()].copy_from_slice(&head);
+            assert!(ring.ends().is_none(), "it is said");
+        }
+        let all = |ends: Ends, size| ends.of(size).collect::<Vec<_>>();
+        assert_eq!(all(ends(&file), 7), [600, 500, 400, 300]);
+        assert_eq!(all(ends(&file), 8), [], "a machine of another size");
+        // A run that writes nothing says it as well. That of a machine of another size begins anew.
+        let (mut ring, _) = Ring::open(&Bytes(&file));
+        assert!(ring.ends().is_none(), "nothing is new");
+        // Nor does it lose the batches that this start couldn't read.
+        let places = ring.places();
+        assert!(ring.end() < places.end);
+        ring.ended(8, 70);
+        let (at, head) = ring.ends().unwrap();
+        for byte in HEAD + LISTED + OLD..ALL {
+            let mut wrong = file.clone();
+            wrong[at..][..head.len()].copy_from_slice(&head);
+            wrong[at + byte] ^= 1;
+            assert_eq!(ends(&wrong), Ends::default(), "byte {byte}");
+            assert!(Ring::open(&Bytes(&wrong)).1, "nothing else is lost");
+        }
+        file[at..][..head.len()].copy_from_slice(&head);
+        assert_eq!(all(ends(&file), 8), [70]);
+        assert_eq!(Ring::open(&Bytes(&file)).0.places(), places);
+        // An older monitor's has zeros there.
+        file[at + HEAD + LISTED + OLD..][..ENDS].fill(0);
+        assert_eq!(ends(&file), Ends::default());
+        assert_eq!(ends(&empty(100)), Ends::default());
     }
 
     #[test]

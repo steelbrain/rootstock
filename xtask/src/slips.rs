@@ -82,14 +82,14 @@ const ZEROS: Slips = Slips {
     many: ("LEARNT", "6000"),
     all: &[
         (
-            "a quotient of zeros is told to nobody",
-            "        self.tell_invalid();\n        // All of the exponent, and the first digit.",
-            "        // All of the exponent, and the first digit.",
+            "a quotient that may be of zeros is taken for a number",
+            "number_bits(Lanes::One, size)));\n        self.write_float(vd, size, to, clean);\n        self.numbers_from_one(known == [true; 2] && !learnt,",
+            "number_bits(Lanes::One, size)));\n        self.write_float(vd, size, to, clean);\n        self.numbers_from_one(known == [true; 2],",
         ),
         (
-            "a quotient that may be of zeros is taken for a number",
-            "known == [true; 2] && !meets_zeros",
-            "known == [true; 2]",
+            "a product that may be of zero and infinity is taken for a number",
+            "vn, vm);\n        self.write_float(vd, size, to, clean);\n        self.numbers_from_one(known == [true; 2] && !learnt,",
+            "vn, vm);\n        self.write_float(vd, size, to, clean);\n        self.numbers_from_one(known == [true; 2],",
         ),
         (
             "half a large integer forgets its last bit",
@@ -201,8 +201,13 @@ const NANS: Slips = Slips {
         ),
         (
             "a comparison with a NaN is told to nobody",
-            "let numbers = self.asm.skip_if(Cc::Np);\n        self.tell_invalid();",
-            "let numbers = self.asm.skip_if(Cc::Np);",
+            "        self.tell_invalid();\n        self.float_flags(",
+            "        self.float_flags(",
+        ),
+        (
+            "a quotient of zeros is told to nobody",
+            "let valid = self.asm.skip_if(Cc::E);\n        self.tell_invalid();",
+            "let valid = self.asm.skip_if(Cc::E);",
         ),
         (
             "a number out of reach is told to nobody",

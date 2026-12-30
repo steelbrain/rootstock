@@ -397,6 +397,108 @@ mod tests {
         start();
     }
 
+    /// Has the head of a translation file say that the last four starts of a machine of the size of `machine`, with so many bytes of ARM memory more,
+    /// came to `end` for want of room. What else is in the file stays.
+    fn has_ended(path: &Path, machine: &Machine<'_>, more: u64, end: u16) {
+        use cache::store::{Act, Identity, InMemory, Kept, PageDigest, Profile, Room, Sink};
+        const LARGE: u64 = 2 << 20;
+        let cpus = u64::from(machine.cpus);
+        let [all, ram] =
+            [machine.heap + machine.cache, machine.ram.len + more].map(|its| its / LARGE);
+        let size = all | (cpus << 16) | (ram << 32);
+        let nobodys = Identity {
+            units: 0,
+            settings: 0,
+            cpu: 0,
+            guest: 0,
+        };
+        let its = InMemory::new(machine.store_len as usize);
+        let bytes = std::fs::read(path).unwrap();
+        its.hand(Vec::from([Act::Write { to: 0, bytes }]));
+        for _ in 0..4 {
+            let kept = Kept::open(&its, nobodys, Room::of(1 << 20));
+            // A file without anything has no head.
+            let known = Profile::new(&[1; 8]).unwrap();
+            kept.profiled(PageDigest(1), unit::Ctx(0), &known);
+            kept.ended(size, end);
+            assert!(kept.save());
+        }
+        let mut bytes = its.bytes();
+        bytes.resize(machine.store_len as usize, 0);
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    /// How many MiB of its memory a monitor gave to translated code.
+    fn for_code(log: &str) -> u64 {
+        let (before, _) = log
+            .split_once(" MiB of memory for translated code")
+            .unwrap_or_else(|| panic!("it doesn't say: {log}"));
+        let (_, mib) = before.rsplit_once(' ').unwrap();
+        mib.parse().unwrap()
+    }
+
+    /// The head of a file says what the last starts came to that were short of room, and the monitor reads it before it has any memory.
+    #[test]
+    #[ignore = "needs /dev/kvm, the monitor and the ARM programs: cargo xtask vm; not in QEMU: it decides how much memory the monitor has"]
+    fn a_start_divides_its_memory_by_what_the_last_ones_with_its_file_came_to() {
+        let monitor = flat(&file("ROOTSTOCK_MONITOR")).unwrap();
+        let (_file, path) = in_memory();
+        // After four starts of a machine with so much more ARM memory that came to `end`.
+        let code = |end: Option<u16>, more: u64| {
+            let set = |machine: &mut Machine<'_>| {
+                (machine.heap, machine.cache) = (160 << 20, 160 << 20);
+                if let Some(end) = end {
+                    has_ended(&path, machine, more, end);
+                }
+            };
+            for_code(&kept_told(&monitor, &path, set).1)
+        };
+        let none = code(None, 0);
+        let [few, many] = [400, 1200].map(|end| code(Some(end), 0));
+        assert!(few > none + 8 && many + 8 < none, "{few} {none} {many}");
+        assert_eq!(code(Some(1200), 2 << 20), none, "a machine of another size");
+    }
+
+    /// The state of a machine says nothing of its monitor's room, and by the time that it goes on other starts with its file may ask for another border.
+    #[test]
+    #[ignore = "needs /dev/kvm, the monitor and the ARM programs: cargo xtask vm; not in QEMU: it decides how much memory the monitor has"]
+    fn a_suspended_machine_goes_on_though_its_file_asks_for_another_border_by_then() {
+        let monitor = flat(&file("ROOTSTOCK_MONITOR")).unwrap();
+        let programs = file("ROOTSTOCK_BARE");
+        let (number, program) = (0..)
+            .zip(PROGRAMS)
+            .find(|(_, program)| program.name == "exceptions")
+            .unwrap();
+        let (_file, path) = in_memory();
+        let machine = |end: u16| {
+            let mut machine = of_program(&monitor, &programs, number, program);
+            (machine.heap, machine.cache) = (160 << 20, 160 << 20);
+            machine.store = Some(path.clone());
+            machine.store_len = 32 << 20;
+            has_ended(&path, &machine, 0, end);
+            machine
+        };
+        let whole = machine(400).run().unwrap();
+        assert_eq!(judge(program, &whole), None);
+        for [before, after] in [[400, 1200], [1200, 400]] {
+            // With what is in the file it may be over sooner than that.
+            let halves = (1..).map(|half| whole.ran / 2_u32.pow(half));
+            let mut suspended = halves.take(12).map(|after| {
+                let mut machine = machine(before);
+                machine.suspend = Some(after);
+                machine.run().unwrap()
+            });
+            let suspended = suspended.find(|its| its.end == End::Suspended).unwrap();
+            let mut second = machine(after);
+            second.from = suspended.saved;
+            let went_on = second.run().unwrap();
+            assert_eq!(judge(program, &went_on), None, "{}", went_on.log);
+            let [first, second] = [&suspended.log, &went_on.log].map(|log| for_code(log));
+            assert!(first.abs_diff(second) > 16, "{first} and {second} MiB");
+            assert_eq!(first > second, before < after);
+        }
+    }
+
     /// The largest file has a table of 1 GiB. None of it is there but what was written.
     #[test]
     #[ignore = "needs /dev/kvm, the monitor and the ARM programs: cargo xtask vm; in QEMU too"]
@@ -2256,7 +2358,8 @@ mod tests {
             .filter_map(|line| line.split_once("us at most, of ")?.1.split_once(';'))
             .map(|(times, _)| times.parse().unwrap())
             .collect();
-        assert_eq!(times.len(), 3, "{console}");
+        // Three TLBIs, and a pair of exclusives that has to be alone.
+        assert_eq!(times.len(), 4, "{console}");
         assert!(times.iter().all(|&times| times > 50), "{console}");
     }
 
