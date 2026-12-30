@@ -8443,6 +8443,56 @@ fn who_comes_to_a_page_as_it_leaves_goes_by_no_link_to_the_run_that_it_was_of() 
     }
 }
 
+/// Two of a run's four pages leave it, and in between a `TLBI` names the first one. So who is in the second has the mark of the old run alone
+/// as that follows. Nothing changed for it, and it stays there. A `TLBI` for this page takes the marks of the new run, and waits for it too.
+#[test]
+fn who_stays_in_a_page_by_the_mark_of_the_run_that_this_left_is_waited_for() {
+    let (second, third) = (2 * PAGE, 3 * PAGE);
+    let all = [0, 1, 2, 3].map(|n| Run(n * PAGE));
+    let change = [
+        Write(last(2) + 2 * 8, page(frame(9), false)),
+        Dsb,
+        all_at(second, EVERYWHERE),
+        Dsb,
+    ];
+    let names_first = [Tell, Await(3), all_at(third, EVERYWHERE), Dsb, Await(4)];
+    let history = History {
+        words: four_pages(&[0, 1, 2, 3]),
+        cpus: vec![
+            (C, vec![Await(2), Start, Run(0), Tell]),
+            (B, [&all[..], &[Tell, Loop(second)]].concat()),
+            (A, [&all[..], &names_first, &change].concat()),
+        ],
+        units: 32,
+    };
+    let order = [(1, 0, 0), (0, 1, 250), (2, 0, 0), (1, 0, 0), (0, 0, 0)];
+    hold_stops(&history, &order, &[2, 1]);
+    hold_some(&history);
+}
+
+/// Two of a run's four pages leave it, as a program comes that has other ones there. At any step of that another vCPU comes with this program. It
+/// gets the mark of the run as soon as the page isn't one of it any more, and by then nothing that asks for this mark leads there.
+#[test]
+fn who_gets_the_mark_of_a_run_as_a_page_leaves_it_goes_to_its_own_page() {
+    let all = [0, 1, 2, 3].map(|n| Run(n * PAGE));
+    // It has code of its own before, or it would wait for a lookup table then.
+    let mut words = four_pages(&[]);
+    words.insert(root(2) + 8, to(Some(3)));
+    words.insert(last(3), page(frame(3 * PAGES), false));
+    let comes = [0, 2, 3].map(|n| Run(n * PAGE));
+    let history = History {
+        words,
+        cpus: vec![
+            (C, vec![Await(2), Start, Run(0), Run(2 * PAGE)]),
+            (C, [&[Run(PART), Tell, Await(3)], &comes[..]].concat()),
+            (A, [&all[..], &[Tell]].concat()),
+        ],
+        units: 32,
+    };
+    hold_stops(&history, &[(0, 1, 250), (1, 0, 0)], &[0, 2]);
+    hold_some(&history);
+}
+
 /// A `TLBI` that names a page of which one program has a global mapping goes through the runs, as every ASID's counts for that. It has
 /// done with the one that the page comes to before that comes there, and gets to the other when the page has left. The one is of a lower
 /// number, which a run had that has gone.
