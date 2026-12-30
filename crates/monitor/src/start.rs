@@ -224,6 +224,12 @@ unsafe extern "C" fn first(at: *mut Boot) -> Crossing {
         (heap.len, cache.len) = (cache.at - heap.at, end - cache.at);
         BORDER.store(cache.at, Relaxed);
     }
+    // For a VMM that wants to know which of the memory is translated code. It may read `cache.at` at any time, so that is last, as one word.
+    // SAFETY: as for `engine`, and nobody has a part of the block any more.
+    let block = unsafe { &mut *at };
+    (block.heap.len, block.cache.len) = (boot.heap.len, boot.cache.len);
+    // SAFETY: a word of the block, at a multiple of 8.
+    unsafe { AtomicU64::from_ptr(&raw mut block.cache.at) }.store(boot.cache.at, Release);
     let boot = &boot;
     // SAFETY: the heap is ours by `abi`, below 4 GiB, and so reachable now, and nobody else has what is behind the places.
     unsafe { heap::init(store::behind_places(boot.heap)) };

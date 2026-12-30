@@ -138,6 +138,18 @@ macro_rules! same {
     };
 }
 
+/// The boot block says where translated code begins, whatever the VMM wrote there.
+fn border() {
+    let boot = start::boot();
+    let (heap, code) = (boot.heap, boot.cache);
+    let Some([heap_len, code_len]) = start::divided() else {
+        log::crash(format_args!("the monitor has not divided its memory"));
+    };
+    same!(heap.at + heap.len, code.at);
+    same!(heap.len, heap_len);
+    same!(code.len, code_len);
+}
+
 /// Says hello from each vCPU, takes a page fault and interrupts of each kind on a stack that has no
 /// room below `rsp`, and ends the machine.
 fn machinery(number: u32) -> ! {
@@ -161,6 +173,7 @@ fn machinery(number: u32) -> ! {
     samples(number);
     meet();
     if number == 0 {
+        border();
         deaf();
         listens();
         crate::alone::selftest(0);

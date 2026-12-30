@@ -169,7 +169,7 @@ impl Inner {
         let host = unit.region().is_none().then(|| unit.entries().of(word));
         if let Some(host) = host.flatten() {
             let start = Start::new(word, slot, unit.at + host);
-            self.lead_to(key, Vec::from([start]));
+            self.lead_to(key, Vec::from([start]), 0);
         }
     }
 }

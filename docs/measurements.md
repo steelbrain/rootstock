@@ -301,6 +301,18 @@ as many lines as ARM's, 26,700 against 18,000 in all and 200 against 140 in a qu
 An ARM instruction takes 8.7 bytes, by how often each runs. To pack what runs without gaps, if one knew it, would save 40 % of the lines of a whole start, 17 % of the hottest half and none within a second. Smaller code
 helps everywhere, so it comes first. Units at multiples of 16 and not 64 change the lines by 3 % at most.
 
+**A vCPU that waits for the disk loses, whatever the disk** (30 December 2026, a Ryzen 7 8745H, monitors that differ in nothing but how long a look at the translation file waits; `cargo xtask case --file sparse`, with other times for the disk). Each program visits 200 pages of 16 KiB for
+the first time, with their units in the file, and the host takes a fixed time for each read. Microseconds a page, the middle of five starts by turns, each with 8 such visits:
+
+| functions wanted of a page | file in memory | 60 us: no wait, up to 300 us | 100 us: no wait, up to 300 us | 250 us: no wait, up to 300 us |
+|---|---|---|---|---|
+| 1 | 31 to 40 | 60, 177 | 51, 245 | 73, 88 |
+| 2 | 32 to 49 | 82, 184 | 81, 248 | 106, 119 |
+| 8 | 39 to 67 | 163, 232 | 141, 257 | 188, 284 |
+
+With 60 and 100 us 98 % of the waits brought what was wanted, after 158 and 218 us with the thread that reads it and the questions 60 us apart. With 250 us none did, and after eight such waits in a row the old rule gave up most of them by itself. A wait of up to 60 us was as good as none, as no disk answers in that time. macOS wanted 1.45 units of a page at Chrome's second
+launch. On a real disk beside other machines' work the scatter was larger than the difference.
+
 ## What programs pay in the kernel
 
 **Older than most of what has been done for it:** the table is from before 12e32dc4, by which code belongs to its page and not to a program, so the monitor's columns are likely too high now. The columns of the ordinary machines hold.
@@ -515,7 +527,7 @@ so times say nothing, and ratios say something from about three on.
    | From KVM | On Windows |
    |---|---|
    | How long a vCPU had no CPU (stolen time) | A vCPU reads how long it has run itself, in 100 ns (`HV_X64_MSR_VP_RUNTIME`). What is missing to the clock, less its own sleeps, is the same. For another vCPU: nothing found |
-   | The mark that a vCPU has no CPU now, by which a waiter naps, and a `dsb` doesn't wait for one that runs nothing | Nothing found. A waiter may tell the hypervisor that it has waited for long (`HvCallNotifyLongSpinWait`), which "allows the hypervisor to make better scheduling decisions" |
+   | The mark that a vCPU has no CPU now, by which a waiter naps, and a `dsb` doesn't wait for one that runs nothing | Nothing found. How late a vCPU goes on that was kicked for a lock, the monitor measures by itself ([`kicks.rs`](../crates/monitor/src/kicks.rs)). A waiter may tell the hypervisor that it has waited for long (`HvCallNotifyLongSpinWait`), which "allows the hypervisor to make better scheduling decisions" |
    | A vCPU that wakes another one, which has no CPU, hands its own CPU to it (`KVM_HC_SCHED_YIELD`). On a full host that is what a user feels most | Nothing found: none of the 28 calls in the specification's list names a vCPU to run. `HvCallNotifyLongSpinWait` takes only how long the caller has waited |
    | The host's watching before a sleep, switched off as the monitor watches itself | Nothing found, and by item 2 there is nothing to switch off |
    | The end of an interrupt told in memory, without an exit | The same: a bit in the page that a vCPU shares with the hypervisor ("EOI assist"), taken out by the same `btr`. The write that it saves takes 0.4 us here |

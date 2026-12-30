@@ -3071,6 +3071,8 @@ mod tests {
             let mut machine = start(&monitor, &guest, &initramfs, " guest.shell");
             machine.cpu_numbers = numbers;
             as_macos_has_it(&mut machine);
+            // Each takes some 2 s. One once ran until the whole test was ended, and nobody knew which, nor what its vCPUs did.
+            machine.limit = Duration::from_secs(60);
             let (mut ran, mut sent) = (None, None);
             let outcome = machine
                 .listen(|line, control| {
@@ -3098,9 +3100,11 @@ mod tests {
             }
             assert!(
                 is_well(&outcome),
-                "{name}\n{}\n{}",
+                "{name}: {:?}\n{}\n{}\n{}",
+                outcome.end,
                 outcome.console,
-                outcome.log
+                outcome.log,
+                outcome.cpus
             );
             // The kernel says for how many it has made room: no more than it was built for.
             let room = outcome.console.split_once(", CPUs=");

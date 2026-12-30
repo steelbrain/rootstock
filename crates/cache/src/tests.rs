@@ -7003,6 +7003,27 @@ fn a_mark_is_as_old_as_the_walk_that_it_came_by() {
 
 #[cfg(feature = "checks")]
 #[test]
+fn a_unit_is_named_while_another_has_the_lock() {
+    let (b, _) = marking();
+    let placed = [A, B].map(|va| b.place(key(1, va), &piece(0, 0)).unwrap());
+    let inner = b.cache.inner.lock();
+    for its in placed {
+        assert_eq!(b.cache.unit_at(its.host), Some(its.unit));
+    }
+    // With its stubs and its gates, and the words around them, which are other units' or nobody's.
+    let from = placed.map(|its| its.host).into_iter().min().unwrap();
+    for host in from - 256..from + 1024 {
+        let whose = inner.placed.whose(host).map(|(_, slot)| UnitId {
+            slot,
+            generation: inner.placed.generation(slot),
+        });
+        // Behind what is gone or was never there the piece before is named, which has no unit then.
+        assert!(whose.is_none() || b.cache.unit_at(host) == whose);
+    }
+}
+
+#[cfg(feature = "checks")]
+#[test]
 fn each_flaw_of_a_unit_and_of_a_way_to_it_is_seen() {
     const PC: u64 = 0x4_0000;
     let (b, _) = marking();

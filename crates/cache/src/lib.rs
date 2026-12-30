@@ -482,6 +482,8 @@ struct Inner {
     places: Places,
     /// Units that have gone, by [`Why`].
     gone: [u64; 6],
+    /// As [`RoomLeft::back`].
+    back: u64,
     slept: u64,
     taken_over: u64,
     /// The first of [`Tally::links`].
@@ -546,6 +548,8 @@ struct Gone {
     digest: Option<PageDigest>,
     /// Its [`Page::used`], or 0 once it has come back.
     used: u64,
+    /// Its [`Page::owed`], or 0 once it has come back.
+    owed: u32,
 }
 
 struct Changed {
@@ -585,6 +589,8 @@ pub struct RoomLeft {
     pub notes: u64,
     /// How many units ever went to make room for notes, and for code.
     pub gone: [u64; 2],
+    /// How many were placed in a page that had lost as many so. Too few if more pages went than are remembered.
+    pub back: u64,
 }
 
 /// What [`Cache::tally`] says.
@@ -791,6 +797,8 @@ struct Page {
     wide: Option<u8>,
     /// The slots of the regions that have words of it. None if it is asleep.
     regions: Vec<u32>,
+    /// So many of its units went to make room, and haven't come back. Which ones nobody knows: the next that come are taken for them.
+    owed: u32,
 }
 
 impl Page {
@@ -1191,6 +1199,7 @@ impl Cache {
                     old_bytes: 0,
                     cut_regions: Vec::new(),
                     gone: [0; 6],
+                    back: 0,
                     slept: 0,
                     taken_over: 0,
                     linking: [0; 4],
@@ -1672,7 +1681,7 @@ impl Cache {
         }
         let mut starts = Vec::new();
         let placed = inner.place((key, page), ready, written, &mut starts);
-        inner.lead_to(&key, starts);
+        inner.lead_to(&key, starts, 1);
         self.keep(&mut inner);
         let (placed, at, number) = placed.ok_or(PlaceError::OutOfReach)?;
         inner.placed.of(placed.slot).is_right(since);
@@ -1827,7 +1836,7 @@ impl Cache {
             }
         }
         // All at once, as each time the page gets a new list.
-        inner.lead_to(&key, starts);
+        inner.lead_to(&key, starts, 0);
         self.keep(&mut inner);
         has_room
     }
@@ -2425,6 +2434,7 @@ impl Cache {
             code: [0, 1].map(|level| percent(Why::Code, level)),
             notes: percent(Why::Notes, 0),
             gone: [Why::Notes, Why::Code].map(|why| inner.gone[why as usize]),
+            back: inner.back,
         }
     }
 
@@ -2755,10 +2765,15 @@ impl Cache {
         inner.places.parts.add(key.va_page);
         // Its words are as they were, and so are the others'.
         let is_split = matches!(why, Why::Split | Why::Code);
+        let is_for_room = matches!(why, Why::Notes | Why::Code);
+        let owed = inner.pages.get(&key).map_or(0, |page| page.owed);
         let (first, units, number) = inner.cut(&key, only, is_split, &self.moments);
         self.retire_regions(inner);
         self.keep(inner);
         inner.gone[why as usize] += units as u64;
+        if is_for_room {
+            inner.owe(&key, units as u32, owed);
+        }
         // When every cut is written.
         let moment = self.moments.next();
         inner
@@ -3361,7 +3376,10 @@ impl Inner {
             // One that needs marks is for nobody yet: `find` lets the first in.
             let asleep = self.runs.is_some();
             let gone = self.made_room.get_mut(key.frame);
-            let used = gone.map_or(0, |gone| core::mem::take(&mut gone.used));
+            let (used, owed) = gone.map_or((0, 0), |gone| {
+                let Gone { used, owed, .. } = gone;
+                (core::mem::take(used), core::mem::take(owed))
+            });
             if used != 0 {
                 let next = self.unused_longest(level..level + 1, LOOKS, |_| false);
                 let next = next.and_then(|key| Some(self.pages.get(&key)?.used));
@@ -3378,6 +3396,7 @@ impl Inner {
                 number: None,
                 wide: None,
                 regions: Vec::new(),
+                owed,
             };
             self.ages += 1;
             self.by_age[usize::from(asleep)][level].insert(page.age, key);
@@ -3402,10 +3421,14 @@ impl Inner {
     }
 
     /// Lets the entries of new units be found, behind what the page has for the same word, which stays the one that is found.
-    fn lead_to(&mut self, key: &Key, starts: Vec<Start>) {
+    /// So many units are `new`, which may be back again.
+    fn lead_to(&mut self, key: &Key, starts: Vec<Start>, new: u32) {
         let Some(page) = self.pages.get_mut(key).filter(|_| !starts.is_empty()) else {
             return;
         };
+        let back = page.owed.min(new);
+        page.owed -= back;
+        self.back += u64::from(back);
         let before = page.starts.add(starts);
         if let Some(before) = &before {
             self.notes = self.notes + page.starts.bytes() - before.bytes();
@@ -3873,11 +3896,24 @@ impl Inner {
         {
             regret::thrown(regret::Bound::Digests, regret::hash(&[gone]));
         }
-        let gone = Gone { digest, used: 0 };
+        let gone = Gone {
+            digest,
+            used: 0,
+            owed: 0,
+        };
         let gone = self.made_room.get_or_insert_with(key.frame, || gone);
         // The words are the same as long as this is here.
         gone.digest = digest.or(gone.digest);
         gone.used = used;
+    }
+
+    /// Notes that a page has lost units for room, and lacked some already.
+    fn owe(&mut self, key: &Key, units: u32, before: u32) {
+        if let Some(page) = self.pages.get_mut(key) {
+            page.owed += units;
+        } else if let Some(gone) = self.made_room.get_mut(key.frame) {
+            gone.owed += units + before;
+        }
     }
 
     /// Whether anything is made from a frame.

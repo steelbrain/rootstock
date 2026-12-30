@@ -62,6 +62,9 @@ const PARKING: Duration = Duration::from_secs(2);
 /// Whatever has run for so long hangs. A machine that needs 9 s of a CPU on a quiet host has needed 100 on a full one whose cores were shared
 /// and slow.
 const HANGS: Duration = Duration::from_secs(300);
+/// No machine gets more than this on top of its limit, however long its vCPUs [waited](left) for the host. With [`HANGS`] it is less than
+/// `.config/nextest.toml` gives a test, or a machine that hangs would be ended from outside, without a word on what it did.
+const PUT_OFF: Duration = Duration::from_secs(240);
 
 /// A machine that was suspended: all of it but its translation file. With [`Machine::from`] it goes on in a new monitor.
 pub struct Saved {
@@ -1608,9 +1611,12 @@ fn forget(common: &Common, tasks: &[Arc<AtomicU32>], every: Duration) {
 }
 
 /// How much of `limit` is left for a machine that has run for `elapsed`, if its vCPUs were `put_off` for so long together.
-/// They mostly wait for each other, so all of that counts.
+/// They mostly wait for each other, so all of that counts, up to nine tenths of the time and [`PUT_OFF`]: where there are many more vCPUs than CPUs, most of
+/// them wait for one all the time, whether the guest gets on or not.
 fn left(limit: Duration, elapsed: Duration, put_off: Duration) -> Duration {
-    let own = elapsed.saturating_sub(put_off).max(elapsed / 10);
+    let own = elapsed
+        .saturating_sub(put_off.min(PUT_OFF))
+        .max(elapsed / 10);
     limit.saturating_sub(own)
 }
 
@@ -1841,6 +1847,9 @@ mod tests {
         // Four that wait at the same time.
         assert_eq!(left(s(10), s(50), s(200)), s(5));
         assert_eq!(left(s(10), s(100), s(400)), s(0));
+        // 63 on four CPUs, which wait for one nearly always. A test is ended after 600 s.
+        assert_eq!(left(HANGS, s(539), s(31_000)), s(1));
+        assert_eq!(left(HANGS, s(540), s(31_000)), s(0));
     }
 
     /// Keeps the thread that calls this to the first CPU that it may run on.

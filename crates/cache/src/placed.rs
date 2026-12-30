@@ -292,6 +292,7 @@ struct Slot {
 impl Slot {
     /// The number of its page's run.
     fn run(&self) -> Option<u32> {
+        step();
         let number = self.number.load(Ordering::Acquire);
         (number != NONE).then_some(number)
     }
@@ -302,6 +303,7 @@ impl Slot {
     ///
     /// Nobody takes the unit out or writes it while the reference is there.
     unsafe fn unit(&self) -> Option<&Placed> {
+        step();
         let held = self.held.load(Ordering::Acquire);
         // SAFETY: `Units::put` had it from a box, which by the caller's word stays. The state beside it may be written meanwhile, so
         // there is a reference to the unit alone.
@@ -749,6 +751,7 @@ impl Units {
         assert!(self.get(slot).is_none(), "a slot has two units");
         let area = &self.shared.areas[level(unit.ctx)];
         if let Some(its) = self.shared.slot(slot) {
+            step();
             let next = its.number.swap(number.unwrap_or(NONE), Ordering::Relaxed);
             if self.free == slot {
                 self.free = next;
@@ -757,6 +760,7 @@ impl Units {
                 self.len += 1;
             }
             let held = Box::into_raw(Box::new(Held { unit, state }));
+            step();
             its.held.store(held, Ordering::Release);
         }
         self.bytes += area.begin(memory, slot, false);
@@ -816,6 +820,7 @@ impl Units {
     /// Its page is of another run now. Somebody may be reading that.
     pub(crate) fn renumber(&mut self, slot: u32, number: u32) {
         if let Some(slot) = self.shared.slot(slot) {
+            step();
             slot.number.store(number, Ordering::Release);
         }
     }
@@ -964,6 +969,17 @@ impl Left {
         let (slot, unit, inside) = unsafe { self.0.at(host) }?;
         let notes = unit.notes();
         self.0.origin(slot, unit, &notes, notes.row(inside)?)
+    }
+
+    /// The name of the unit that has a host address now, as [`Units::whose`] says it.
+    #[cfg(feature = "checks")]
+    pub(crate) fn named(&self, host: u64) -> Option<UnitId> {
+        let slot = self.0.areas.iter().find_map(|area| {
+            let at = u32::try_from(host.checked_sub(area.area.run(0))?).ok()?;
+            (at < area.area.len()).then(|| area.slot(at))?
+        })?;
+        let generation = self.generation(slot);
+        Some(UnitId { slot, generation })
     }
 
     /// Whether the code there is a region's.

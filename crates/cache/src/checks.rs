@@ -175,12 +175,11 @@ impl Cache {
         inner.flaw(inner.one_of(key, turn)?, addresses, words)
     }
 
-    /// A unit's name, by any host address of its code, its stubs or its gates.
+    /// A unit's name, by any host address of its code, its stubs or its gates. For a vCPU that is about to go there: otherwise it may be another one's by now.
+    /// Without the lock, as each vCPU asks at each entry. Sixty that took it for that on four CPUs all stood in line at each tick of their timers.
     #[must_use]
     pub fn unit_at(&self, host: u64) -> Option<UnitId> {
-        let inner = self.inner.lock();
-        let (_, slot) = inner.placed.whose(host)?;
-        Some(inner.id(slot))
+        self.left.named(host)
     }
 
     /// One unit of a page, another one with each `turn`.
