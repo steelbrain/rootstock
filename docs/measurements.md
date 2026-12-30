@@ -315,6 +315,11 @@ Four starts of macOS 27 up to the desktop with a monitor that counts, on 29 Dece
 register 2,500 to 5,300, a FMAXP of halves 29,800 in one of the four, FMLA with a NaN 1,900 to 3,200, FCVTZS of one D 280 to 1,600. No FCMPE, FMAX of S or D, or FRINTA was among the
 first 20. So none of the table is worth an instruction on the ordinary way for macOS itself. No page of JavaScript has been counted so.
 
+**A window that is dragged is another matter.** Four longer starts, with windows dragged for minutes at 120 Hz, had 5.1 to 9.4 million such visits of 0.73 to 0.81 us: FMLA of two D by an element, some
+60 instructions of macOS's products of 4 by 4 matrices, with a NaN in the matrix. They made 200 a picture, 0.15 of the 4.8 ms for which the window server's main thread draws one, and never learned: the
+runtime counted at 16 addresses at once and took one from each as a 17th came, so that by turns none got to 100. Now each address has its own count. `cargo xtask case --code invalid`, sixty such
+instructions in a loop, on a 13900H beside other work, 30 December 2026, `dist`, middle of five: 56.2 us a turn before, 0.56 after, and 2 units more made in all.
+
 ## Where macOS's programs wait
 
 What the CPU's slots go to in translated code of EL0, six for each cycle: macOS 26 on 4 vCPUs from its first instruction over the login and some tools, middle of four starts, and two programs under

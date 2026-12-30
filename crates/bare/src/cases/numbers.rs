@@ -2,6 +2,7 @@
 //! numbers are none, and some that programs have often are out of reach: times in milliseconds, infinity, no number at all. A loop does one
 //! such instruction and nothing else, with a number that is in reach and with others. Then the same for 4 at once, as programs for images
 //! do it, and to numbers of 16 bits; and the other way, from an integer without a sign; and how compilers count the ones of an integer.
+//! And the instructions that give NZCV another CPU's flags, or some of them from a register.
 //! At last a sum that goes round a loop which uses as many vector registers as a CPU without AVX-512 has: from memory it would be late.
 use core::arch::asm;
 
@@ -82,6 +83,27 @@ extern "C" fn main() {
         "the ones of 64 bits",
         TIME,
         "fmov d0, {number}\n cnt v0.8b, v0.8b\n addv b0, v0.8b\n fmov w4, s0"
+    );
+    // Flags that are read behind them, as in a program. By their words again.
+    part!(
+        "a comparison, its flags as other CPUs have them",
+        3.5,
+        "fcmp d1, d1\n .inst 0xd500405f\n cset w4, ls"
+    );
+    part!(
+        "flags from other CPUs' (XAFLAG)",
+        3.5,
+        ".inst 0xd500403f\n cset w4, ls"
+    );
+    part!(
+        "C from a bit of a register (RMIF)",
+        3.5,
+        ".inst 0xba030442\n cset w4, ls"
+    );
+    part!(
+        "flags of a byte (SETF8)",
+        3.5,
+        ".inst 0x3a00084d\n cset w4, ls"
     );
     part!("BFCVT of 3.51", 3.51, ".inst 0x1e634040");
     part!("4 at once: BFCVTN of 3.51", 3.51, ".inst 0x0ea16860");

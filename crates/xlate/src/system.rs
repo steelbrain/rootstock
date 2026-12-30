@@ -187,11 +187,10 @@ impl Emitter<'_> {
             Inst::Sys { op, .. } if el1 && cleans_set(op) => {}
             Inst::Sys { op: IC_IVAU, rt } if el1 => self.recall(rt),
             Inst::Flag { op: FlagOp::Cfinv } => self.invert_c(),
-            // `soft` has them.
-            Inst::Flag { .. } | Inst::Rmif { .. } | Inst::Setf { .. } => {
-                self.operate();
-                self.flags_are_saved();
-            }
+            Inst::Flag { op: FlagOp::Axflag } => self.flags_as_others_have_them(),
+            Inst::Flag { op: FlagOp::Xaflag } => self.flags_from_others(),
+            Inst::Rmif { rn, rotate, mask } => self.insert_flags(rn, rotate, mask),
+            Inst::Setf { size, rn } => self.flags_of_small(size, rn),
             Inst::Crc32 {
                 c: false,
                 size,
@@ -640,6 +639,142 @@ mod crc {
         }
         quotient
     }
+}
+
+/// NZCV's rarer instructions, on the saved form. A program that has them in its loops would leave for the runtime at each.
+impl Emitter<'_> {
+    /// AXFLAG: a comparison of numbers as other CPUs tell of it. A NaN counts as below and as equal.
+    fn flags_as_others_have_them(&mut self) {
+        if self.compared_as_x86() {
+            return;
+        }
+        if !self.have_saved() {
+            return;
+        }
+        let flags = Mem::state(offset_of!(Cpu, flags));
+        self.asm.mov(Width::B32, RCX, flags);
+        // V goes to Z and to the inverse of C.
+        self.asm.mov(Width::B32, RAX, RCX);
+        self.asm.alu_imm(Width::B32, Alu::And, RAX, 1);
+        self.asm.mov(Width::B32, RDX, RAX);
+        self.asm.shift(Width::B32, Shift::Shl, RDX, 6);
+        self.asm.alu(Width::B32, Alu::Or, RAX, RDX);
+        self.asm.shift(Width::B32, Shift::Shl, RAX, 8);
+        self.asm
+            .alu_imm(Width::B32, Alu::And, RCX, saved::ZERO | saved::BORROW);
+        self.asm.alu(Width::B32, Alu::Or, RAX, RCX);
+        self.asm.store(Width::B32, flags, RAX);
+        self.flags_are_saved();
+    }
+
+    /// XAFLAG, the other way.
+    fn flags_from_others(&mut self) {
+        if !self.have_saved() {
+            return;
+        }
+        let flags = Mem::state(offset_of!(Cpu, flags));
+        self.asm.mov(Width::B32, RCX, flags);
+        // With "not C" and Z as the bits 0 and 6 of `ecx`: N = !C & !Z, Z = Z & C, C = C | Z, V = !C & Z.
+        self.asm.shift(Width::B32, Shift::Shr, RCX, 8);
+        self.asm.alu_imm(Width::B32, Alu::And, RCX, 1 << 6 | 1);
+        // Both as bits 0 of `eax`, which is Z, and `ecx`, which is "not C".
+        self.asm.mov(Width::B32, RAX, RCX);
+        self.asm.shift(Width::B32, Shift::Shr, RAX, 6);
+        self.asm.alu_imm(Width::B32, Alu::And, RCX, 1);
+        // `edx` has V: both of them. What `eax` and `ecx` have without it is Z, and "not C", which is N too.
+        self.asm.mov(Width::B32, RDX, RAX);
+        self.asm.alu(Width::B32, Alu::And, RDX, RCX);
+        self.asm.alu(Width::B32, Alu::Xor, RAX, RDX);
+        self.asm.alu(Width::B32, Alu::Xor, RCX, RDX);
+        self.asm.shift(Width::B32, Shift::Shl, RAX, 14);
+        self.asm.alu(Width::B32, Alu::Or, RAX, RDX);
+        self.asm.shift(Width::B32, Shift::Shl, RCX, 8);
+        self.asm.alu(Width::B32, Alu::Or, RAX, RCX);
+        self.asm.shift(Width::B32, Shift::Shl, RCX, 7);
+        self.asm.alu(Width::B32, Alu::Or, RAX, RCX);
+        self.asm.store(Width::B32, flags, RAX);
+        self.flags_are_saved();
+    }
+
+    /// RMIF: some of the flags from four bits of a register.
+    fn insert_flags(&mut self, rn: Reg, rotate: u8, mask: u8) {
+        if !self.have_saved() {
+            return;
+        }
+        self.copy(Width::B64, RCX, rn);
+        if rotate != 0 {
+            self.asm.shift(Width::B64, Shift::Ror, RCX, rotate);
+        }
+        let flags = Mem::state(offset_of!(Cpu, flags));
+        self.asm.mov(Width::B32, RAX, flags);
+        let [n, z, c, v] = [8, 4, 2, 1].map(|bit| mask & bit != 0);
+        let kept = [
+            (n, saved::SIGN),
+            (z, saved::ZERO),
+            (c, saved::BORROW),
+            (v, saved::OVERFLOW),
+        ]
+        .into_iter()
+        .fold(
+            !0,
+            |kept, (is_new, bit)| if is_new { kept & !bit } else { kept },
+        );
+        self.asm.alu_imm(Width::B32, Alu::And, RAX, kept);
+        // N and Z are as far apart in both, C is there as its inverse, and V is the lowest bit in both.
+        for (is_new, bits, by) in [(n || z, i32::from(mask & 0b1100), 12), (c, 2, 7)] {
+            if is_new {
+                self.asm.mov(Width::B32, RDX, RCX);
+                if bits == 2 {
+                    self.asm.not(Width::B32, RDX);
+                }
+                self.asm.alu_imm(Width::B32, Alu::And, RDX, bits);
+                self.asm.shift(Width::B32, Shift::Shl, RDX, by);
+                self.asm.alu(Width::B32, Alu::Or, RAX, RDX);
+            }
+        }
+        if v {
+            self.asm.alu_imm(Width::B32, Alu::And, RCX, 1);
+            self.asm.alu(Width::B32, Alu::Or, RAX, RCX);
+        }
+        self.asm.store(Width::B32, flags, RAX);
+        self.flags_are_saved();
+    }
+
+    /// SETF8 and SETF16: N, Z and V of a small number, the bit above it telling of overflow.
+    fn flags_of_small(&mut self, size: Size, rn: Reg) {
+        if !self.have_saved() {
+            return;
+        }
+        self.copy(Width::B32, RAX, rn);
+        // SF and ZF are the number's then, and CF is the last bit that went out, the one above it.
+        self.asm
+            .shift(Width::B32, Shift::Shl, RAX, 32 - size.bits() as u8);
+        self.asm.flags_to_ax();
+        self.asm.mov(Width::B32, RCX, RAX);
+        self.asm
+            .alu_imm(Width::B32, Alu::And, RAX, saved::SIGN | saved::ZERO);
+        self.asm.mov(Width::B32, RDX, RCX);
+        self.asm.shift(Width::B32, Shift::Shr, RDX, 7);
+        self.asm.alu(Width::B32, Alu::Xor, RCX, RDX);
+        self.asm.shift(Width::B32, Shift::Shr, RCX, 8);
+        self.asm.alu_imm(Width::B32, Alu::And, RCX, 1);
+        self.asm.alu(Width::B32, Alu::Or, RAX, RCX);
+        let flags = Mem::state(offset_of!(Cpu, flags));
+        self.asm.mov(Width::B32, RCX, flags);
+        let others = !(saved::SIGN | saved::ZERO | saved::OVERFLOW);
+        self.asm.alu_imm(Width::B32, Alu::And, RCX, others);
+        self.asm.alu(Width::B32, Alu::Or, RAX, RCX);
+        self.asm.store(Width::B32, flags, RAX);
+        self.flags_are_saved();
+    }
+}
+
+/// The bits of the saved form, as [`Emitter::saved_to_arm`] says them.
+mod saved {
+    pub(super) const SIGN: i32 = 1 << 15;
+    pub(super) const ZERO: i32 = 1 << 14;
+    pub(super) const BORROW: i32 = 1 << 8;
+    pub(super) const OVERFLOW: i32 = 1 << 0;
 }
 
 #[cfg(test)]

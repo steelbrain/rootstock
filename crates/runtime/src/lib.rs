@@ -268,10 +268,10 @@ impl<'a> Runtime<'a> {
             tried: None,
             asked: None,
             float_traps: 0,
-            traps: Traps::default(),
             exits: Exits::new(plan),
             slots: Slots::NONE,
             // An array would be made on the stack first, and stay a part of the frame that all else runs on.
+            traps: Traps((0..Traps::PLACES).map(|_| Trapped::default()).collect()),
             places: (0..PLACES).map(|_| None).collect(),
             tagged: Vec::new(),
             ends: Box::new(Words::NONE),
@@ -1166,11 +1166,18 @@ impl<'a> Runtime<'a> {
                     };
                     self.take(vcpu, &origin, &self.exits.moves(&origin));
                     self.float_traps += 1;
-                    if self.traps.again(origin.start)
-                        && translator.learns(word)
-                        && !self.has_met(&origin)
-                    {
+                    if self.traps.again(origin.pc, word) && translator.learns(word) {
                         self.is_outdated(&origin, true);
+                        // A product of matrices has sixty such instructions in a row, and each would have the unit made once more.
+                        for (pc, word) in self.traps.beside(origin.pc) {
+                            if translator.learns(word) {
+                                let near = Origin {
+                                    pc,
+                                    ..origin.clone()
+                                };
+                                self.cache.met_unknown(&near);
+                            }
+                        }
                     }
                     translator.operate(0, &mut vcpu.cpu, word);
                     // Not behind it in the same unit: the code there may count on it that this did not trap,
@@ -1273,13 +1280,6 @@ impl<'a> Runtime<'a> {
             kept.outdate(digest, origin.key.ctx, word as u32);
         }
         true
-    }
-
-    /// Whether units of the page are made to do the instruction of `origin` without help already.
-    fn has_met(&mut self, origin: &Origin) -> bool {
-        self.cache.tagged(origin.key.frame, &mut self.tagged);
-        let word = (origin.pc - origin.key.va_page) / 4;
-        self.tagged.contains(&(word as u16))
     }
 
     /// Goes on in the unit behind the instruction at `at`, which was done here and not by its code.
@@ -1570,33 +1570,45 @@ impl<H: Host> Peek for Peeks<'_, H> {
     }
 }
 
-/// How often some instructions raised an exception that the CPU raises for a number. A loop may have eight of them in each turn.
-#[derive(Default)]
-struct Traps([(u64, u32); 16]);
+/// How often instructions raised an exception that the CPU raises for a number: a count for each address, by its hash. Two that share one
+/// have their units made again sooner. Nobody loses a count to others, however many there are: a window is drawn with sixty instructions
+/// by turns that meet a NaN.
+struct Traps(Box<[Trapped]>);
+
+#[derive(Clone, Copy, Default)]
+struct Trapped {
+    /// The last one here: its address and its word.
+    pc: u64,
+    word: u32,
+    times: u32,
+}
 
 impl Traps {
+    const PLACES: usize = 512;
     /// So many cost as much as to make a unit once more.
     const MANY: u32 = 100;
+    /// Of what is counted together, as an instruction is in one page.
+    const PAGE: u64 = 4096;
 
-    /// Counts one more at a host address. True each time that there were many.
-    fn again(&mut self, at: u64) -> bool {
-        let known = self
-            .0
-            .iter()
-            .position(|&(its, times)| its == at && times != 0);
-        let Some(place) = known.or_else(|| self.0.iter().position(|&(_, times)| times == 0)) else {
-            // So that one that is common gets a place, however many others come once.
-            self.0.iter_mut().for_each(|(_, times)| *times -= 1);
-            return false;
-        };
-        let times = if known.is_some() {
-            self.0[place].1 + 1
-        } else {
-            1
-        };
-        let is_many = times == Traps::MANY;
-        self.0[place] = (at, if is_many { 0 } else { times });
-        is_many
+    /// Counts one more. True after [`Traps::MANY`], and after twice as many each time: a unit from before may have the instruction too, and
+    /// some numbers raise an exception in any code.
+    fn again(&mut self, pc: u64, word: u32) -> bool {
+        let place =
+            (pc >> 2).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> (u64::BITS - Traps::PLACES.ilog2());
+        let trapped = &mut self.0[place as usize];
+        let times = trapped.times.saturating_add(1);
+        *trapped = Trapped { pc, word, times };
+        times.is_multiple_of(Traps::MANY) && (times / Traps::MANY).is_power_of_two()
+    }
+
+    /// The others in the page of `pc` that are half as far, and their words.
+    fn beside(&self, pc: u64) -> impl Iterator<Item = (u64, u32)> {
+        let trapped = self.0.iter().filter(move |trapped| {
+            trapped.pc != pc
+                && trapped.pc / Traps::PAGE == pc / Traps::PAGE
+                && trapped.times >= Traps::MANY / 2
+        });
+        trapped.map(|trapped| (trapped.pc, trapped.word))
     }
 }
 

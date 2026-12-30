@@ -553,6 +553,7 @@ pub struct CodePage { pub words: usize, pub frame: u64 }                        
   JavaScript engines convert, or round by FRINT32Z, to see if it is an integer. The translator does that off the main way. Not for vectors: a start of macOS has fewer
   than a hundred thousand of both, and the test costs half as much again as the conversion. What is invalid in FADD, FSUB, FMUL, FDIV, FABD, FNMUL, FRECPS and FRSQRTS,
   FSQRT of a number below zero, which a compiler makes of `sqrt(d > 0 ? d : 0)`, and a NaN in FCMPE, FMAX, FMIN, FMADD, FMLA and their kind are common in few places: where one has raised an exception 100 times (`Translate::learns`), its word goes into `tagged`, and a unit made from then on does it without.
+  Each address has a count of its own, so any number of such places by turns learn, and those of the same page that are half as far do so along with it. After 200, 400 and so on its unit is made again once more, as one from before may have the place too.
 - The first form leaves translated code for each stub, saving every register. Shorter ways for the frequent ones come once they are measured.
 
 ## 7. Code cache (`cache`)

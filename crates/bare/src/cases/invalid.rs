@@ -144,6 +144,14 @@ extern "C" fn main() {
         four(ONE),
         four(NAN)
     );
+    // As macOS draws a window: products of matrices of 4 by 4 with a NaN in them, each one of many instructions by turns.
+    part!(
+        "sixty sums of two products by an element, a NaN",
+        ".rept 60\nfmla v0.2d, v1.2d, v2.d[1]\n.endr",
+        ONE_D << 64 | ONE_D,
+        NAN_D << 64,
+        NAN_D << 64 | NAN_D
+    );
     part!("an integer of a NaN", "fcvtzs x9, d1", NAN_D, 0, 0);
     part!(
         "an integer of what is too large",

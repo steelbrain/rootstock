@@ -305,6 +305,8 @@ const OTHERS: &[(&str, &[&str])] = &[
             "mmu/shadow.rs GROUPS",
             "mmu/shadow.rs PIECES",
             "cache/pages/index.rs EACH",
+            // The counts of `Traps`. The other of that name is in `bounds!`.
+            "runtime/lib.rs PLACES",
         ],
     ),
     (
@@ -389,6 +391,7 @@ const OTHERS: &[(&str, &[&str])] = &[
             "monitor/shares.rs BETTER",
             "monitor/store.rs KERNELS",
             "monitor/store.rs MINUTE",
+            "runtime/lib.rs MANY",
             "runtime/lib.rs OFTEN",
         ],
     ),
