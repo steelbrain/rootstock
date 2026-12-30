@@ -35,6 +35,7 @@ Monitor ABI 8, as before.
   very moment of the access. It took an access that the monitor does by hand, such as
   an atomic that is not aligned.
 - On arm64 hosts a virtual processor could stop at one access for good, if the system had cleared the access flag of the code that ran, as macOS does.
+- A program in `run-user` that asks which groups it is in is told that it is in none but its own. In all betas before this one Busybox's shell said of a file that belongs to somebody else that it can't be read.
 
 ### Faster
 

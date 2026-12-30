@@ -918,6 +918,7 @@ fn a_starting_c_library_learns_who_it_is() {
     ] {
         assert_eq!(guest.call(number, &[]), USER as i64);
     }
+    assert_eq!(guest.call(number::GETGROUPS, &[32, guest.page]), 0);
     for number in [number::SETUID, number::SETGID] {
         assert_eq!(guest.call(number, &[USER]), 0);
         assert_eq!(guest.call(number, &[0]), error(Errno::EPERM));

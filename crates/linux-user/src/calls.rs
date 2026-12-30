@@ -93,6 +93,7 @@ mod number {
     pub(super) const RT_SIGPROCMASK: u32 = 135;
     pub(super) const SETGID: u32 = 144;
     pub(super) const SETUID: u32 = 146;
+    pub(super) const GETGROUPS: u32 = 158;
     pub(super) const UNAME: u32 = 160;
     pub(super) const PRCTL: u32 = 167;
     pub(super) const GETPID: u32 = 172;
@@ -230,6 +231,8 @@ impl Process {
             number::GETPID | number::GETTID => Ok(PID),
             number::GETPPID => Ok(PARENT),
             number::GETUID | number::GETEUID | number::GETGID | number::GETEGID => Ok(USER),
+            // In no group but that one. A shell asks before it says whether a file of somebody else's can be read.
+            number::GETGROUPS => Ok(0),
             // Being who one is already is allowed, and nobody else.
             number::SETUID | number::SETGID if a as u32 as u64 == USER => Ok(0),
             number::SETUID | number::SETGID => Err(Errno::EPERM),
