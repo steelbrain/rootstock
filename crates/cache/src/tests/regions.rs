@@ -458,6 +458,27 @@ fn units_end_where_a_region_is_to_be_entered_and_the_other_regions_stay() {
     assert_eq!(splits(), []);
 }
 
+#[test]
+fn a_region_that_goes_leads_nowhere() {
+    let two = two();
+    let b = &two.b;
+    let to = b.place(FIRST, &piece(16, 0)).unwrap();
+    two.place_region(b.cache.now()).unwrap();
+    let (_, open, _) = gate_of(two.way());
+    let region = Found {
+        host: open,
+        ..two.quick
+    };
+    let exit = b.asked(region);
+    assert!(b.cache.link(exit, to));
+    assert_eq!(jump(open + 3), to.host);
+    let mut inner = b.cache.inner.lock();
+    inner.cut_regions(&SECOND);
+    b.cache.retire_regions(&mut inner);
+    drop(inner);
+    assert_eq!(b.asked(region), exit);
+}
+
 /// The word that changes is in the second page, and no other unit has it.
 #[test]
 fn a_region_goes_alone_as_one_of_its_words_changes() {

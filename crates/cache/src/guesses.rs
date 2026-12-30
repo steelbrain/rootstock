@@ -529,6 +529,14 @@ mod tests {
         for host in [guess + 2, guess + 23] {
             assert!(matches!(seen(host), Some(Flaw::Exit { .. })));
         }
+        // As the unit goes, its guesses lead nowhere.
+        let exits = [guess, next].map(|guess| guess + 23);
+        let led = exits.map(read::<4>);
+        let mut inner = b.cache.inner.lock();
+        b.cache.cut(&mut inner, key(1, A), None, crate::Why::Code);
+        drop(inner);
+        assert!(exits.iter().zip(led).all(|(&at, led)| read::<4>(at) != led));
+        assert_eq!(looks(), None);
     }
 
     #[test]
