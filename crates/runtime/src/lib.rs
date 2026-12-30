@@ -408,6 +408,11 @@ impl<'a> Runtime<'a> {
                 }
             }
         }
+        // It may have got a mark since it settled, for a run as that is now. A unit that went meanwhile may lead to the gate of a page that has left
+        // that run since, and as the mark opens that gate nobody may return to such a unit. The next time it settles as well.
+        if (self.seen).is_none_or(|(moment, _)| moment != self.cache.now()) {
+            self.stale = [true; 2];
+        }
         // Before the vCPU runs anything: `jump` goes by `ready` alone, and may be asked before the runtime has settled
         // in this level again.
         for (ready, stale) in vcpu.private.ready.iter_mut().zip(&mut self.stale) {

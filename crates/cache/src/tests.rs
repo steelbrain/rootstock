@@ -2707,6 +2707,51 @@ fn a_unit_that_goes_as_a_vcpu_looks_at_its_tables_is_not_what_it_finds() {
     assert!(led_there > 0);
 }
 
+/// Why a vCPU that has got a mark goes to no unit that went before that, and empties its return stacks: here one would return there. A page goes
+/// that leads to the gate of another, then that one goes too. The run that it was of is found by a program that has another page there.
+#[test]
+fn a_unit_that_is_gone_leads_past_a_gate_that_a_later_mark_opens() {
+    let (b, marks) = marking();
+    let [from, stays, goes] = [key(1, A), key(2, FAR), key(3, FAR + PAGE)];
+    let to = goes.va_page - from.va_page;
+    for (key, unit) in [
+        (from, piece(0, to.cast_signed())),
+        (stays, piece(0, 0)),
+        (goes, piece(0, 0)),
+    ] {
+        let now = b.cache.now();
+        b.cache.place(key, now, None, &image(&unit), &b.at).unwrap();
+    }
+    let [unit, _, there] = [from, stays, goes].map(|key| b.find(&key, 0).unwrap());
+    assert!(b.cache.link(b.asked(unit), there));
+    b.cache.quiet(1);
+    b.cache.go_to(1, SpaceId(6));
+    let look = |pages: &mut [Asked]| {
+        for page in pages {
+            page.found = (page.key != goes).then_some(Mapping::PAGE);
+        }
+    };
+    let find = |key: &Key| b.cache.find(1, key, 0, b.cache.now(), look);
+    assert!(find(&from).is_some());
+    let (way, now) = (jump(unit.host + 3), b.cache.now());
+    let (host, _, run) = gate(way);
+    let opens = || marks[1][run.unwrap() as usize].load(Ordering::SeqCst) != 0;
+    assert_eq!(host, there.host);
+    for key in [from, goes] {
+        let mut inner = b.cache.inner.lock();
+        b.cache.cut(&mut inner, key, None, Why::Code);
+    }
+    assert!(!opens());
+    assert!(find(&stays).is_some());
+    assert_eq!((jump(unit.host + 3), gate(way).0), (way, there.host));
+    assert!(opens());
+    assert_ne!(
+        b.cache.now(),
+        now,
+        "by that it knows that it has to be quiet"
+    );
+}
+
 /// Something waits for the vCPU at every single look.
 #[test]
 fn a_vcpu_that_is_called_has_what_a_tlbi_took_again_some_at_a_time() {
