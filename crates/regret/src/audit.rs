@@ -67,9 +67,7 @@ const NOT_YET: &[&str] = &[
     // A table more that lacks pages of a run has another forgotten, and the run is parted for that one's sake once more.
     "cache/runs.rs LACKED",
     // What was late before is waited for once more.
-    "cache/store/fetch.rs LATE",
     // Who doesn't wait for the file makes the unit, which is in it.
-    "cache/store/fetch.rs VAIN",
     "cache/store/kept.rs FOR_A_WORD",
     "cache/store/kept.rs OUTDATED",
     "cache/store/kept.rs REFUSED",
@@ -150,7 +148,9 @@ const OTHERS: &[(&str, &[&str])] = &[
             "cache/store.rs LONGEST",
             "image/join.rs WORDS",
             "cache/store/kept.rs NEW",
-            "cache/store/ring.rs HEAD",
+            "cache/store/ends.rs LEN",
+            "cache/store/ends.rs RUNS",
+            "cache/store/ring.rs ALL",
             "cache/store/sums.rs BLOCK",
             "cache/store/table.rs LINE",
             "cache/store/table.rs WORDS",
@@ -173,6 +173,7 @@ const OTHERS: &[(&str, &[&str])] = &[
             "mmu/walk.rs TOGETHER",
             "monitor/calls.rs USUAL",
             "monitor/code.rs MEM",
+            "monitor/shares.rs LARGE",
             "monitor/code.rs OP",
             "monitor/code.rs SHUT",
             "monitor/code.rs STUB",
@@ -249,7 +250,7 @@ const OTHERS: &[(&str, &[&str])] = &[
             "mmu/shadow/watch.rs MOST",
             "mmu/shadow/watch.rs WHOLE",
             "monitor/alone.rs AHEAD",
-            "monitor/alone.rs WHOLE",
+            "monitor/alone.rs MOST",
             "monitor/better.rs TIMES",
             "monitor/budget.rs SAVED",
             "monitor/codes.rs NAMED",
@@ -324,6 +325,10 @@ const OTHERS: &[(&str, &[&str])] = &[
         &["monitor/store.rs MOST", "monitor/store.rs PATIENT"],
     ),
     (
+        "After so long a start divides its room without what the last ones ended with",
+        &["monitor/store.rs PATIENT"],
+    ),
+    (
         "The machine does not start with more, or ends there",
         &[
             "monitor/idle.rs MOST",
@@ -380,6 +385,7 @@ const OTHERS: &[(&str, &[&str])] = &[
             "monitor/path.rs TURNS",
             "monitor/rest.rs length",
             "monitor/shares.rs BETTER",
+            "monitor/store.rs KERNELS",
             "monitor/store.rs MINUTE",
             "runtime/lib.rs OFTEN",
         ],
@@ -417,6 +423,7 @@ const OTHERS: &[(&str, &[&str])] = &[
             "image/trail.rs code",
             "image/trail.rs how",
             "monitor/calls.rs to",
+            "monitor/host.rs mib",
             "monitor/hot.rs bytes",
             "monitor/percpu.rs left",
             "monitor/start.rs left",

@@ -594,7 +594,17 @@ impl<'a> Notes<'a> {
 
     /// Where the code has an ARM address.
     pub fn pcs(&self) -> impl Iterator<Item = u32> + use<'a> {
-        let mut read = Reader(self.pcs);
+        Notes::pcs_in(self.pcs)
+    }
+
+    /// The bytes that say so, which are the last of the notes.
+    pub fn pcs_bytes(&self) -> &'a [u8] {
+        self.pcs
+    }
+
+    /// What they say.
+    pub fn pcs_in(bytes: &'a [u8]) -> impl Iterator<Item = u32> + use<'a> {
+        let mut read = Reader(bytes);
         let mut at = 0_u32;
         core::iter::from_fn(move || {
             at = at.wrapping_add(read.varint().ok()?);

@@ -120,6 +120,11 @@ pub(crate) fn is_asleep(cpu: usize) -> bool {
     ALL[cpu].asleep.load(Relaxed)
 }
 
+/// Whether a vCPU has something to do but no CPU, as far as KVM tells.
+pub(crate) fn is_put_off(cpu: u32) -> bool {
+    ALL[cpu as usize].is_put_off()
+}
+
 /// Has KVM mark this vCPU whenever it could run but has no CPU, and let it sleep at once when it halts: [`rest()`] has waited by then.
 pub(crate) fn init() {
     const STEAL_TIME: u32 = 1 << 5;

@@ -318,13 +318,6 @@ impl Emitter<'_> {
         self.asm.alu_imm(Width::B32, Alu::And, RAX, 0x1e);
         self.asm.alu(Width::B32, Alu::Or, RAX, RCX);
         let sum = Mem::state(offset_of!(Cpu, fpsr));
-        if self.ctx.has(Ctx::FP_AS_X86) {
-            // A denormal operand that was taken for what it is. Only here ARM tells of that too.
-            self.asm.mov(Width::B32, RCX, noted);
-            self.asm.alu_imm(Width::B32, Alu::And, RCX, 1 << 1);
-            self.asm.shift(Width::B32, Shift::Shl, RCX, 6);
-            self.asm.alu(Width::B32, Alu::Or, RAX, RCX);
-        }
         self.asm.alu(Width::B32, Alu::Or, RAX, sum);
         let [any, ..] = self.vector_scratch();
         self.asm.vector_load(any, qc(0));

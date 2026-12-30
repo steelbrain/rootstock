@@ -82,8 +82,7 @@ const ADD_LOAD: u32 = 18;
 const FPCR_AT: u32 = 18;
 const FPCR: u32 = SysReg::FPCR.0 as u32;
 const FPSR: u32 = SysReg::FPSR.0 as u32;
-/// X19 at the start. FPCR keeps the default NaN and the rounding, and FPSR keeps QC and what is added before it
-/// is written, of which FPCR has nothing.
+/// X19 at the start. FPCR keeps the default NaN and the rounding, and FPSR keeps QC.
 const X19: u64 = 1 << 27 | 1 << 25 | 1 << 22;
 
 const PROGRAM: [u32; 28] = [
@@ -104,7 +103,7 @@ const PROGRAM: [u32; 28] = [
     word(MSR, 9, 0),
     word(BR, 17, 0),
     word(0, 0, 0),
-    word(ADD, 8, 19),
+    word(ADD, 1, 19),
     word(MSR, FPCR, 19),
     word(MRS, FPCR, 2),
     word(MSR, FPCR, 19),
@@ -146,7 +145,7 @@ fn expected(program: &[u32], (pc, mut x): Seen) -> Vec<Seen> {
             OP if operand != 0 => x[register] += x[0],
             OP | FLOAT | FLOAT_ADD | EVICT => x[3] += x[0],
             MRS if program[pc - 1] >> 5 & 0xffff == FPCR => x[register] = 1 << 25 | 1 << 22,
-            MRS if program[pc - 1] >> 5 & 0xffff == FPSR => x[register] = 1 << 27 | 8,
+            MRS if program[pc - 1] >> 5 & 0xffff == FPSR => x[register] = 1 << 27 | 1,
             MRS => x[register] = 700 + operand,
             LOOP => {
                 x[register] -= 1;

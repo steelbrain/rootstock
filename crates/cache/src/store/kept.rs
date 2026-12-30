@@ -2257,6 +2257,12 @@ impl<'a> Kept<'a> {
         drop(old);
     }
 
+    /// This run, of a machine of that size, comes to `end` where room is short, as far as anybody knows by now: for the next one, by the file's
+    /// [`Ends`](super::Ends).
+    pub fn ended(&self, size: u64, end: u16) {
+        self.new.lock().ring.ended(size, end);
+    }
+
     /// Hands over what is there, as a machine that ends does. False: the batch before is not written
     /// yet, so ask again.
     pub fn save(&self) -> bool {

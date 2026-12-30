@@ -204,9 +204,16 @@ fn counts(random: &mut Random, registers: &Registers, words: &mut Vec<u32>) {
     words.push([0x9e66_0000, 0x1e26_0000][random.below(2) as usize] | v << 5 | to);
 }
 
-/// A quotient of integers, which are both 0 in each turn or in some, and what is made of that: the code may take it for a number.
-fn quotient(random: &mut Random, registers: &Registers, words: &mut Vec<u32>) {
-    let double = (random.below(2) as u32) << 22;
+/// A quotient of integers, which are both 0 in each turn or in some, or a product of 0 and an infinity, and what is made of that: the code
+/// may take it for a number.
+fn invalid(random: &mut Random, registers: &Registers, words: &mut Vec<u32>) {
+    let is_product = random.below(2) == 0;
+    // Singles get to an infinity in fewer steps.
+    let double = if is_product {
+        0
+    } else {
+        (random.below(2) as u32) << 22
+    };
     let [n, m] = [(); 2].map(|()| registers.vector(random));
     // One of the integers goes on beside the quotient.
     let mut d = registers.vector(random);
@@ -226,11 +233,16 @@ fn quotient(random: &mut Random, registers: &Registers, words: &mut Vec<u32>) {
         }
         // SCVTF from X.
         words.push(0x9e22_0000 | double | from << 5 | v);
+        if is_product {
+            // To the eighth power, which is infinite from 65536 on.
+            words.extend([0x1e20_0800 | v << 16 | v << 5 | v; 3]);
+        }
     }
     // An FMADD of both, behind which they are known to be numbers.
     words.push(0x1f00_0000 | double | n << 16 | m << 10 | n << 5 | d);
-    // FDIV.
-    words.push(0x1e20_1800 | double | m << 16 | n << 5 | d);
+    // FMUL or FDIV.
+    let form = if is_product { 0x1e20_0800 } else { 0x1e20_1800 };
+    words.push(form | double | m << 16 | n << 5 | d);
     // Of two NaNs ARM takes the addend's in FMADD, FMSUB, FNMADD and FNMSUB, for which the code does nothing more if that is a number.
     let [factor, to] = [(); 2].map(|()| registers.vector(random));
     let area = if double == 0 { 1 } else { 2 };
@@ -270,7 +282,7 @@ fn body(random: &mut Random, likely: &[&Vec<u32>], all: &[&Vec<u32>]) -> Vec<u32
         let start = words.len();
         match random.below(13) {
             0 => counts(random, &registers, &mut words),
-            1 => quotient(random, &registers, &mut words),
+            1 => invalid(random, &registers, &mut words),
             2 => halves(random, &registers, &mut words),
             _ => registers.floats(random, form, &mut words),
         }
@@ -394,19 +406,11 @@ impl Loop {
         let any = |random: &mut Random| u128::from(random.bits()) << 64 | u128::from(random.bits());
         let modes = [(); 3].map(|()| {
             // Half of the time as programs mostly have it.
-            let modes = if random.below(2) == 0 {
+            if random.below(2) == 0 {
                 0
             } else {
                 fpcr(random)
-            };
-            // Or with numbers as x86 has them, and now and then by any other mixture of those bits.
-            modes
-                | match random.below(16) {
-                    0 | 1 => 6,
-                    2 => 7,
-                    3 => random.below(8) as u32,
-                    _ => 0,
-                }
+            }
         });
         let mut before = State {
             x: core::array::from_fn(|_| random.bits()),

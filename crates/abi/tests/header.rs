@@ -89,6 +89,7 @@ fn the_header_has_the_same_numbers() {
     assert_eq!(number("MONITOR_CPUS_BY_16"), abi::CPUS_BY_16.into());
     assert_eq!(number("MONITOR_CPUS_IN_A_ROW"), abi::CPUS_IN_A_ROW.into());
     assert_eq!(number("MONITOR_COUNTS"), abi::COUNTS.into());
+    assert_eq!(number("MONITOR_KERNELS_CODE"), abi::KERNELS_CODE.into());
     assert_eq!(number("MONITOR_STATE_LEN"), abi::STATE_LEN);
     assert!(C.contains("#define MONITOR_LOG_LEN (16384 - 496)") && abi::LOG_LEN == 16384 - 496);
     for (name, call) in [

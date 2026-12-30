@@ -583,8 +583,8 @@ pub struct RoomLeft {
     /// The percent of the room for the code of EL0 and EL1, and of that for notes, that nothing has let go of.
     pub code: [u64; 2],
     pub notes: u64,
-    /// How many units ever went to make room.
-    pub gone: u64,
+    /// How many units ever went to make room for notes, and for code.
+    pub gone: [u64; 2],
 }
 
 /// What [`Cache::tally`] says.
@@ -1060,8 +1060,13 @@ const REMEMBERED: usize = 1 << 16;
 /// than a program has at work at once.
 const MET: usize = 1 << 10;
 
-/// At how many pages of one frame somebody looks who wants to take one over.
+/// Whoever comes to a page at another address looks at so many copies of it that sleep for one to take over, and puts so many of those that
+/// nobody uses to sleep. Copies in use are not counted: a page of a library that 40 programs had for themselves was made anew for each that
+/// came, as one that had ended was never seen behind the first 32. To look at one in use takes some 50 ns.
 const LOOKED_AT: usize = 32;
+
+/// About so many ARM addresses are in the code of one of macOS's units: 8.6.
+const PCS: usize = 9;
 
 /// So many links of a page that is about to sleep, to go or to leave its run are cut before others may have the cache's lock: some 20 us.
 /// The order model has small pages.
@@ -2419,7 +2424,7 @@ impl Cache {
         RoomLeft {
             code: [0, 1].map(|level| percent(Why::Code, level)),
             notes: percent(Why::Notes, 0),
-            gone: inner.gone[Why::Notes as usize] + inner.gone[Why::Code as usize],
+            gone: [Why::Notes, Why::Code].map(|why| inner.gone[why as usize]),
         }
     }
 
@@ -3112,9 +3117,10 @@ impl Inner {
         if self.pages.contains_key(key) || self.compared.contains(&(key.frame & !(PAGE - 1))) {
             return;
         }
-        let anywhere = self.pages.range(first_of(key.frame)..).take(LOOKED_AT);
-        let mut asleep = anywhere
-            .filter(|(from, page)| from.frame == key.frame && from.ctx == key.ctx && page.asleep);
+        let its = self.pages.range(first_of(key.frame)..);
+        let its = its.take_while(|(from, _)| from.frame == key.frame);
+        let asleep = its.filter(|(from, page)| from.ctx == key.ctx && page.asleep);
+        let mut asleep = asleep.take(LOOKED_AT);
         let mut wanted = None;
         let from = asleep.find(|(_, page)| {
             let is_idle = moments.passed(page.slept);
@@ -3134,19 +3140,28 @@ impl Inner {
             return;
         };
         let further = key.va_page.wrapping_sub(from.va_page);
-        for slot in slots_of(&page.starts) {
+        let slots = slots_of(&page.starts);
+        // The page has slept for a while, so all of it comes from memory. To wait for one unit after the other took 1.7
+        // times as long.
+        self.placed.fetch_pcs(&slots);
+        let area = &mut self.code[level(key.ctx)].area;
+        let mut pcs = Vec::with_capacity(slots.len() * PCS);
+        for &slot in &slots {
             let unit = self.placed.of(slot);
-            for at in unit.notes().pcs() {
-                let at = unit.at + at;
-                self.code[level(key.ctx)].area.add(at, further);
-            }
+            let its = unit.pcs().map(|at| unit.at + at);
+            pcs.extend(its.inspect(|&at| area.fetch(at)));
+        }
+        for at in pcs {
+            area.add(at, further);
+        }
+        for &slot in &slots {
             self.free_gates(level(key.ctx), slot);
             self.move_guesses(key.ctx, slot, further);
             self.placed.give(slot, *key);
         }
         self.fresh.wrote();
         // What it leads to is right only from the same address. With runs it was cut as the page fell asleep.
-        for slot in slots_of(&page.starts) {
+        for slot in slots {
             if self.runs.is_none() {
                 self.cut_own(slot, key);
             }
@@ -3168,13 +3183,12 @@ impl Inner {
         let Some(names) = &self.runs else {
             return Vec::new();
         };
-        let pages = self.pages.range(first_of(key.frame)..).take(LOOKED_AT);
-        let its = pages.take_while(|(other, _)| other.frame == key.frame);
+        let its = self.pages.range(first_of(key.frame)..);
+        let its = its.take_while(|(other, _)| other.frame == key.frame);
         let its = its.filter(|(other, _)| other.ctx == key.ctx);
-        let awake: Vec<(Key, u32)> = its
-            .filter_map(|(key, page)| Some((*key, page.number?)))
-            .collect();
-        let is_unused = |&(key, number): &(Key, u32)| {
+        let mut count = 0;
+        let awake = its.filter_map(|(key, page)| Some((*key, page.number?)));
+        let is_unused = |(key, number)| {
             let left = names.runs.is_left_since(number)?;
             if moments.passed(left) {
                 return Some(key);
@@ -3182,9 +3196,10 @@ impl Inner {
             moments.want(left);
             None
         };
-        let unused: Vec<Key> = awake.iter().filter_map(is_unused).collect();
+        let awake = awake.inspect(|_| count += 1);
+        let unused: Vec<Key> = awake.filter_map(is_unused).take(LOOKED_AT).collect();
         self.copies[0] += 1;
-        self.copies[1] += awake.len() as u64;
+        self.copies[1] += count;
         self.copies[2] += unused.len() as u64;
         unused
     }
@@ -4106,14 +4121,16 @@ impl Inner {
         let Some(page) = self.pages.get_mut(key) else {
             return false;
         };
-        let starts = core::mem::take(&mut page.starts);
+        let (code, starts) = (page.code, core::mem::take(&mut page.starts));
         let slots = slots_of(&starts);
         let can = slots
             .iter()
             .all(|&slot| self.placed.generation(slot) != u32::MAX);
         if can {
+            // As in `take_over`: nobody has used the page for a while.
+            self.fetch_exits(level(key.ctx), &slots);
             // First, as whoever finds a unit takes the generation it has as long as it is there.
-            if let Some(code) = self.records.code(page.code) {
+            if let Some(code) = self.records.code(code) {
                 code.set_run(Code::ASLEEP);
                 // No link from or to another page stays.
                 code.set_bent(false);
@@ -4345,7 +4362,7 @@ impl<'a> Ready<'a> {
         };
         let stubs = u32::from(exits) + u32::from(sites);
         let code = u32::try_from(view.code.len()).ok()?;
-        let notes: Box<[u8]> = view.notes.into();
+        let notes = placed::to_keep(view.notes);
         Some(Ready {
             len: gate
                 .checked_add(code)?

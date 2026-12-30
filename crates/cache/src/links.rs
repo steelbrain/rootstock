@@ -9,11 +9,12 @@ use alloc::vec::Vec;
 
 use regret::Bound;
 
+use crate::area::fetch;
 use crate::chunks::CHUNK;
 use crate::x86::{
     CAME, EXIT_BACK, EXIT_CALL, EXIT_LEN, EXIT_LINK, EXIT_WORD, LINKED, NO_LINK, displacement,
 };
-use crate::{Area, Found, Inner, Key, NONE, Placed, UnitId, level, slots_of};
+use crate::{Area, Found, Inner, Key, LINE, NONE, Placed, UnitId, level, slots_of};
 
 /// Of an exit that jumps to another unit, or to its own.
 #[derive(Clone, Copy)]
@@ -506,6 +507,27 @@ impl Inner {
         for exit in self.exits_of(slot) {
             if self.is_out(level, exit, key) {
                 self.ask_again(level, exit, Bound::LinkAsleep);
+            }
+        }
+    }
+
+    /// Asks for all that is read and written as the links of these units' exits are cut.
+    pub(crate) fn fetch_exits(&self, level: usize, slots: &[u32]) {
+        self.placed.fetch(slots);
+        let area = &self.code[level].area;
+        for &slot in slots {
+            // The exits' data is behind the code, some 110 bytes for a unit of macOS's.
+            let unit = self.placed.of(slot);
+            let first = unit.at + unit.code_len();
+            area.fetch(first);
+            area.fetch(first + LINE as u32);
+        }
+        for &slot in slots {
+            for exit in self.exits_of(slot) {
+                if let Some(link) = self.link_of(level, exit) {
+                    area.fetch(displacement_of(area, exit));
+                    fetch(link);
+                }
             }
         }
     }

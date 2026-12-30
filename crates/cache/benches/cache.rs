@@ -3,6 +3,7 @@
 //! their way to the file, `-- ranges`: only a program's end,
 //! `-- libraries`: only a program's start beside others, `-- begins`: only a large program's start on eight vCPUs,
 //! `-- ahead`: only room that is made ahead of need, `-- moves`: only a program that begins again at another address,
+//! `-- wakes`: only [programs that begin with the pages of others](wakes),
 //! `-- ages`: only [half an hour with little memory](ages), `-- holds`: only [how long the lock is held](holds) as room gets scarce.
 //!
 //! 500,000 units of 40 instructions in 10,000 pages: a third of them the kernel's, a third Apple's
@@ -33,6 +34,8 @@ use unit::{
 mod ages;
 #[path = "cache/holds.rs"]
 mod holds;
+#[path = "cache/wakes.rs"]
+mod wakes;
 
 const PAGES: usize = 10_000;
 const KERNEL_PAGES: usize = 3_500;
@@ -475,6 +478,9 @@ fn main() {
     }
     if std::env::args().any(|arg| arg == "holds") {
         return holds::holds();
+    }
+    if std::env::args().any(|arg| arg == "wakes") {
+        return wakes::wakes();
     }
     if std::env::args().any(|arg| arg == "ahead") {
         return ahead();

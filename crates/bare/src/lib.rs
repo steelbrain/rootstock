@@ -142,6 +142,7 @@ pub const PROGRAMS: &[Program] = programs! {
     "whole" 1
     "keys" RACERS
     "pieces" 1
+    "gaps" RACERS
     "wide" RACERS
     "pointers" 2
     "hot" RACERS
@@ -256,6 +257,7 @@ pub const CASES: &[Case] = cases! {
     "starts" 8 room 1024
     "turned" 1
     "large" 1
+    "sparse" 1
 };
 
 /// The first line in which two answers differ.

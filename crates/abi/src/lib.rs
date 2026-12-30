@@ -73,6 +73,10 @@ pub const CPUS_IN_A_ROW: u32 = 1;
 
 /// In [`ImageHeader::own_cpus`]: the monitor can do without the CPU's TSC deadline timer, by [`Boot::apic_hz`]. One without this can't.
 pub const COUNTS: u32 = 1 << 13;
+/// In [`ImageHeader::own_cpus`], from this bit on: how many MiB before the end of [`Boot::cache`] the kernel's translated code begins, rounded
+/// down to 2 MiB, if the cache is eight times as long. So a VMM can have this code, which runs more than any other, in its host's large pages.
+/// 0 in a monitor from before that.
+pub const KERNELS_CODE: u32 = 16;
 
 /// A register that `cpuid` fills.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,7 +147,7 @@ pub struct ImageHeader {
     pub magic: u64,
     pub version: u32,
     /// How many vCPUs of its own it has work for, 0 or 1. A monitor from before there were any says 0. And [`FINDS_KVM`],
-    /// [`LOOKS`], [`NUMBERS_CPUS`] and [`COUNTS`].
+    /// [`LOOKS`], [`NUMBERS_CPUS`], [`COUNTS`], and a number from bit [`KERNELS_CODE`] on.
     pub own_cpus: u32,
     /// Bytes of memory the image takes, its zeroed data included: a multiple of 4096.
     pub memory: u64,

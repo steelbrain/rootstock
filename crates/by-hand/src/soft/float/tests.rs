@@ -176,38 +176,3 @@ fn a_wider_format_holds_every_number_of_a_narrower_one() {
         }
     }
 }
-
-/// What x86 has no instruction for, by the manual's pseudocode. The rest is in `tests/as_x86.rs`.
-#[test]
-fn the_alternate_handling_leaves_nans_and_estimates_as_the_manual_says() {
-    const QUIET: u64 = 0x7fc0_0001;
-    const SIGNALLING: u64 = 0xff80_0002;
-    const ONE: u64 = 0x3f80_0000;
-    let (f, mut env) = (SINGLE, Env::new(fpcr::AH));
-    // A NaN has no sign to change.
-    assert_eq!(env.negated(f, QUIET, true), QUIET);
-    assert_eq!(env.absolute(f, SIGNALLING), SIGNALLING);
-    assert_eq!(env.negated(f, ONE, true), ONE | f.sign(true));
-    // Of three the first factor's, then the second's, and the addend's last. Any signalling one tells.
-    assert_eq!(env.mul_add(f, SIGNALLING, QUIET, ONE), QUIET);
-    assert_eq!(env.raised, fpsr::INVALID);
-    assert_eq!(env.mul_add(f, QUIET, ONE, QUIET + 4), QUIET + 4);
-    assert_eq!(env.mul_add(f, QUIET, ONE, ONE), QUIET);
-    // Zero times infinity with a NaN for the addend is only that NaN.
-    env.raised = 0;
-    assert_eq!(env.mul_add(f, QUIET, 0, f.infinity(false)), QUIET);
-    assert_eq!(env.raised, 0);
-    // The default NaN has a sign.
-    assert_eq!(env.mul(f, 0, f.infinity(false)), 0xffc0_0000);
-    // FMAXNM still takes the number.
-    env.raised = 0;
-    assert_eq!(env.extreme(f, QUIET, ONE, true, true), ONE);
-    assert_eq!(env.extreme(f, QUIET, QUIET + 4, true, true), QUIET);
-    assert_eq!(env.raised, 0);
-    // Estimates and steps tell nothing, and take what is denormal for zero.
-    assert_eq!(env.estimate_reciprocal(f, 1), f.infinity(false));
-    assert_eq!(env.estimate_root(f, 1), f.infinity(false));
-    assert_eq!(env.estimate_root(f, f.sign(true) | ONE), 0xffc0_0000);
-    assert_eq!(env.reciprocal_step(f, 1, f.infinity(false)), f.two());
-    assert_eq!(env.raised, 0);
-}

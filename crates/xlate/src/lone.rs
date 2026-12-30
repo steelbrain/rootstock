@@ -6,7 +6,7 @@
 //! operations on 8 bytes of a vector register, whose result is zero above them by itself if the sources are: a picture's rows are made so
 //! from the pixel before.
 //!
-//! With FPCR.NEP (FEAT_AFP) such results keep the rest, so nothing here is asked then.
+//! That holds as FEAT_AFP is not offered: with it a program could have such results keep the rest (FPCR.NEP).
 //!
 //! A register has zeros where a step begins if every way there comes from an instruction that left them, with no other that wrote it
 //! in between. Where the unit is entered anything may be. A vCPU that comes back to the middle of the unit has gone none of these

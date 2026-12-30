@@ -264,11 +264,12 @@ the unit is made again and does them by itself (`fp::learns`).
 | A NaN | FCMPE, FCCMPE; FCMGE, FCMGT, FCMLE, FCMLT, FACGE, FACGT; FMAX, FMIN, FMAXNM, FMINNM; FMADD and its kind; FMLA, FMLS; FCVTZS, FCVTNS, FCVTMS, FCVTPS of S lanes, and of one D | learns |
 | | FMAXP, FMAXV and their kind; FRECPS, FRSQRTS; FCMLA; FCVTAS and those to integers without a sign, of lanes | asks |
 | Below zero | FSQRT | learns |
-| Zero by zero, zero times infinity in FRECPS and FRSQRTS | | learns |
-| Infinity less infinity, zero times infinity | the four operations, FMADD, FMLA | asks |
+| Infinity less infinity, zero times infinity, zero by zero, infinity by infinity | FADD, FSUB, FABD, FMUL, FNMUL, FDIV; FRECPS, FRSQRTS for the product | learns |
+| | FMADD and its kind; FMLA, FMLS; FMULX; FADDP | asks |
 | Too large for the integer | FCVTZS, FCVTNS, FCVTMS, FCVTPS of S lanes, and of one D | learns |
 | | the other FCVT of lanes; FRINTA of one S from 2^31 on, and of one D from 2^63 on | asks |
-| Any | FRINT32 and FRINT64 of vectors; FRECPE and FRSQRTE of D; FRECPX; FCVTXN; URECPE, URSQRTE; SQRDMLAH and SQRDMLSH of S lanes; SQSHL, UQSHL, SQRSHL and UQRSHL by a register, of S and D lanes; all with FPCR's FZ, DN or AHP set, but for ordinary numbers | asks |
+| Any | FRINT32 and FRINT64 of vectors; FRECPE and FRSQRTE of D; FRECPX; FCVTXN; URECPE, URSQRTE; SQRDMLAH and SQRDMLSH of S lanes; SQSHL, UQSHL, SQRSHL and UQRSHL by a register, of S and D lanes; but for ordinary numbers also all with FPCR's AHP set, and with FZ or DN those that don't learn | asks |
+| A denormal number, with FPCR's FZ set | all, until FPSR has told of one | asks |
 
 FADD, FSUB, FMUL, FDIV, FCMP and FCMEQ take a NaN in the unit from the start, and FRECPE and FRSQRTE of S take zeros and infinities, but no NaN, off the main way.
 A signaling NaN always asks.
@@ -299,6 +300,18 @@ others have run. They cost some 15 % of the cycles, by a fit over half seconds, 
 as many lines as ARM's, 26,700 against 18,000 in all and 200 against 140 in a quarter of a second, so at most 40 % of these misses are ours and the rest are macOS's own.
 An ARM instruction takes 8.7 bytes, by how often each runs. To pack what runs without gaps, if one knew it, would save 40 % of the lines of a whole start, 17 % of the hottest half and none within a second. Smaller code
 helps everywhere, so it comes first. Units at multiples of 16 and not 64 change the lines by 3 % at most.
+
+**A vCPU that waits for the disk loses, whatever the disk** (30 December 2026, a Ryzen 7 8745H, monitors that differ in nothing but how long a look at the translation file waits; `cargo xtask case --file sparse`, with other times for the disk). Each program visits 200 pages of 16 KiB for
+the first time, with their units in the file, and the host takes a fixed time for each read. Microseconds a page, the middle of five starts by turns, each with 8 such visits:
+
+| functions wanted of a page | file in memory | 60 us: no wait, up to 300 us | 100 us: no wait, up to 300 us | 250 us: no wait, up to 300 us |
+|---|---|---|---|---|
+| 1 | 31 to 40 | 60, 177 | 51, 245 | 73, 88 |
+| 2 | 32 to 49 | 82, 184 | 81, 248 | 106, 119 |
+| 8 | 39 to 67 | 163, 232 | 141, 257 | 188, 284 |
+
+With 60 and 100 us 98 % of the waits brought what was wanted, after 158 and 218 us with the thread that reads it and the questions 60 us apart. With 250 us none did, and after eight such waits in a row the old rule gave up most of them by itself. A wait of up to 60 us was as good as none, as no disk answers in that time. macOS wanted 1.45 units of a page at Chrome's second
+launch. On a real disk beside other machines' work the scatter was larger than the difference.
 
 ## What programs pay in the kernel
 
@@ -347,7 +360,21 @@ nobody is in, is not in, as no form of it was faster everywhere. Time against th
 | As many as have moved already | 1.14 / 1.40 | 2.6 / 5.8 | 1.57 / 1.25 |
 | All of the page | 1.14 / 1.43 | 1.13 / 0.95 | 0.63 / 0.79 |
 
-There is little to win: a page takes some 5 us, and a start of macOS with a login and some programs moved 55,000, or 0.3 s of all vCPUs together. macOS's libraries, which are such pages by the thousand, stay at one address until it restarts.
+macOS's own libraries, which are such pages by the thousand, stay at one address until it restarts. A browser's don't: its second start in macOS moved 21,000 pages for some ten programs that have the same library, each at an address of its own. In a bench with such
+pages (`cargo timed -p cache --bench cache -- wakes`: 17 units a page, 1,088 bytes of code and 794 of notes a unit, more in all than any CPU's cache holds) the first lookup of a page took 17 us with one vCPU, and 43 with four, about half of it in waits for the
+cache's lock. Most of the 17 is memory that nobody has used for a while: the units' notes, the code with ARM addresses in it, the jumps and stubs of links that are cut.
+
+So all of a page's lines are asked for (`PREFETCHT0`) before the first is used, as it moves and as it falls asleep, and where a unit has ARM addresses is found from the end of its notes, without the rest. By turns with the monitor before, three times each, AMD EPYC
+7763 in a VM with four CPUs, `dist`, 30 December 2026, in us:
+
+| | before | with it |
+|---|--:|--:|
+| ten programs begin, one vCPU: a page's first lookup | 16.3, 16.9, 16.8 | 12.4, 13.3, 12.7 |
+| the same, four vCPUs | 65.0, 42.7, 42.9 | 36.2, 37.9, 38.7 |
+| a page of 50 units comes to another address (`-- moves`, medians) | 15.1, 15.2, 15.5 | 7.1, 7.2, 7.2 |
+
+`slide`, `begins` and `alive`, whose pages are few and at hand, took 0.96 to 1.03 of the time before, as the same monitor against itself did. To ask for a page's memory as it goes for good, to make room, gained nothing (a 64th of the room at once: 84, 97 and 100 ms before,
+82, 86 and 94 with it).
 
 ### A build of many short processes
 

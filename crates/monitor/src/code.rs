@@ -7,6 +7,7 @@
 use core::ops::Range;
 use core::ptr::NonNull;
 
+use abi::Span;
 use cache::{Addresses, Area, Gates, Level};
 use unit::{Ctx, Stub};
 
@@ -104,14 +105,24 @@ pub(crate) fn get() -> &'static Code {
     CODE.get()
 }
 
-/// Maps the code cache under the table `root`, and writes the stubs. `memory` is the VMM's to give.
-pub(crate) fn make(root: u64, l: &Layout, memory: abi::Span) -> Result<(), Error> {
+/// How many MiB before the end of the memory for code the kernel's begins, for the VMM to know.
+pub(crate) const FROM_END: u32 = (shares::KERNELS >> 20) as u32;
+
+/// EL0's part of the memory for code, and EL1's: that one ends where the memory does, at most.
+fn spans(memory: Span) -> [Span; 2] {
     let kernel = shares::kernel(memory.len).min(RANGE_MAX) / LARGE * LARGE;
     let user = (memory.len - kernel).min(RANGE_MAX) / LARGE * LARGE;
-    if kernel < 2 * LARGE {
+    [(memory.at, user), (memory.at + user, kernel)].map(|(at, len)| Span { at, len })
+}
+
+/// Maps the code cache under the table `root`, and writes the stubs. `memory` is the VMM's to give.
+pub(crate) fn make(root: u64, l: &Layout, memory: Span) -> Result<(), Error> {
+    let spans = spans(memory);
+    if spans[El::El1 as usize].len < 2 * LARGE {
         return Err(Error::Memory);
     }
-    let part = |el: El, at: u64, len: u64| {
+    let part = |el: El| {
+        let Span { at, len } = spans[el as usize];
         let tables = match el {
             El::El0 => shares::lookups_of_programs(len),
             El::El1 => shares::lookups(len),
@@ -125,10 +136,7 @@ pub(crate) fn make(root: u64, l: &Layout, memory: abi::Span) -> Result<(), Error
             tables,
         }
     };
-    let code = Code([
-        part(El::El0, memory.at, user),
-        part(El::El1, memory.at + user, kernel),
-    ]);
+    let code = Code([part(El::El0), part(El::El1)]);
     let rights = [(USER_TEXT, USER_CONSTANTS), (TEXT, CONSTANTS)];
     for (part, (text, constants)) in code.0.iter().zip(rights) {
         // SAFETY: the tables are new. What can be run and read is code for that ring, and tables.
@@ -260,4 +268,23 @@ pub(crate) fn byte_at(at: u64) -> u8 {
         core::arch::asm!("stac", "mov {}, [{}]", "clac", out(reg_byte) byte, in(reg) at, options(nostack, readonly));
     }
     byte
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MIB: u64 = 1 << 20;
+
+    #[test]
+    fn the_kernels_code_begins_where_the_images_header_says() {
+        let from_end = u64::from(FROM_END) * MIB;
+        // Whatever the VMM gives, on a page or a large one, and wherever `shares::divide` has put the beginning.
+        for len in [8 * from_end, 1000 * MIB, 1530 * MIB + 4096, 2000 * MIB] {
+            let memory = Span { at: 640 * MIB, len };
+            let [user, kernel] = spans(memory);
+            assert_eq!(kernel.at, (memory.at + len - from_end) / LARGE * LARGE);
+            assert_eq!(user.at + user.len, kernel.at);
+        }
+    }
 }

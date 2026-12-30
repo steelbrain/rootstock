@@ -2919,6 +2919,33 @@ fn a_vcpu_that_is_called_puts_one_unused_copy_of_a_page_to_sleep() {
     }
 }
 
+/// A library's page in 40 programs that run, each with it at an address of its own, and in one that ended, behind them all.
+#[test]
+fn a_copy_that_nobody_uses_is_found_behind_forty_in_use() {
+    const RUN: u32 = 40;
+    let (b, _) = marking();
+    for n in 0..=RUN {
+        b.cache.go_to(0, SpaceId(10 + n));
+        // So far apart that they are of different runs.
+        let copy = key(2, u64::from(8 + n) << 25);
+        b.place(copy, &piece(0, 0)).unwrap();
+        assert!(b.find(&copy, 0).is_some());
+    }
+    b.cache.forget(None, only(10 + RUN), EVERYWHERE);
+    b.cache.go_to(0, SpaceId(5));
+    (0..2).for_each(|cpu| b.cache.quiet(cpu));
+
+    let new = key(2, FAR);
+    assert!(b.find(&new, 0).is_none(), "no copy slept before");
+    let tally = b.cache.tally();
+    assert_eq!((tally.asleep, tally.copies), (1, [1, 41, 1]));
+    (0..2).for_each(|cpu| b.cache.quiet(cpu));
+    assert!(b.find(&new, 0).is_some());
+    let tally = b.cache.tally();
+    let has = (tally.taken_over, tally.asleep, tally.units);
+    assert_eq!(has, (1, 0, u64::from(RUN) + 1));
+}
+
 /// Tables of a vCPU, and what another one does as it is at them for the `at`th time.
 struct Meanwhile<'a> {
     own: Own,
@@ -3998,6 +4025,35 @@ fn a_program_that_begins_again_finds_its_units_though_a_vcpu_never_leaves_its_co
     assert_eq!(b.cache.tally().taken_over, 40 - made);
     // One page came from the last address but one, and the last one's fell asleep. Others can have the lock in between.
     assert!(takes >= 3, "the lock was taken {takes} times");
+}
+
+/// Where a unit's code has ARM addresses is said by the end of its notes, and by the notes themselves if there are too many.
+#[test]
+fn a_moved_units_addresses_all_go_up_however_many_there_are() {
+    for count in [0, 1, 40, 70_000_u32] {
+        let (b, _) = marking_in(bench_of(1 << 20));
+        let old = key(2, B);
+        let mut unit = piece(0, 8);
+        unit.code.resize(8 + 8 * count as usize, 0);
+        let pc = |n: u32| Reloc::GuestPc {
+            at: 8 + 8 * n,
+            add: (n % 16).into(),
+        };
+        unit.relocs = (0..count).map(pc).collect();
+        let at = b.place(old, &unit).unwrap().host;
+        assert!(b.find(&old, 0).is_some());
+        b.cache.forget(None, only(5), EVERYWHERE);
+        (0..2).for_each(|cpu| b.cache.quiet(cpu));
+        let new = key(2, FAR);
+        assert!(b.find(&new, 0).is_none(), "it falls asleep");
+        (0..2).for_each(|cpu| b.cache.quiet(cpu));
+        assert_eq!(b.find(&new, 0).unwrap().host, at);
+        assert_eq!(b.cache.tally().taken_over, 1);
+        for n in 0..count {
+            let its = u64::from_le_bytes(read(at + u64::from(8 + 8 * n)));
+            assert_eq!(its, FAR + u64::from(n % 16), "{n} of {count}");
+        }
+    }
 }
 
 #[test]

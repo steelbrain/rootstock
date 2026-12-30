@@ -2,9 +2,9 @@
 //! at hand is looked for here first.
 //!
 //! What the host has in its memory it copies at once to where it is wanted, on the CPU of whoever asks: some microseconds ([`Host::fetch`]). What
-//! it hasn't it says so, and brings it there. Whoever wants it asks again for up to [`PATIENCE`], and then goes on without it
-//! ([`Miss::Late`]), as if the file had nothing of the page. The next one finds it, or is told so with no wait at all. Where the disk is so
-//! busy that it hardly ever answers in that time, nearly all go on at once.
+//! it hasn't it says so, and brings it there. Whoever wants it goes on without it at once ([`Miss::Late`]), as if the file had nothing of the
+//! page, and whoever looks later finds it. A page needs one or two units at first, and they are made in less time than a disk takes
+//! (docs/measurements.md). Only a machine's start and its end wait ([`File::read`]).
 //!
 //! Nothing stays here: the host's memory has the file's bytes once already. And nothing is read from bytes that are being written.
 
@@ -14,16 +14,8 @@ use core::ops::Range;
 use super::{Act, File, Miss, Sink};
 use crate::lock::{Lock, Waits};
 
-/// Whoever looks for something asks for so many microseconds at most. A disk takes some 100, and to translate what a page needs some hundreds.
-const PATIENCE: u64 = 300;
-/// So many of them are between two questions: each makes the vCPU leave the guest.
+/// So many microseconds are between two questions of whoever waits: each makes the vCPU leave the guest.
 const PAUSE: u64 = 60;
-/// After so many waits in a row that brought nothing only each 32nd of those that would wait does, until one has brought something. In a login with a file
-/// on a busy disk 12,500 of 13,100 waits were in vain, 3.7 s of the vCPUs' time.
-const VAIN: u32 = 8;
-const TRIES: u32 = 32;
-/// Of so many places that were late it is known, so that nobody waits for them twice.
-const LATE: usize = 64;
 
 /// Bytes of the file that somebody wants.
 #[derive(Debug)]
@@ -104,16 +96,11 @@ pub struct Counts {
     /// So many bytes came. What a disk read for them is something else.
     pub bytes: u64,
     pub took: u64,
-    /// So often not all was there at once, and so many of those microseconds went by then.
-    pub waits: u64,
-    pub waited: u64,
-    /// So often somebody went on without it.
+    /// So often somebody went on without all of it.
     pub late: u64,
     /// Of those, so often it was being written, and so often the host had no time to look. All others had a disk to wait for.
     pub written: u64,
     pub unasked: u64,
-    /// And so often one of the parts had been late before.
-    pub again: u64,
     /// So many parts nobody looked for, as there was no memory for them. They are in none of the other numbers.
     pub short: u64,
 }
@@ -133,24 +120,10 @@ struct Notes {
     /// So many lists were handed over, and what the last one writes.
     lists: u64,
     writes: Vec<Range<usize>>,
-    /// Where those parts begin that were late last.
-    late: Vec<usize>,
-    /// So many in a row waited in vain, or would have.
-    vain: u32,
     counts: Counts,
 }
 
 impl Notes {
-    /// For so many microseconds of `patience` it is worth to wait for these.
-    fn patience(&self, parts: &[Part], patience: u64) -> u64 {
-        let is_vain = self.vain >= VAIN && !self.vain.is_multiple_of(TRIES);
-        if is_vain || self.knows(parts) {
-            0
-        } else {
-            patience
-        }
-    }
-
     /// Whether the last list writes to one of these.
     fn writes_to(&self, parts: &[Part]) -> bool {
         self.writes.iter().any(|its| {
@@ -159,25 +132,6 @@ impl Notes {
                 .any(|part| its.start < part.at + part.bytes.len() && part.at < its.end)
         })
     }
-
-    /// Whether one of these was late, or else is now.
-    fn knows(&self, parts: &[Part]) -> bool {
-        !self.late.is_empty() && parts.iter().any(|part| self.late.contains(&part.at))
-    }
-
-    fn done(&mut self, parts: &[Part]) {
-        for part in parts {
-            if !self.late.is_empty() {
-                self.late.retain(|at| *at != part.at);
-            }
-            if part.is_late() {
-                if self.late.len() == LATE {
-                    self.late.remove(0);
-                }
-                self.late.push(part.at);
-            }
-        }
-    }
 }
 
 impl<H: Host> Fetched<H> {
@@ -185,19 +139,14 @@ impl<H: Host> Fetched<H> {
         let has = Notes {
             lists: 0,
             writes: Vec::new(),
-            late: Vec::new(),
-            vain: 0,
             counts: Counts {
                 looks: 0,
                 parts: 0,
                 bytes: 0,
                 took: 0,
-                waits: 0,
-                waited: 0,
                 late: 0,
                 written: 0,
                 unasked: 0,
-                again: 0,
                 short: 0,
             },
         };
@@ -215,8 +164,8 @@ impl<H: Host> Fetched<H> {
         self.has.lock().counts
     }
 
-    /// Asks until all are there, or for so many microseconds.
-    fn fetch(&self, parts: &mut [Part], patience: u64) {
+    /// Asks once, or until all are there.
+    fn fetch(&self, parts: &mut [Part], waits: bool) {
         let size = self.host.size();
         for part in &mut *parts {
             let end = part.at.checked_add(part.bytes.len());
@@ -225,48 +174,23 @@ impl<H: Host> Fetched<H> {
             }
         }
         let since = self.host.now();
-        let mut until = since.saturating_add(patience);
-        let (mut waits, mut is_known) = (None, false);
         let why = loop {
             let why = self.once(parts);
-            if why.is_none() {
+            if why.is_none() || !waits {
                 break why;
             }
-            let now = self.host.now();
-            if waits.is_none() {
-                waits = Some(now);
-                if patience != u64::MAX {
-                    let has = self.has.lock();
-                    is_known = has.knows(parts);
-                    until = since + has.patience(parts, patience);
-                }
-            }
-            if now >= until {
-                break why;
-            }
-            self.host.pause(until.min(now + PAUSE));
+            self.host.pause(self.host.now() + PAUSE);
         };
         let now = self.host.now();
-        let has = &mut *self.has.lock();
-        let is_late = parts.iter().any(Part::is_late);
-        if waits.is_some() && !is_known {
-            has.vain = if is_late { has.vain.wrapping_add(1) } else { 0 };
-        }
-        has.done(parts);
-        let counts = &mut has.counts;
+        let counts = &mut self.has.lock().counts;
         counts.looks += 1;
         counts.parts += parts.len() as u64;
         let came = parts.iter().filter(|part| part.had.is_ok());
         counts.bytes += came.map(|part| part.bytes.len() as u64).sum::<u64>();
         counts.took += now.saturating_sub(since);
-        counts.waits += u64::from(waits.is_some());
-        counts.waited += waits.map_or(0, |waits| now.saturating_sub(waits));
-        if is_late {
-            counts.late += 1;
-            counts.written += u64::from(why == Some(Why::Written));
-            counts.unasked += u64::from(why == Some(Why::Unasked));
-            counts.again += u64::from(is_known);
-        }
+        counts.late += u64::from(why.is_some());
+        counts.written += u64::from(why == Some(Why::Written));
+        counts.unasked += u64::from(why == Some(Why::Unasked));
     }
 
     /// Asks once. `None`: none of them is late.
@@ -311,7 +235,7 @@ impl<H: Host> File for Fetched<H> {
             return false;
         };
         let mut part = [part];
-        self.fetch(&mut part, u64::MAX);
+        self.fetch(&mut part, true);
         let [part] = part;
         to.copy_from_slice(&part.bytes);
         part.had.is_ok()
@@ -319,7 +243,7 @@ impl<H: Host> File for Fetched<H> {
 
     fn look(&self, parts: &mut [Part]) {
         if !parts.is_empty() {
-            self.fetch(parts, PATIENCE);
+            self.fetch(parts, false);
         }
     }
 
@@ -501,25 +425,20 @@ mod tests {
         assert_eq!((counts.short, counts.looks, counts.late), (1, 0, 0));
     }
 
+    /// A wait costs more than the units that a page needs at first, whatever the disk.
     #[test]
-    fn what_a_disk_has_to_give_is_late_once_and_nobody_waits_for_it_again() {
+    fn what_a_disk_has_to_give_is_late_and_nobody_waits_for_it() {
         let file = slow();
-        assert_eq!(has(&file, 5000, 200), Err(Miss::Late));
-        assert_eq!(file.host.now(), PATIENCE);
-        assert_eq!(has(&file, 5000, 200), Err(Miss::Late));
-        assert_eq!(file.host.now(), PATIENCE);
+        for _ in 0..3 {
+            assert_eq!(has(&file, 5000, 200), Err(Miss::Late));
+        }
         file.host.answer();
         assert_eq!(has(&file, 5000, 200), Ok(()));
+        assert_eq!(file.host.now(), 0);
         let counts = file.counts();
-        assert_eq!((counts.looks, counts.late, counts.waits), (3, 2, 2));
-        assert_eq!((counts.again, counts.written, counts.unasked), (1, 0, 0));
-        assert_eq!(counts.waited, PATIENCE);
+        assert_eq!((counts.looks, counts.late), (4, 3));
+        assert_eq!((counts.written, counts.unasked), (0, 0));
         assert_eq!(has(&file, SIZE - 10, 11), Err(Miss::Gone));
-        // Whoever comes for another part waits, though others were late before.
-        for n in 0..VAIN - 1 {
-            assert_eq!(has(&file, 6000 + n as usize, 1), Err(Miss::Late));
-            assert_eq!(file.host.now(), PATIENCE * u64::from(n + 2));
-        }
     }
 
     #[test]
@@ -531,7 +450,7 @@ mod tests {
         }
         assert_eq!(has(&file, SIZE - 1, 1), Ok(()));
         let counts = file.counts();
-        assert_eq!((counts.waits, counts.late, counts.took), (0, 0, 0));
+        assert_eq!((counts.late, counts.took), (0, 0));
     }
 
     #[test]
@@ -565,34 +484,8 @@ mod tests {
         assert_eq!(has(&file, 6000, 10), Err(Miss::Gone));
     }
 
-    /// Waiting for a disk that is too busy costs what the translating costs as well.
     #[test]
-    fn hardly_anybody_waits_where_the_disk_never_answers_in_time() {
-        let file = slow();
-        for n in 0..1000 {
-            assert_eq!(has(&file, 3 * n, 1), Err(Miss::Late));
-        }
-        let waited = u64::from(VAIN + 1000 / TRIES);
-        assert_eq!(file.host.now(), PATIENCE * waited);
-        // One that has brought something, and all do again.
-        let mut before = file.host.now();
-        for n in 1000.. {
-            *file.host.meanwhile.lock().unwrap() = Some(std::boxed::Box::new(Slow::answer));
-            if has(&file, 3 * n, 1).is_ok() {
-                break;
-            }
-            assert!(n < 1000 + 2 * TRIES as usize);
-        }
-        for n in 1000..1000 + VAIN as usize {
-            before = file.host.now();
-            assert_eq!(has(&file, 7 * n, 1), Err(Miss::Late));
-            assert_eq!(file.host.now(), before + PATIENCE);
-        }
-        assert!(before > 0);
-    }
-
-    #[test]
-    fn what_was_read_as_it_was_written_is_read_again() {
+    fn what_was_read_as_it_was_written_is_late() {
         for lists in 1..3 {
             let file = std::sync::Arc::new(slow());
             file.host.is_quick.store(true, Relaxed);
@@ -607,13 +500,13 @@ mod tests {
                 }
             };
             *file.host.meanwhile.lock().unwrap() = Some(std::boxed::Box::new(writes));
+            assert_eq!(has(&file, 7 * ALIGN + 5, 20), Err(Miss::Late));
+            assert_eq!(file.counts().written, 1);
             assert_eq!(has(&file, 7 * ALIGN + 5, 20), Ok(()));
-            assert_eq!(file.counts().waits, 1);
         }
     }
 
-    /// Whatever is read is what was written last, though reads and writes are done at any time and in any order, and nobody ever waits longer
-    /// than for his patience.
+    /// Whatever is read is what was written last, though reads and writes are done at any time and in any order, and nobody ever waits.
     #[test]
     fn nobody_sees_anything_but_what_was_written_last() {
         let (mut seen, mut late) = (0, 0);
@@ -661,7 +554,7 @@ mod tests {
                             assert!(!is_there || part.bytes == its, "seed {seed}, step {step}");
                             *if is_there { &mut seen } else { &mut late } += 1;
                         }
-                        assert!(file.host.now() - since <= PATIENCE);
+                        assert_eq!(file.host.now(), since);
                     }
                 }
             }

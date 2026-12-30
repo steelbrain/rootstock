@@ -34,6 +34,11 @@
 #define MONITOR_CPUS_IN_A_ROW 1
 /* There as well: it needs no TSC deadline timer, if the boot has apic_hz. */
 #define MONITOR_COUNTS 0x2000
+/*
+ * There as well, from this bit on: how many MiB before the end of the boot's cache the kernel's translated code begins, rounded down to
+ * 2 MiB, if the cache is eight times as long. 0 in a monitor from before that.
+ */
+#define MONITOR_KERNELS_CODE 16
 
 /*
  * What the monitor asks for of its CPU at the start, and ends without, as cpuid says it in subleaf 0: name, leaf, register, bit.
@@ -66,7 +71,7 @@ typedef struct MonitorImageHeader {
     uint64_t magic;
     uint32_t version;
     /* How many vCPUs of its own it has work for, 0 or 1, and MONITOR_FINDS_KVM, MONITOR_LOOKS, MONITOR_NUMBERS_CPUS and
-     * MONITOR_COUNTS. */
+     * MONITOR_COUNTS, and a number from bit MONITOR_KERNELS_CODE on. */
     uint32_t own_cpus;
     uint64_t memory;
 } MonitorImageHeader;

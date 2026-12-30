@@ -842,10 +842,6 @@ fn steps(from: Start<'_>, reached: Reached, leaves: bool, buffers: &mut Buffers)
         has_pairs |= begins_pair(&inst);
         // A call has its function's number in X0, and its answer.
         let mut own = Mask::default();
-        if ctx.is_alternate() {
-            // With FPCR.NEP a scalar result may leave what is above it.
-            own.v = inst.defs().v;
-        }
         let (after, kind) = if is_plain(raw) && !is_none {
             let next = After {
                 next: true,

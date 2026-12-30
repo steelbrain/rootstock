@@ -110,6 +110,11 @@ impl Area {
         unsafe { to.copy_from_nonoverlapping(NonNull::from(bytes).cast(), bytes.len()) };
     }
 
+    /// Asks for the memory at `at`, for whoever goes there soon.
+    pub(crate) fn fetch(&self, at: u32) {
+        fetch(self.write.as_ptr().wrapping_add(at as usize));
+    }
+
     /// Adds `more` to the 8 bytes at `at`, where nothing runs or reads.
     pub(crate) fn add(&mut self, at: u32, more: u64) {
         let to = self.at(at, 8).cast::<u64>();
@@ -196,6 +201,18 @@ impl Area {
         // SAFETY: inside the area, which `new` was given whole.
         unsafe { self.write.add(at as usize) }
     }
+}
+
+/// Asks for a line of memory. Whoever is about to go to many that are at no other's side asks for all of them first: one that comes from
+/// memory takes some 100 ns, and ten or more can be on their way at once.
+pub(crate) fn fetch<T>(at: *const T) {
+    #[cfg(target_arch = "x86_64")]
+    // SAFETY: it only says what will be read, and at an address without memory it does nothing.
+    unsafe {
+        core::arch::x86_64::_mm_prefetch::<{ core::arch::x86_64::_MM_HINT_T0 }>(at.cast());
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    let _ = at;
 }
 
 /// What is free of an [`Area`].

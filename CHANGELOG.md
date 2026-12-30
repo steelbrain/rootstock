@@ -8,6 +8,29 @@ QEMU, must have the same one.
 
 ## Unreleased
 
+### Fixed
+
+- A lock-free list, or another pair of exclusive instructions with something in between, waits no longer for a slow device. While one virtual processor read or wrote a device's
+  register, such a pair of any other failed again and again until the device had answered: over 6 million times in 3 s in our test. All betas before this one had that.
+- On a host that is a virtual machine itself, a program could stand for good at a lock or a list that it takes something from with a pair of exclusives. It has to be alone for
+  that for a moment, and gave the other virtual processors 50 us to stop, at each try. Where they always take longer, the next try now waits for twice as long. It was seen on one of GitHub's
+  machines (EPYC 9V45), in a test.
+- On arm64 hosts a program or a kernel could be told that its code is missing, at an address where it never was. That could happen when two virtual processors
+  found at once that the room for the code that replaces single instructions was full. We found it by reading, and have seen it only with a pause made on purpose.
+- On arm64 hosts, as that room was full, a page of code made in that very moment could lead into replacing code that was gone. No run has shown a wrong result
+  from it. Found by [SirBryan](https://github.com/SirBryan) in [#2](https://github.com/steelbrain/rootstock/issues/2).
+- On arm64 hosts a program or a kernel could also be told that its code is missing if the host took a virtual processor's CPU away for a moment just as the
+  system mapped something near that code. This too was seen only with a pause made on purpose. Found and mended by [SirBryan](https://github.com/SirBryan) in
+  [#2](https://github.com/steelbrain/rootstock/issues/2).
+
+### Faster
+
+- How much of its memory the monitor gives to translated code, and how much to what it keeps about that, goes by the last four starts with the same translation file in
+  which either ran full, on a machine of the same size. In three cases of ours that need more room than there is, a fifth less code had to go in the fifth such start.
+- The monitor's file says where the translated code of the guest's kernel will be, so that a program that starts it can have that code, which runs more than any other, in the host's large
+  pages before the guest takes them all: `MONITOR_KERNELS_CODE` in the monitor's header. In 48 MiB of large pages macOS's kernel takes 9 % fewer cycles for the same work, which is 2 % of all
+  that macOS's translated code takes, measured on a Zen 4 with windows dragged beside a browser. A program that doesn't look at it goes on as before.
+
 ## 0.1.0-beta.6 - 2026-12-30
 
 Monitor ABI 8, as in 0.1.0-beta.5.1. A machine that was suspended under beta.3 or a later one can go on with this one. But reims-vgpu's `reims-ctl` resumes it with the
@@ -88,6 +111,8 @@ with macOS 27.3: a machine that was suspended under beta.5.1 goes on.
 - Code that meets a NaN again and again in a comparison, a maximum or minimum, or a sum of products no longer stops the virtual processor for each.
 - Estimates of a reciprocal or of a root (FRECPE and FRSQRTE of single numbers) are quick for zeros and infinities too, as code meets them that makes
   vectors one long. Before, one such number among four took some 0.2 us.
+- Code that calculates what has no answer again and again, such as zero times infinity or zero by zero, no longer stops the virtual processor for each, which took
+  0.6 to 0.8 us. After 100 at one place the translated code does it by itself. Ray tracers do so where they look whether a ray that runs along an axis meets a box.
   After 100 at one place each takes 0.5 to 4.5 ns (AMD EPYC 9V74). In JavaScript a comparison with `undefined` is one with a NaN.
 - Programs that shift vectors by a register, with rounding and without an overflow (SQSHL, UQSHL, SQRSHL and UQRSHL of 16 and 32 bits), as neural networks with small integers and
   some code for pictures do: a loop that scales sums to bytes took 4,061 ms on an Intel Core i9-13900H and takes 76; built for that CPU it takes 24
@@ -113,6 +138,8 @@ with macOS 27.3: a machine that was suspended under beta.5.1 goes on.
 - Linux guests on x86-64 are no longer told that the CPU calculates with numbers of 16 bits (`fphp`, `asimdhp` and `asimdfhm` in `/proc/cpuinfo`), as x86 has no such arithmetic but on a few
   CPUs. Programs that ask then take the code that they have for 32 bits, and are faster by it: Geekbench 6 has 923 points for one core's floating point on a Zen 4, where it had 854 and 857,
   and its parts Background Blur and Photo Filter take less than half the cycles. The instructions still work. A machine that was suspended under an older beta goes on and is told what it was. For macOS nothing changes.
+- Where the host has to read a kept translation from its disk, a virtual processor no longer waits for it, up to 0.3 ms each time. It translates what it needs by itself, and later finds the
+  rest in the file. With a disk that takes 0.1 ms for a read, the first visit to a page of a program's code takes 51 to 81 microseconds in our test, where it took 245.
 
 ### Known limits
 

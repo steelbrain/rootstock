@@ -9,6 +9,7 @@
 
 use alloc::boxed::Box;
 use alloc::sync::Arc;
+use alloc::vec::Vec;
 use core::cell::UnsafeCell;
 use core::marker::PhantomData;
 use core::ops::{Deref, Index, IndexMut, Range};
@@ -18,7 +19,7 @@ use core::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, Ordering};
 use regret::Bound;
 use unit::{Ctx, Row};
 
-use crate::area::{Entries, Entry, load_16, store_16};
+use crate::area::{Entries, Entry, fetch, load_16, store_16};
 use crate::chunks::CHUNK;
 use crate::orders::step;
 use crate::regions::Region;
@@ -72,10 +73,26 @@ const _: () = assert!(
     "what is known of a unit has grown"
 );
 
-/// Bytes that don't change, as in a `Box`, which would take 16 bytes in a [`Placed`] and not 12.
+/// A unit's [`Notes`] as they are kept: behind them is how many of their last bytes say where the code has ARM addresses. A page that moves
+/// to another address needs only these, and to unpack the notes took most of the time, as they are in no CPU's cache by then.
+pub(crate) fn to_keep(notes: &[u8]) -> Box<[u8]> {
+    let len = Notes::of(notes).pcs_bytes().len();
+    let len = u16::try_from(len).unwrap_or(UNPACK);
+    let mut all = Vec::with_capacity(notes.len() + BEHIND);
+    all.extend_from_slice(notes);
+    all.extend_from_slice(&len.to_le_bytes());
+    all.into()
+}
+
+const BEHIND: usize = size_of::<u16>();
+/// There are so many that the notes themselves have to be asked.
+const UNPACK: u16 = u16::MAX;
+
+/// Notes [to keep](to_keep). They don't change, as in a `Box`, which would take 16 bytes in a [`Placed`] and not 12.
 #[repr(C, packed(4))]
 pub(crate) struct Bytes {
     at: NonNull<u8>,
+    /// Of the notes alone.
     len: u32,
 }
 
@@ -85,13 +102,30 @@ unsafe impl Send for Bytes {}
 unsafe impl Sync for Bytes {}
 
 impl Bytes {
+    /// Of bytes that [`to_keep`] made.
     pub(crate) fn new(bytes: Box<[u8]>) -> Bytes {
-        let len = bytes.len() as u32;
-        assert!(len as usize == bytes.len(), "a unit has 4 GiB of notes");
+        let len = (bytes.len() - BEHIND) as u32;
+        let is_all = len as usize + BEHIND == bytes.len();
+        assert!(is_all, "a unit has 4 GiB of notes");
         Bytes {
             at: NonNull::from(Box::leak(bytes)).cast(),
             len,
         }
+    }
+
+    /// The notes and what is behind them.
+    fn whole(&self) -> &[u8] {
+        let len = self.len as usize + BEHIND;
+        // SAFETY: `new` had them from a box of this length, which goes with `self`.
+        unsafe { core::slice::from_raw_parts(self.at.as_ptr(), len) }
+    }
+
+    /// Those of the notes that say where the code has ARM addresses, or `None` if only the notes know.
+    fn pcs(&self) -> Option<&[u8]> {
+        let (rest, len) = self.whole().split_last_chunk()?;
+        let len = u16::from_le_bytes(*len);
+        let from = rest.len().checked_sub(len.into())?;
+        (len != UNPACK).then(|| &rest[from..])
     }
 }
 
@@ -99,14 +133,14 @@ impl Deref for Bytes {
     type Target = [u8];
 
     fn deref(&self) -> &[u8] {
-        // SAFETY: `new` had them from a box of this length, which goes with `self`.
-        unsafe { core::slice::from_raw_parts(self.at.as_ptr(), self.len as usize) }
+        &self.whole()[..self.len as usize]
     }
 }
 
 impl Drop for Bytes {
     fn drop(&mut self) {
-        let its = ptr::slice_from_raw_parts_mut(self.at.as_ptr(), self.len as usize);
+        let len = self.len as usize + BEHIND;
+        let its = ptr::slice_from_raw_parts_mut(self.at.as_ptr(), len);
         // SAFETY: `new` had it from this box, and nobody has a reference by now.
         drop(unsafe { Box::from_raw(its) });
     }
@@ -197,6 +231,13 @@ impl Placed {
         Notes::of(&self.notes)
     }
 
+    /// Where its code has ARM addresses, by the end of its notes alone.
+    pub(crate) fn pcs(&self) -> impl Iterator<Item = u32> {
+        let its = self.notes.pcs();
+        let its = its.unwrap_or_else(|| self.notes().pcs_bytes());
+        Notes::pcs_in(its)
+    }
+
     /// Where it is entered.
     pub(crate) fn entries(&self) -> Entered<'_> {
         Notes::entered(&self.notes)
@@ -216,7 +257,7 @@ impl Placed {
         let region = self.region().map_or(0, |_| Region::KEPT);
         #[cfg(feature = "checks")]
         let region = region + self.image.kept_to_compare();
-        kept(&self.notes) + region
+        kept(self.notes.whole()) + region
     }
 
     /// The address of a word, counted from its page on.
@@ -584,12 +625,30 @@ pub(crate) struct Units {
 /// What is known of a unit takes this, beside its notes.
 pub(crate) const KEPT: usize = image::rounded(size_of::<Held>());
 
-/// What the allocations of a unit with these notes take, but for what a [region](Region::KEPT) has beside.
+/// What the allocations of a unit with these [notes](to_keep) take, but for what a [region](Region::KEPT) has beside.
 pub(crate) fn kept(notes: &[u8]) -> usize {
     KEPT + image::block(notes)
 }
 
 impl Units {
+    /// Asks for what is known of these units, but for their notes.
+    pub(crate) fn fetch(&self, slots: &[u32]) {
+        let its = slots.iter().filter_map(|&slot| self.shared.slots.get(slot));
+        its.clone().for_each(|slot| fetch(slot));
+        its.for_each(|slot| fetch(slot.held.load(Ordering::Relaxed)));
+    }
+
+    /// Asks for all that [`Placed::pcs`] of these units reads.
+    pub(crate) fn fetch_pcs(&self, slots: &[u32]) {
+        self.fetch(slots);
+        for &slot in slots {
+            // Mostly there are fewer bytes of them than a line has, and they may be in two.
+            let end = self.of(slot).notes.whole().as_ptr_range().end;
+            fetch(end.wrapping_sub(1));
+            fetch(end.wrapping_sub(24));
+        }
+    }
+
     pub(crate) fn new(areas: [&Area; 2]) -> Units {
         // Each unit has a grain of its own. Slots that are left out for good are more than rare.
         let code: usize = areas.map(|area| area.len() as usize).iter().sum();
@@ -1065,7 +1124,7 @@ mod tests {
         let area = unsafe { Area::new(from, 1 << 30, LEN as usize) }.unwrap();
         let grains = Grains::new(&area);
         assert_eq!(grains.slot(LEN / 2), None);
-        let mut whole: std::vec::Vec<(Range<u32>, u32)> = std::vec![];
+        let mut whole: Vec<(Range<u32>, u32)> = std::vec![];
         let mut state = 1_u64;
         let mut chance = || {
             state = state.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(1);

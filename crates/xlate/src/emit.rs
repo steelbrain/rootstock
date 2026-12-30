@@ -427,12 +427,7 @@ impl<'a> Emitter<'a> {
             zeros: Undo::default(),
             knows_zeros: false,
             rounds_at: region.rounds.as_ref().map_or(u32::MAX, |all| all.first),
-            // With FPCR.NEP a result keeps what is above it.
-            lows: if ctx.is_alternate() {
-                Vec::new()
-            } else {
-                lone::lows(region)
-            },
+            lows: lone::lows(region),
             low: Cell::new([0; 2]),
             cleared: core::array::from_fn(|_| Cleared::default()),
             next_qc: 0,

@@ -24,8 +24,6 @@ use crate::Request;
 
 mod learnt;
 
-/// FIZ, AH and NEP.
-const ALTERNATE: u32 = 7;
 const FZ16: u32 = 1 << 19;
 const FZ: u32 = 1 << 24;
 const DN: u32 = 1 << 25;
@@ -224,9 +222,6 @@ fn step(cpu: &mut Cpu, word: u32) -> u32 {
             cpu.v[usize::from(vd.0)] = [low(cpu, from, size), 0];
         }
         _ => assert!(operate(cpu, 0, word), "{inst}"),
-    }
-    if cpu.fpcr & ALTERNATE != 0 {
-        return 0;
     }
     let flushed = if cpu.fpcr & FZ != 0 {
         INEXACT | INPUT_DENORMAL
@@ -640,102 +635,6 @@ fn programs_that_flush_denormal_numbers_give_the_same_once_fpsr_has_told_of_them
     }
 }
 
-/// FEAT_AFP: with AH and NEP set, FIZ and FZ as they come, x86's instructions do it. Any other mixture is the runtime's.
-#[test]
-fn programs_with_numbers_as_x86_has_them_give_what_the_manual_says() {
-    let (scalar, vector) = (forms(), vector_forms());
-    let all: Vec<&Vec<u32>> = scalar.values().chain(vector.values()).collect();
-    for features in [Features::default(), Features::AVX512] {
-        if features == Features::AVX512
-            && !(is_x86_feature_detected!("avx512vbmi2") && is_x86_feature_detected!("avx512vl"))
-        {
-            continue;
-        }
-        let mut tester = tester(features).unwrap();
-        for (bits, programs) in [(6, 60_000), (7, 60_000), (1, 5_000), (2, 5_000), (4, 5_000)] {
-            run_with(&mut tester, &all, programs * more(), 3, [bits, 0]);
-        }
-    }
-}
-
-/// FPCR and FPSR written and read in between, as a translator of x86 code does it for each thread of its program: what was told under the
-/// one FPCR is still told under the next.
-#[test]
-fn numbers_become_those_of_x86_and_are_arms_again_in_the_middle_of_a_program() {
-    const FADD: u32 = 0x1e62_2820;
-    const FMAX: u32 = 0x1e62_4820;
-    const FMUL: u32 = 0x1e62_0820;
-    const FSQRT: u32 = 0x1e61_c020;
-    let mut tester = tester(Features::default()).unwrap();
-    let mut random = Random(5);
-    let mut window = Box::new([0; WINDOW_BYTES]);
-    let mut written = 0;
-    for _ in 0..5_000 {
-        let mut before = start(
-            &mut random,
-            &Program {
-                words: vec![],
-                vectors: [0, 1, 2, 3],
-                generals: [0, 1, 2],
-                size: Size::D,
-                packed: false,
-                integers: false,
-                brain: false,
-                shortened: false,
-            },
-        );
-        before.fpcr = 0;
-        // X10 to X17: values for FPCR and FPSR. X20 to X27 take what FPSR says.
-        let mut cpu = Cpu::RESET;
-        cpu.v = before.v.map(|v| [v as u64, (v >> 64) as u64]);
-        cpu.set_fpsr(before.fpsr);
-        let mut words = vec![];
-        for at in 0..8_u32 {
-            let bits = random.below(8) as u32 | (random.below(4) as u32) << 24;
-            before.x[10 + at as usize] = bits.into();
-            // MSR FPCR, X10 + at.
-            words.push(0xd51b_4400 | (10 + at));
-            cpu.set_fpcr(bits);
-            written |= 1 << (bits & 7);
-            for _ in 0..random.below(3) {
-                let word = [FADD, FMAX, FMUL, FSQRT][random.below(4) as usize];
-                words.push(word);
-                assert!(operate(&mut cpu, 0, word));
-            }
-            if random.below(3) == 0 {
-                // MSR FPSR, XZR.
-                words.push(0xd51b_443f);
-                cpu.set_fpsr(0);
-            }
-            // MRS X20 + at, FPSR.
-            words.push(0xd53b_4420 | (20 + at));
-            cpu.x[20 + at as usize] = cpu.fpsr().into();
-        }
-        let mut now = before;
-        let mut memory = Window {
-            at: WINDOW_AT,
-            bytes: &mut window,
-        };
-        assert_eq!(tester.run(&words, &mut now, &mut memory), Outcome::Done);
-        // With FZ and without AH some of that is told too often: the module's docs.
-        let is_exact = (10..18).all(|at| before.x[at] & 2 != 0 || before.x[at] & 1 << 24 == 0);
-        if is_exact {
-            assert_eq!(now.x[20..28], cpu.x[20..28], "{:x?}", &before.x[10..18]);
-        }
-        assert_eq!(now.fpcr, cpu.fpcr);
-        for n in 0..4 {
-            let [low, high] = cpu.v[n];
-            assert_eq!(
-                now.v[n],
-                u128::from(high) << 64 | u128::from(low),
-                "V{n}, {:x?}",
-                &before.x[10..18]
-            );
-        }
-    }
-    assert_eq!(written, 0xff, "each mixture of the three bits");
-}
-
 /// x86 tells nothing of a denormal operand beside a NaN, nor of a half that it rounds up to the least normal one. Where another lane has
 /// something that traps, the runtime tells of these too. It must not be missing once a mode of x86's has taken that trap away.
 #[test]
@@ -1144,14 +1043,7 @@ fn every_form_has_code_for_every_register_and_mode() {
                 let word = fields
                     .iter()
                     .fold(*word, |word, field| word | field.with(register));
-                for ctx in [
-                    Ctx(0),
-                    Ctx::FP_FLUSH,
-                    Ctx::FP_ONE_NAN,
-                    Ctx::FP_HALF,
-                    Ctx::FP_AS_X86,
-                    Ctx::FP_BY_HAND,
-                ] {
+                for ctx in [Ctx(0), Ctx::FP_FLUSH, Ctx::FP_ONE_NAN, Ctx::FP_HALF] {
                     let unit = alone(word, ctx, &plan);
                     let undefined = |reloc: &unit::Reloc| {
                         matches!(
@@ -1578,10 +1470,11 @@ const FRONTS_AND_ROUNDS: [(usize, u64); 6] =
 fn a_loop_is_not_entered_behind_an_exception() {
     let four = power_of_two(Size::S, 2);
     let (minus, infinity) = (1 << 31, 0x7f80_0000);
-    // fsqrt s0, s1, which learns to do without help; and fadd s0, s1, s3, which doesn't, or not yet.
+    // fsqrt s0, s1 and fadd s0, s1, s3, which learn to do without help; and fmulx s0, s1, s3, which doesn't.
     for (operation, one, other) in [
         (0x1e21_c020, minus | four, 0),
         (0x1e23_2820, infinity, minus | infinity),
+        (0x5e23_dc20, 0, infinity),
     ] {
         // fcmp s1, #0.0; the operation; fcsel s0, s0, s2, gt; subs x1, x1, #1; b.ne.
         let turn = [
@@ -1635,6 +1528,179 @@ fn a_loop_is_not_entered_behind_an_access_done_by_hand() {
         runs_as_a_whole(noting().unwrap(), front, &turn, &mut now);
         assert_eq!((now.x[1], now.x[3], now.x[4]), (0, 0, 7));
     }
+}
+
+/// Once an instruction has met what x86 calls invalid often enough, its unit does it for all numbers but signaling NaNs and denormal ones,
+/// in each mode of FPCR: ARM's own NaN, the operand that goes first, and the only one that FPCR.DN allows.
+#[test]
+fn what_learns_of_odd_numbers_needs_no_runtime_from_then_on() {
+    let (scalars, vectors) = (forms(), vector_forms());
+    let words = scalars.values().chain(vectors.values()).flatten().copied();
+    let words: Vec<u32> = words.filter(|&word| super::learns(word)).collect();
+    assert!(words.len() >= 60, "{}", words.len());
+    let mut window = Box::new([0; WINDOW_BYTES]);
+    let mut asked = BTreeMap::<String, u32>::new();
+    for features in [Features::default(), Features::AVX512] {
+        let plan = Plan::new(features);
+        if plan.features.has(Features::AVX512) && !is_x86_feature_detected!("avx512vl") {
+            continue;
+        }
+        for (&word, fpcr) in words
+            .iter()
+            .flat_map(|word| [0, FZ, DN, FZ | DN].map(|fpcr| (word, fpcr)))
+        {
+            let inst = decode(word);
+            let size = match inst {
+                Inst::Fp1 { size, .. }
+                | Inst::Fp2 { size, .. }
+                | Inst::Fp3 { size, .. }
+                | Inst::Fcmp { size, .. }
+                | Inst::FcmpZero { size, .. }
+                | Inst::Fccmp { size, .. } => size,
+                _ => lanes_of(&inst).0,
+            };
+            let infinity = if size == Size::S {
+                0x7f80_0000
+            } else {
+                0x7ff0 << 48
+            };
+            let minus = 1 << (size.bits() - 1);
+            let quiet = infinity | infinity >> 1;
+            let two = power_of_two(size, 1);
+            let adds = matches!(
+                inst,
+                Inst::Fp3 { .. }
+                    | Inst::V3 {
+                        op: V3Op::Fmla | V3Op::Fmls,
+                        ..
+                    }
+                    | Inst::VElem {
+                        op: V3Op::Fmla | V3Op::Fmls,
+                        ..
+                    }
+            );
+            // What teaches it.
+            let [n, m] = match inst {
+                Inst::Fp2 { op: Fp2Op::Add, .. } | Inst::V3 { op: V3Op::Fadd, .. } => {
+                    [infinity, infinity | minus]
+                }
+                Inst::Fp2 { op: Fp2Op::Sub, .. }
+                | Inst::V3 {
+                    op: V3Op::Fsub | V3Op::Fabd,
+                    ..
+                } => [infinity; 2],
+                Inst::Fp2 {
+                    op: Fp2Op::Mul | Fp2Op::Nmul,
+                    ..
+                }
+                | Inst::V3 { op: V3Op::Fmul, .. }
+                | Inst::VElem { op: V3Op::Fmul, .. } => [0, infinity],
+                Inst::Fp2 { op: Fp2Op::Div, .. } | Inst::V3 { op: V3Op::Fdiv, .. } => [0; 2],
+                Inst::Fp1 { .. }
+                | Inst::V2 {
+                    op: V2Op::Fsqrt, ..
+                } => [two | minus; 2],
+                _ => [quiet, two],
+            };
+            // The operands in V20 to V22, and copied into V1, V2 and V3 or V0 in front of it, as it may write over one.
+            let addend = if matches!(inst, Inst::Fp3 { .. }) {
+                3
+            } else {
+                0
+            };
+            let element = matches!(inst, Inst::VElem { .. });
+            let kept = if element && size == Size::S {
+                !0xf_03ff
+            } else {
+                !0x1f_03ff
+            };
+            let kept = if addend == 3 { kept & !0x7c00 } else { kept };
+            let operation = match inst {
+                Inst::V2 { .. } | Inst::Fp1 { .. } => word & !0x3ff | 1 << 5,
+                Inst::FcmpZero { .. } => word & !0x3e0 | 1 << 5,
+                Inst::Fcmp { .. } | Inst::Fccmp { .. } => word & !0x1f_03e0 | 2 << 16 | 1 << 5,
+                _ => word & kept | 2 << 16 | addend << 10 | 1 << 5,
+            };
+            assert_eq!(super::learns(operation), super::learns(word), "{inst}");
+            let copy = |from: u32, to: u32| 0x4ea0_1c00 | from << 16 | from << 5 | to;
+            let code = [
+                copy(20, 1),
+                copy(21, 2),
+                copy(22, addend),
+                operation,
+                0xf100_0421,
+                0x54ff_ff61,
+            ];
+            let translator = Counting(Translator::new(plan.clone()), 0);
+            let mut tester = Tester::new(translator, plan.clone()).unwrap();
+            let mut run = |rounds: u64, numbers: &dyn Fn(usize) -> [u64; 3]| {
+                let mut before = State {
+                    x: [0; 31],
+                    sp: 0,
+                    pc: CODE_AT,
+                    // As it is after each turn but the last, for comparisons under a condition.
+                    nzcv: 1 << 29,
+                    v: [0; 32],
+                    fpcr,
+                    fpsr: 0,
+                };
+                before.x[1] = rounds;
+                for lane in (0..128 / size.bits() as usize).rev() {
+                    for (register, number) in (20..).zip(numbers(lane)) {
+                        let v = &mut before.v[register];
+                        *v = *v << size.bits() | u128::from(number);
+                    }
+                }
+                let mut moved = before;
+                for (to, from) in [(1, 20), (2, 21), (addend as usize, 22)] {
+                    moved.v[to] = before.v[from];
+                }
+                let (after, _) = expected(&moved, &[operation]);
+                let mut now = before;
+                let mut memory = Window {
+                    at: WINDOW_AT,
+                    bytes: &mut window,
+                };
+                let outcome = tester.run(&code, &mut now, &mut memory);
+                assert_eq!(
+                    (outcome, now.v, now.fpsr),
+                    (Outcome::Done, after.v, after.fpsr),
+                    "{}: {before:x?}",
+                    decode(operation)
+                );
+                tester.translator().1
+            };
+            let first = run(1000, &|_| [n, m, two]);
+            assert!(first <= 100, "{inst}, fpcr {fpcr:x}: {first}");
+            let of_one = |positive: u64| [positive, positive | minus];
+            let numbers = [0, infinity, quiet, quiet | 0x123, two]
+                .map(of_one)
+                .concat();
+            for turn in 0..numbers.len().pow(2) {
+                run(1, &|lane| {
+                    let turn = turn + lane * 7;
+                    let [n, m] = [turn, turn / numbers.len()].map(|at| numbers[at % numbers.len()]);
+                    [n, m, if turn % 3 == 0 { quiet | 0x45 } else { two }]
+                });
+            }
+            let more = run(1, &|_| [two; 3]) - first;
+            // A sum with a product may be invalid in two ways, which its code leaves to the runtime.
+            if more != 0 && !adds {
+                *asked.entry(format!("{inst}, fpcr {fpcr:x}")).or_default() += more;
+            }
+            // Denormal numbers and signaling NaNs may ask, but give what they always do, beside a quiet NaN too: FPSR as well.
+            let others = [1, infinity | 1].map(of_one).concat();
+            let all = [&numbers[..], &others].concat();
+            for (&other, &number) in others.iter().flat_map(|n| all.iter().map(move |m| (n, m))) {
+                run(1, &|lane| {
+                    let [n, m] = [[other, number], [number, other]][lane % 2];
+                    [n, m, two]
+                });
+                run(1, &|_| [number, other, two]);
+            }
+        }
+    }
+    assert!(asked.is_empty(), "{asked:#?}");
 }
 
 /// Of a loop that divides zero by zero only the first rounds need help.
@@ -2202,9 +2268,12 @@ fn an_integer_without_a_sign_becomes_a_number_whatever_made_it() {
 #[test]
 fn what_often_meets_a_nan_learns_to_do_without_help() {
     let is_other = |name: &str| {
-        ["fdiv", "frec", "frsq", "fsqrt"]
-            .iter()
-            .any(|it| name.starts_with(it))
+        // x86 calculates with a quiet NaN without help, and these learn of what is invalid.
+        [
+            "fabd", "fadd", "fdiv", "fmul", "fnmul", "frec", "frsq", "fsqrt", "fsub",
+        ]
+        .iter()
+        .any(|it| name.starts_with(it))
     };
     let all = [forms(), vector_forms()];
     let words = all.iter().flatten().filter(|(name, _)| !is_other(name));

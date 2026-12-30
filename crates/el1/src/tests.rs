@@ -469,7 +469,7 @@ fn what_is_written_is_read_back_but_for_bits_the_cpu_does_not_have() {
         (SysReg::UAO, all, 1 << 23),
         (SysReg::DIT, all, 1 << 24),
         (SysReg::SSBS, all, 1 << 12),
-        (SysReg::FPCR, all, state::Cpu::FPCR_BITS.into()),
+        (SysReg::FPCR, all, 0x07ff_0000),
         (SysReg::FPSR, all, 0x0800_009f),
         (SysReg::ACTLR_EL1, all, 0),
         (SysReg::SCTLR_EL1, 0, SCTLR_RESET & !(1 << 23)),
