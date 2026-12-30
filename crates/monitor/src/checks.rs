@@ -41,7 +41,9 @@ use crate::host::cache;
 use crate::lock::Lock;
 use crate::log::log;
 use crate::said::{self, Place, Said};
+use crate::start::boot;
 use crate::vcpus::{self, El};
+use crate::x86::rdtsc;
 use crate::{code, guest, store};
 use again::Came;
 
@@ -56,6 +58,10 @@ const PAIRS: u64 = 6;
 const UNITS: usize = 4;
 /// So many units aren't made again soon.
 const LAST: usize = 1 << 14;
+/// In a machine with more vCPUs than [`FEW`], one whose check took longer than a second divided by this goes without checks for as long as that took.
+const LONG: u64 = 1000;
+/// With no more than so many each entry has its check, whatever it takes. On a host with 4 CPUs a third of all entries would go without otherwise.
+const FEW: u32 = 16;
 /// Lines about what is wrong, of each vCPU.
 const LINES: u64 = 24;
 
@@ -108,7 +114,7 @@ pub(crate) struct Checks {
     done: BTreeSet<UnitId>,
     /// Parts of units that were made again, those of them whose instructions came elsewhere, and those that came otherwise and can't be
     /// compared: as memory may say something else now, as nobody knows what an earlier start made them by, or as this one has forgotten it.
-    again: [u64; 5],
+    again: [u32; 5],
     /// Pages, pairs, spaces and units that were compared.
     compared: [u64; 4],
     /// Pages that EL0 may enter by another program's global mapping, while its own tables don't lead there.
@@ -116,6 +122,10 @@ pub(crate) struct Checks {
     wrong: u64,
     /// As many had been compared at the last line about that.
     told: u64,
+    /// The vCPU goes on without checks until then, by the host's clock.
+    from: u64,
+    /// Entries that nobody looked at, as the check before had taken too long.
+    left_out: u64,
 }
 
 fn is_one_late() -> bool {
@@ -140,6 +150,28 @@ impl Checks {
             borrowed: 0,
             wrong: 0,
             told: 0,
+            from: 0,
+            left_out: 0,
+        }
+    }
+
+    /// When a check of this entry begins, or `None` if the vCPU is to go on without one.
+    ///
+    /// All vCPUs' checks take turns at the cache. 63 vCPUs on a host's 4 CPUs had more to compare at each tick of their timers than was done by the next one,
+    /// so they stood in line there, and the guest got nowhere: Linux came up in 3 s, or in 187, or not in 300.
+    pub(crate) fn begin(&mut self) -> Option<u64> {
+        let now = rdtsc();
+        let is_in = now >= self.from || is_one_late();
+        self.left_out += u64::from(!is_in);
+        is_in.then_some(now)
+    }
+
+    /// The check that [began](Self::begin) then is done.
+    pub(crate) fn end(&mut self, began: u64) {
+        let now = rdtsc();
+        let took = now.saturating_sub(began);
+        if boot().cpus > FEW && took > boot().tsc_hz / LONG {
+            self.from = now + took;
         }
     }
 
@@ -192,10 +224,12 @@ impl Checks {
             self.told = all;
             let [pages, pairs, spaces, units] = self.compared;
             let (borrowed, wrong) = (self.borrowed, self.wrong);
+            let left_out = self.left_out;
+            let entries = left_out + self.entries.iter().sum::<u64>();
             let ([again, elsewhere, said, unknown, forgotten], without) =
                 (self.again, again::without());
             log!(
-                "checks: cpu {cpu} compared {pages} pages, {borrowed} of them of a region that only others have mapped, {pairs} returns, {spaces} spaces and {units} units, and made {again} parts of units again, {elsewhere} lay elsewhere; {said} may differ by what memory says now, {unknown} might by what an earlier start knew and {forgotten} could by what this one has forgotten: {wrong} wrong; {without} times a vCPU had no memory to make a unit again"
+                "checks: cpu {cpu} compared {pages} pages, {borrowed} of them of a region that only others have mapped, {pairs} returns, {spaces} spaces and {units} units, and made {again} parts of units again, {elsewhere} lay elsewhere; {said} may differ by what memory says now, {unknown} might by what an earlier start knew and {forgotten} could by what this one has forgotten: {wrong} wrong; {without} times a vCPU had no memory to make a unit again; of {entries} entries {left_out} unchecked, as the check before had taken long"
             );
             for (why, times) in SAID.lock().open().filter(|&(_, times)| times != 0) {
                 log!(
@@ -355,7 +389,7 @@ impl Checks {
                 Came::Unknown(at, has_read) => {
                     let times = &mut self.again[if has_read { 2 } else { 3 }];
                     *times += 1;
-                    if *times <= LINES {
+                    if u64::from(*times) <= LINES {
                         let why = if has_read {
                             "memory may say something else now"
                         } else {

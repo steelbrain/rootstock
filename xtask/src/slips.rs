@@ -418,6 +418,14 @@ fn some(root: &Path, copy: &Path, slips: &Slips) -> Result<usize, String> {
             .map_err(|e| format!("starting cargo: {e}"))
     };
     let mut missed = 0;
+    // A test that falls anyway would find them all.
+    let as_it_is = test(&[])?;
+    if !as_it_is.status.success() {
+        let said = String::from_utf8_lossy(&as_it_is.stdout);
+        return Err(format!(
+            "the tests of {file} fall without any mistake:\n{said}"
+        ));
+    }
     for (what, there, wrong) in slips.all {
         if right.matches(there).count() != 1 {
             return Err(format!("{file} doesn't have this once: {there}"));

@@ -7,6 +7,7 @@ mod endings;
 mod exceptions;
 mod exclusives;
 mod floating;
+mod gaps;
 mod handoff;
 mod hot;
 mod interrupts;
@@ -83,6 +84,7 @@ pub(crate) fn run(number: usize, name: &str) {
         "keys" => keys::run(),
         "messages" => messages::run(),
         "pieces" => pieces::run(),
+        "gaps" => gaps::run(),
         "wide" => wide::run(),
         "handoff" => handoff::run(),
         "kicked" => kicked::run(),
@@ -128,6 +130,7 @@ pub(crate) fn other(number: usize, started: &Started) -> ! {
         "threads" => threads::other(number),
         "pointers" => pointers::other(),
         "keys" => keys::other(),
+        "gaps" => gaps::other(number),
         "wide" => wide::other(),
         "again-smp" => again::other(),
         name => {

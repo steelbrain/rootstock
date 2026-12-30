@@ -200,6 +200,34 @@ fn a_large_unit_throws_out_little_more_than_it_needs() {
     assert_eq!(room.gone, [tally.gone_for_notes, tally.gone_for_code]);
 }
 
+/// Whether the room is too small, or what is in it only grows old: the first has the same units made again and again.
+#[test]
+fn units_that_come_back_after_they_went_for_room_are_counted() {
+    let full = Full::new();
+    let cache = &full.b.cache;
+    let first = full.pages.load(Ordering::Relaxed);
+    let place =
+        |n: u64| (0..4).for_each(|word| _ = full.place(0, page(first + n), piece(word, 0), 64));
+    let before = cache.room();
+    (0..4_000).for_each(place);
+    let new = cache.room();
+    let went: u64 = new
+        .gone
+        .iter()
+        .zip(before.gone)
+        .map(|(new, old)| new - old)
+        .sum();
+    assert!(went > 4_000, "{before:?} {new:?}");
+    assert_eq!(new.back, before.back, "none of these was there");
+    // The first of them went long ago, by the oldest page or by the stretch that they lay in.
+    let is_there = |n: &u64| cache.inner.lock().pages.contains_key(&page(first + n));
+    let gone: Vec<u64> = (0..100).filter(|n| !is_there(n)).collect();
+    assert!(gone.len() > 50, "{} went", gone.len());
+    gone.iter().copied().for_each(place);
+    let back = cache.room().back - new.back;
+    assert_eq!(back, 4 * gone.len() as u64);
+}
+
 // Only there is a clock.
 #[cfg(target_arch = "x86_64")]
 #[test]

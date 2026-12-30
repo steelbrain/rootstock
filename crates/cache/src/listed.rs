@@ -158,6 +158,10 @@ impl Inner {
         if self.placed[slot].is_way_to(word) {
             return;
         }
+        // Then it has all in the list: the unit says so itself, without a look for its page.
+        if self.placed.of(slot).entries().count() <= FEW {
+            return;
+        }
         let Some(page) = self.pages.get(key) else {
             return;
         };
@@ -169,7 +173,7 @@ impl Inner {
         let host = unit.region().is_none().then(|| unit.entries().of(word));
         if let Some(host) = host.flatten() {
             let start = Start::new(word, slot, unit.at + host);
-            self.lead_to(key, Vec::from([start]));
+            self.lead_to(key, Vec::from([start]), 0);
         }
     }
 }

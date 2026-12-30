@@ -8,7 +8,7 @@ use core::convert::Infallible;
 use core::hint::cold_path;
 use core::mem::replace;
 use core::sync::atomic::{
-    AtomicBool, AtomicU8, AtomicU32,
+    AtomicBool, AtomicU32,
     Ordering::{Acquire, Relaxed, SeqCst},
 };
 
@@ -32,6 +32,7 @@ use crate::aes::Quick;
 use crate::codes::{Around, Codes, Shared};
 use crate::counts::{Target, What};
 use crate::guest::Piece;
+use crate::kicks::{Kick, Late, Sum};
 use crate::lock::Once;
 use crate::shares::{self, Shares};
 use crate::suspend;
@@ -83,12 +84,12 @@ const APPLES_FIRMWARE: u64 = 1 << 20;
 /// How often a vCPU has done `sev`.
 static EVENTS: AtomicU32 = AtomicU32::new(0);
 
-/// Whether each vCPU has been kicked, or sleeps until it is.
-static KICKS: [AtomicU8; abi::MAX_CPUS as usize] =
-    [const { AtomicU8::new(NOTHING) }; abi::MAX_CPUS as usize];
-const NOTHING: u8 = 0;
-const KICKED: u8 = 1;
-const SLEEPS: u8 = 2;
+/// Each vCPU's.
+static KICKS: [Kick; abi::MAX_CPUS as usize] = [const { Kick::new() }; abi::MAX_CPUS as usize];
+/// How late those are, if the host doesn't tell who has no CPU.
+static LATE: Late = Late::new();
+/// From a kick to who was kicked, for those that watched for it alone, and for those that slept.
+pub(crate) static HANDED: [Sum; 2] = [const { Sum::new() }; 2];
 
 /// The vCPUs may look at their switches.
 static MADE: AtomicBool = AtomicBool::new(false);
@@ -247,12 +248,12 @@ fn away<T>(number: usize, does: impl FnOnce() -> T) -> T {
 
 /// Whether vCPU `number` has a kick that it hasn't had, for [`Monitor::await_kick`].
 pub(crate) fn is_kicked(number: usize) -> bool {
-    KICKS[number].load(SeqCst) == KICKED
+    KICKS[number].is_there()
 }
 
 /// The same for a vCPU that hasn't begun.
 pub(crate) fn set_kicked(number: usize, is_kicked: bool) {
-    KICKS[number].store(if is_kicked { KICKED } else { NOTHING }, SeqCst);
+    KICKS[number].set(is_kicked);
 }
 
 /// Runs the ARM system on this vCPU, once its switch says so: from where the orders say, or from where it was when the machine was saved.
@@ -598,7 +599,7 @@ impl Monitor {
         );
         ask_for_wider();
         // As one that sleeps, it does what others ask of it, and parks.
-        match self.sleep(vcpu, After::Next, None, |_, _| None::<Infallible>) {}
+        match self.sleep(vcpu, After::Next, (None, 0), |_, _| None::<Infallible>) {}
     }
 
     fn enter_space(&mut self) {
@@ -987,7 +988,7 @@ impl Monitor {
         Ok(mapped)
     }
 
-    /// The vCPU goes back to the access of `va` at `rip`, or looks for another way to do it. If that goes on for ever, the log says where.
+    /// The vCPU goes back to the access of `va` at `rip`, or looks for another way to do it. If that goes on for ever, the log says where, and a monitor with checks ends the machine.
     ///
     /// # Safety
     /// That of [`Cache::origin`].
@@ -1009,12 +1010,14 @@ impl Monitor {
         let now = fetched(&mut self.shadow, (&self.here, &self.regime), vcpu, pc);
         let now = now.map(|(frame, _)| frame);
         let by = self.here.number;
-        system::once(
-            Said::Stands(pc),
-            format_args!(
-                "cpu {by} does not get beyond {pc:#x} ({rip:#x}), whose access to {va:#x} faults again and again. The code is of the page {frame:#x}, and a fetch finds {now:x?}"
-            ),
+        let what = format_args!(
+            "cpu {by} does not get beyond {pc:#x} ({rip:#x}), whose access to {va:#x} faults again and again. The code is of the page {frame:#x}, and a fetch finds {now:x?}"
         );
+        // A test is to fail there and then, not to run into its time limit, which says nothing.
+        if cfg!(feature = "checks") {
+            log::crash(what);
+        }
+        system::once(Said::Stands(pc), what);
     }
 
     /// The ARM address that code of a level meant by one of x86's. `open`: EL1 may reach the pages of programs.
@@ -1097,6 +1100,9 @@ impl Monitor {
     /// Compares what the vCPU may enter with ARM's tables.
     #[cfg(feature = "checks")]
     fn check(&mut self, vcpu: &Vcpu, frame: &Frame) {
+        let Some(began) = self.checks.begin() else {
+            return;
+        };
         let mut around = Waits {
             shadow: &mut self.shadow,
             here: &self.here,
@@ -1106,6 +1112,7 @@ impl Monitor {
         let at = (vcpu.private.ctx.with(vcpu.cpu.float_ctx()), frame.rip, rsp);
         self.checks.look(who, &self.regime, &mut around, at);
         self.make_again(vcpu, frame.rip);
+        self.checks.end(began);
     }
 
     /// Makes a unit again that is there, and compares.
@@ -1211,12 +1218,13 @@ impl Monitor {
 
     /// Sleeps until `found` has something: it is asked now, and after every interrupt. An ARM interrupt may be due then.
     /// With a `limit`, a value of the time-stamp counter, it is asked then too, and may leave an ARM interrupt waiting.
+    /// Before it sleeps it watches for as many cycles as `least` says, or more.
     /// `after` is what the vCPU does behind it, in a machine that is saved meanwhile and goes on in another monitor, which begins with the end of the sleep.
     fn sleep<T>(
         &mut self,
         vcpu: &mut Vcpu,
         after: After,
-        limit: Option<u64>,
+        (limit, least): (Option<u64>, u64),
         found: impl Fn(&System, &mut Vcpu) -> Option<T>,
     ) -> T {
         let number = self.here.number;
@@ -1247,7 +1255,7 @@ impl Monitor {
         };
         // Whoever wants a dropped unit's memory need not wait for a sleeper.
         let found = away(number, || {
-            patience::rest(look, || {
+            patience::rest_behind(least, look, || {
                 cache().make_room_ahead() || store::rest(MACHINE.get().kept)
             })
         });
@@ -1317,14 +1325,14 @@ impl Monitor {
             // whoever sends a single one can't see whether it is there before the sleep is.
             let heard = &crate::selftest::HEARD[self.here.number];
             let before = heard.load(Relaxed);
-            let now = self.sleep(vcpu, after, None, |_, _| {
+            let now = self.sleep(vcpu, after, (None, 0), |_, _| {
                 let now = percpu::taken_all();
                 (now != before).then_some(now)
             });
             heard.store(now, Relaxed);
             return;
         }
-        self.sleep(vcpu, after, None, |system, vcpu| {
+        self.sleep(vcpu, after, (None, 0), |system, vcpu| {
             system.wakes(vcpu).then_some(())
         });
     }
@@ -1341,26 +1349,49 @@ impl Monitor {
     /// Only together with [`patience::run_next`], which has the host run who was kicked: one that sleeps on and then waits for a CPU holds up all behind
     /// it. In one login beside 26 busy threads on 20 CPUs, 280 short programs took 10.6 to 16.4 s with this alone and 8 vCPUs, 10.6 to 11.0 with both,
     /// and 10.5 to 12.1 with neither; with 14 vCPUs 36 to 52 s with this alone and 7 to 9 with both.
+    ///
+    /// Where nobody tells who has no CPU, it goes by how [late](Late) kicks are, and watches first while they are.
     fn await_kick(&mut self, vcpu: &mut Vcpu) {
-        let kick = &KICKS[self.here.number];
+        let number = self.here.number;
+        let (kick, second) = (&KICKS[number], start::boot().tsc_hz);
         // Tests have it always, as their host may never be full.
         let is_full = cfg!(any(feature = "checks", feature = "selftest")) || patience::is_crowded();
         let limit =
             (is_full && el1::masks_all(vcpu)).then(|| x86::rdtsc() + start::boot().tsc_hz / 200);
-        if kick
-            .compare_exchange(NOTHING, SLEEPS, SeqCst, SeqCst)
-            .is_ok()
-        {
+        let measures = patience::measures_kicks();
+        if kick.begins() {
+            let least = if measures {
+                LATE.watch(x86::rdtsc(), second)
+            } else {
+                0
+            };
+            let slept = hearing::slept(number);
             patience::woken(|| {
-                self.sleep(vcpu, After::Next, limit, |system, vcpu| {
+                self.sleep(vcpu, After::Next, (limit, least), |system, vcpu| {
                     // Asked in any case: it also tells the ARM system of a timer that is due, which then sets no deadline any more.
                     let wakes = system.wakes(vcpu);
                     let ends = limit.map_or(wakes, |limit| x86::rdtsc() >= limit);
-                    (kick.load(SeqCst) == KICKED || ends).then_some(())
+                    (kick.is_there() || ends).then_some(())
                 });
             });
+            let has_slept = hearing::slept(number) != slept;
+            let kicked = kick.ends();
+            if measures {
+                if has_slept && least != 0 {
+                    LATE.is_shorter(second);
+                }
+                if let Some(at) = kicked {
+                    let now = x86::rdtsc();
+                    let late = now.saturating_sub(at);
+                    HANDED[usize::from(has_slept)].note(late);
+                    if has_slept {
+                        LATE.woke(late, now, second);
+                    }
+                }
+            }
+        } else {
+            kick.ends();
         }
-        kick.store(NOTHING, SeqCst);
         // The next `wfe`s are the first ones of a row again.
         self.row = Row::default();
     }
@@ -1663,7 +1694,7 @@ impl Monitor {
             Call::Off => {
                 let own = &power[self.here.number];
                 own.set_off();
-                let (pc, x0) = self.sleep(vcpu, After::Next, None, |_, _| own.orders());
+                let (pc, x0) = self.sleep(vcpu, After::Next, (None, 0), |_, _| own.orders());
                 return self.start(vcpu, pc, x0);
             }
             Call::SystemSuspend { entry, context } => {
@@ -1676,7 +1707,12 @@ impl Monitor {
                 return self.system.go_on(vcpu, behind, Next::Resume);
             }
             Call::Kick(cpu) => {
-                if KICKS[cpu].swap(KICKED, SeqCst) == SLEEPS {
+                let now = if patience::measures_kicks() {
+                    x86::rdtsc()
+                } else {
+                    0
+                };
+                if KICKS[cpu].kick(now) {
                     system::wake(cpu);
                     patience::run_next(cpu);
                 }

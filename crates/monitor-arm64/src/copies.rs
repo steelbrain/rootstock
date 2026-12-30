@@ -394,11 +394,26 @@ pub(crate) fn forget(frame: u64) -> bool {
 
 /// Forgets all copies. A vCPU may still be in a loop of one.
 pub(crate) fn forget_all() {
+    forget_all_and(|| {});
+}
+
+/// The same, and does `also` while there is none and nobody makes one.
+pub(crate) fn forget_all_and(also: impl FnOnce()) {
     let gone = {
         let mut all = ALL.lock();
         all.loads.clear();
-        core::mem::take(&mut all.held)
+        let gone = core::mem::take(&mut all.held);
+        also();
+        gone
     };
     tables::clear_all();
     drop(gone);
+}
+
+/// Whether each copy that has stubs has them in a region that is there.
+pub(crate) fn all_lead_to(is_there: impl Fn(u64) -> bool) -> bool {
+    let all = ALL.lock();
+    all.held
+        .keys()
+        .all(|&(_, _, _, at)| at <= 1 || is_there(at))
 }

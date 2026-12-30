@@ -115,13 +115,16 @@ pub(crate) fn call<'a>(cpus: u64, words: impl Iterator<Item = &'a Word>) -> u64 
 ///
 /// Before it sleeps the vCPU has `spare` do a little of what can wait and let interrupts in, as long as there is any: that
 /// says whether there was. Interrupts may have come in either case. Whoever has something for it waits for one such piece at most.
+///
+/// It watches for as long as its last waits make likely, or for `least` if that is longer. With a `least` it also looks as the timer is to come,
+/// which isn't set while it watches.
 pub(crate) fn rest<T>(
     cpu: &impl Cpu,
-    own: &Word,
+    (own, least): (&Word, u64),
     mut look: impl FnMut() -> Result<T, u64>,
     mut spare: impl FnMut() -> bool,
 ) -> T {
-    let mut watch = Watch::new(cpu, own);
+    let mut watch = Watch::new(cpu, own, least);
     loop {
         // The look is for all that has come so far. So whoever finds something goes on without another one for the same,
         // but for what comes meanwhile.
@@ -132,7 +135,9 @@ pub(crate) fn rest<T>(
                 return found;
             }
             Err(timer) => {
-                if !cpu.take_noted() && !watch.on() {
+                // Without a `least` the watch is over soon anyway. The sleep has its timer in any case.
+                let end = if least == 0 { 0 } else { timer };
+                if !cpu.take_noted() && !watch.on(end) {
                     // One that comes too early would wake a CPU for nothing.
                     if cpu.timer() != timer {
                         cpu.set_timer(timer);
@@ -158,8 +163,8 @@ struct Watch<'a, C> {
 }
 
 impl<'a, C: Cpu> Watch<'a, C> {
-    fn new(cpu: &'a C, own: &'a Word) -> Self {
-        let (since, length) = (cpu.now(), own.length.load(Relaxed));
+    fn new(cpu: &'a C, own: &'a Word, least: u64) -> Self {
+        let (since, length) = (cpu.now(), own.length.load(Relaxed).max(least));
         if length != 0 {
             step();
             own.word.swap(WATCHES, SeqCst);
@@ -173,9 +178,9 @@ impl<'a, C: Cpu> Watch<'a, C> {
         }
     }
 
-    /// After a look that found nothing: watches until there may be something, or gives `false` when the vCPU is to
-    /// sleep.
-    fn on(&mut self) -> bool {
+    /// After a look that found nothing: watches until there may be something, as at the time of the `timer` if that isn't 0, or gives `false`
+    /// when the vCPU is to sleep.
+    fn on(&mut self, timer: u64) -> bool {
         if self.until == 0 {
             return false;
         }
@@ -185,9 +190,13 @@ impl<'a, C: Cpu> Watch<'a, C> {
             if now >= self.until {
                 break;
             }
+            if timer != 0 && now >= timer {
+                return true;
+            }
             let (interrupts, _) = self.cpu.taken();
             // Not longer than a moment, to see whether somebody else needs the CPU by then.
             let end = self.until.min(now + self.cpu.moment());
+            let end = if timer == 0 { end } else { end.min(timer) };
             self.cpu.wait(word, WATCHES, end);
             step();
             if word.load(Relaxed) != WATCHES {

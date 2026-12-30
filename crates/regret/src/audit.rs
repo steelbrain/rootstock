@@ -67,9 +67,7 @@ const NOT_YET: &[&str] = &[
     // A table more that lacks pages of a run has another forgotten, and the run is parted for that one's sake once more.
     "cache/runs.rs LACKED",
     // What was late before is waited for once more.
-    "cache/store/fetch.rs LATE",
     // Who doesn't wait for the file makes the unit, which is in it.
-    "cache/store/fetch.rs VAIN",
     "cache/store/kept.rs FOR_A_WORD",
     "cache/store/kept.rs OUTDATED",
     "cache/store/kept.rs REFUSED",

@@ -102,6 +102,8 @@ enum State {
 
 /// An address space that uses a region.
 struct Use {
+    /// Its own: whoever closed it may find another one of the same region behind it.
+    number: u64,
     owner: Owner,
     at: u64,
     len: u64,
@@ -114,6 +116,8 @@ struct Use {
 struct Regions {
     all: Vec<Region>,
     uses: Vec<Use>,
+    /// The number of the last use.
+    last: u64,
     /// The code that has no more room within reach, by 2 MiB.
     hopeless: Vec<(Owner, u64)>,
     pages: usize,
@@ -124,6 +128,7 @@ struct Regions {
 static REGIONS: Lock<Regions> = Lock::new(Regions {
     all: Vec::new(),
     uses: Vec::new(),
+    last: 0,
     hopeless: Vec::new(),
     pages: 0,
     marked: Vec::new(),
@@ -352,7 +357,7 @@ fn claim(regime: &Regime, owner: Owner, at: u64, len: u64) -> bool {
     let Some(watched) = free(regime, at, len) else {
         return false;
     };
-    {
+    let number = {
         let mut regions = REGIONS.lock();
         let is_taken = regions
             .used(owner)
@@ -361,19 +366,23 @@ fn claim(regime: &Regime, owner: Owner, at: u64, len: u64) -> bool {
         if is_taken || regions.all.iter().any(is_another) || !regions.mark(&watched) {
             return false;
         }
+        regions.last += 1;
+        let number = regions.last;
         regions.uses.push(Use {
+            number,
             owner,
             at,
             len,
             state: State::Asked,
             watched: watched.clone(),
         });
-    }
+        number
+    };
     // Who writes there asks from now on, and who was about to has done it.
     tables::clear_all();
     let still = free(regime, at, len).as_ref() == Some(&watched);
     let mut regions = REGIONS.lock();
-    let asked = |one: &Use| one.owner == owner && one.at == at && one.state == State::Asked;
+    let asked = |one: &Use| one.number == number && one.state == State::Asked;
     let Some(n) = regions.uses.iter().position(asked) else {
         return false;
     };
@@ -454,26 +463,25 @@ impl Regions {
         }
     }
 
-    /// Lets nobody in any more. Afterwards, without the lock, [`left`] makes sure that all are out.
-    fn close(&mut self, which: impl Fn(&Use) -> bool) -> Vec<(Owner, u64)> {
+    /// Lets nobody in any more, and gives the numbers of these uses, of which others may have closed some. Afterwards, without
+    /// the lock, [`left`] makes sure that all are out.
+    fn close(&mut self, which: impl Fn(&Use) -> bool) -> Vec<u64> {
         let which = self.uses.iter_mut().filter(|one| which(one));
         which
             .map(|one| {
                 one.state = State::Closed;
-                (one.owner, one.at)
+                one.number
             })
             .collect()
     }
 }
 
 /// Waits until no vCPU is in the regions that were closed, and forgets that they were used. This vCPU has no lock.
-fn left(closed: &[(Owner, u64)]) {
+fn left(closed: &[u64]) {
     tables::clear_all();
     vcpu::all_have_left();
     let mut regions = REGIONS.lock();
-    regions
-        .uses
-        .retain(|one| !closed.contains(&(one.owner, one.at)));
+    regions.uses.retain(|one| !closed.contains(&one.number));
     regions.unmark();
 }
 
@@ -499,13 +507,23 @@ pub(crate) fn before_write(pa: u64, len: u64) {
 /// Forgets all regions, and with them all copies, which branch to them. This vCPU has no lock.
 fn forget_all() {
     let closed = REGIONS.lock().close(|_| true);
-    copies::forget_all();
+    // A vCPU that found its region open just before makes a copy for it still. `left` waits for that, so the copies go after it.
     left(&closed);
-    let mut regions = REGIONS.lock();
-    regions.hopeless.clear();
-    let kept: Vec<u64> = regions.uses.iter().map(|one| one.at).collect();
-    regions.all.retain(|region| kept.contains(&region.at));
-    regions.pages = regions.all.iter().map(|region| region.pages.len()).sum();
+    let mut gone = Vec::new();
+    copies::forget_all_and(|| {
+        let mut regions = REGIONS.lock();
+        let regions = &mut *regions;
+        regions.hopeless.clear();
+        let is_unused = |region: &mut Region| regions.uses.iter().all(|one| one.at != region.at);
+        gone.extend(regions.all.extract_if(.., is_unused));
+        regions.pages = regions.all.iter().map(|region| region.pages.len()).sum();
+    });
+    drop(gone);
+    let is_there = |at: u64| REGIONS.lock().all.iter().any(|region| region.at == at);
+    assert!(
+        copies::all_lead_to(is_there),
+        "a copy is there still that branches into a region that is gone"
+    );
 }
 
 /// Writes `stub`, which `made` is, for the word at `pc` into the region at `at`, and gives the branch to it. `None`: it has no room,
