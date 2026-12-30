@@ -144,7 +144,9 @@ mod on_kvm {
         let mut machine = Machine::new(monitor()?);
         machine.cpus = options.cpus;
         machine.ram.len = u64::from(options.memory) * MIB;
-        (machine.heap, machine.cache) = (256 * MIB, 256 * MIB);
+        // The monitor has 8 bytes for each 4 KiB of the machine's memory.
+        let of_pages = (machine.ram.len / 512).next_multiple_of(2 * MIB);
+        (machine.heap, machine.cache) = (256 * MIB + of_pages, 256 * MIB);
         machine.store = options.store;
         machine.limit = Duration::MAX;
         let initramfs = options.files.get(1).map(|path| read(path)).transpose()?;

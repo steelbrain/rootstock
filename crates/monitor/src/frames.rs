@@ -161,6 +161,19 @@ impl Frames {
         Some(self.base + index * FRAME)
     }
 
+    /// The same for so many frames in a row, for good. Where that is more than the largest block has, they are such blocks that nobody has had yet.
+    pub(crate) fn take_row(&mut self, frames: u64, reach: Reach) -> Option<u64> {
+        let order = frames.next_power_of_two().ilog2() as usize;
+        if order < ORDERS {
+            return self.take(order, reach);
+        }
+        let blocks = frames.div_ceil(1 << (ORDERS - 1));
+        self.ahead = self.ahead.checked_sub(blocks)?;
+        self.left -= blocks << (ORDERS - 1);
+        self.least = self.least.min(self.left);
+        Some(self.base + (self.ahead << (ORDERS - 1)) * FRAME)
+    }
+
     /// Takes back what `take` gave with the same order, or a part of that.
     pub(crate) fn give(&mut self, at: u64, order: usize, reach: Reach) {
         let mut index = (at - self.base) / FRAME;
@@ -248,6 +261,29 @@ mod tests {
             }
             assert_eq!(largest, 1, "{frames} frames");
         }
+    }
+
+    /// A table for all of a large guest's memory is larger than any block: 8 bytes for each page make 80 MiB for 40 GiB.
+    #[test]
+    fn a_row_of_frames_may_be_longer_than_the_largest_block() {
+        const BLOCK: u64 = 1 << (ORDERS - 1);
+        // Reserved memory, of which only a few pages are ever touched.
+        let memory = vec![0u8; ((4 * BLOCK + 100) * FRAME) as usize];
+        let start = (memory.as_ptr() as u64).next_multiple_of(FRAME);
+        // SAFETY: the frames lie inside `memory`.
+        let mut f = unsafe { Frames::new(start, start + (4 * BLOCK + 90) * FRAME, reach) };
+        let all = f.left();
+        let one = f.take(ORDERS - 1, reach).unwrap();
+        let row = f.take_row(BLOCK + 1, reach).unwrap();
+        assert_eq!(f.left(), all - 3 * BLOCK);
+        assert_eq!(row + 2 * BLOCK * FRAME, one);
+        assert_eq!(f.take_row(BLOCK + 1, reach), None);
+        // The rest is as it was.
+        let last = f.take_row(BLOCK, reach).unwrap();
+        assert_eq!(last + BLOCK * FRAME, row);
+        f.give(one, ORDERS - 1, reach);
+        f.give(last, ORDERS - 1, reach);
+        assert_eq!(f.left(), all - 2 * BLOCK);
     }
 
     /// Large pieces of all sizes and runs of small ones come and go, and fill half of the memory or more. With the frames behind the last one that

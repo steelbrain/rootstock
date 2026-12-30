@@ -412,7 +412,6 @@ const OTHERS: &[(&str, &[&str])] = &[
             "monitor/hot.rs bytes",
             "monitor/percpu.rs left",
             "monitor/start.rs left",
-            "monitor/tables.rs of_pages",
             "monitor/walk.rs to",
             "monitor/walk.rs to",
         ],

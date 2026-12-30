@@ -102,6 +102,14 @@ pub(crate) fn begun(order: usize, zeroed: usize) -> Option<u64> {
     Some(at)
 }
 
+/// So many zeroed frames in a row, for good, and more than any block has if need be.
+pub(crate) fn zeroed_row(frames: u64) -> Option<u64> {
+    let at = FRAMES.lock().take_row(frames, reach)?;
+    // SAFETY: the frames are ours since the line above, and there are as many.
+    unsafe { reach(at).write_bytes(0, (FRAME * frames) as usize) };
+    Some(at)
+}
+
 /// Small blocks come in a few [`sizes`]. Anything larger is whole frames.
 struct Heap {
     small: [Lock<Slabs>; CLASSES],

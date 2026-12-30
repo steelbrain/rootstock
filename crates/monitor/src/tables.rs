@@ -8,7 +8,7 @@ use mmu::{Hardware, SETS, Shadow, Shape, Tables};
 
 use crate::codes::Watched;
 use crate::frames::FRAME;
-use crate::heap::{begun, reach, zeroed};
+use crate::heap::{begun, reach, zeroed, zeroed_row};
 use crate::layout;
 use crate::lock::Once;
 use crate::paging::ADDRESS;
@@ -71,13 +71,13 @@ pub(crate) fn make(cpus: usize) {
     let fits = |frames: &usize| shape(*frames).cpu_words() <= all * 512;
     let shape = shape((1..all).rev().find(fits).unwrap_or_default());
     let shared = (shape.shared_words() / 512).next_power_of_two().ilog2();
-    let of_pages = (pages / 512).max(1).next_power_of_two().ilog2();
     let (Some(shared), Some(cpus), Some(of_pages)) = (
         zeroed(shared as usize),
         (0..cpus)
             .map(|_| begun(order as usize, shape.zero_words() / 512))
             .collect(),
-        zeroed(of_pages as usize),
+        // 8 bytes for each 4 KiB of the RAM: 128 MiB for 64 GiB.
+        zeroed_row(pages.div_ceil(512).max(1) as u64),
     ) else {
         log::crash(format_args!("the heap has no room for page tables"))
     };
