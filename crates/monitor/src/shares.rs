@@ -1,9 +1,8 @@
 //! Who may take how much of the memory. All shares and their reasons are here.
 //!
-//! [`divide`] puts the border between the heap and translated code where what is kept about programs' code has two thirds of the
-//! code's room. macOS 27.3 had 0.52 to 0.68 bytes of notes for one of programs' code as the first of the two ran full: 0.52 to 0.61 with
-//! ten programs, 0.68 with a browser. While units go for others it falls, there to 0.53 within a quarter of an hour, so then the notes have
-//! some room to spare. With 4 GiB and eight vCPUs that is half for code. Of the memory for code the kernel's has an eighth, and at most
+//! [`divide`] puts the border between the heap and translated code where what is kept about programs' code has 0.58 of the
+//! code's room. In 14 starts of macOS 27.3 with 3,456 to 4,064 MiB whose code ran full, 0.45 to 0.67 would have had both full, 0.55 on
+//! average, and with 2 GiB 0.65. With 4 GiB and eight vCPUs that is 53 % for code. Of the memory for code the kernel's has an eighth, and at most
 //! [`KERNELS`]: with its tables that is what the largest
 //! of some hundred starts took and half as much again, 46 to 49 MiB of code nearly always and 55 once. If that runs full all the same, the
 //! kernel's pages go that nobody has used for longest, and come back from the translation file: a program's go only for programs. Up to
@@ -11,9 +10,9 @@
 //! lookup tables and in the kernel's 16, or a quarter if that is less. Each context has one of 1 MiB, and one of EL0's another behind it,
 //! of up to 4 MiB. macOS uses four contexts at EL0 and 16 at EL1.
 //!
-//! Two thirds are right for one kind of use. In 30 starts of macOS that filled the room, one side stood up to half empty at the end, and not always the
+//! One part is right for one kind of use. In 30 starts of macOS that filled the room, one side stood up to half empty at the end, and not always the
 //! same one. So each run that is short of room tells the next one, by the translation file, what part would have let both run full
-//! together ([`wanted`]), and that goes by the last four and the two thirds ([`part`]). Both full together is where the fewest
+//! together ([`wanted`]), and that goes by the last four and that 0.58 ([`part`]). Both full together is where the fewest
 //! units go, by ten borders for each of three cases of `cargo xtask case --file` with 320 MiB of memory: `apps` with a part of 300, `full` and `rush`
 //! with 400. Only where the heap was just too small for that many page tables, and so got half of them, did fewer go in the last two.
 //!
@@ -29,7 +28,7 @@
 //!
 //! `work` is for the requests that can't be refused. The largest unit needs [`UNIT`] at once,
 //! and a batch for the file has a head of less than 64 KiB. All vCPUs may make one at the same time: a heap of
-//! 512 MiB has room for the largest on each of 12, and that of a monitor with 1 GiB on each of 32, and for the lists of a page's entries. Those
+//! 512 MiB has room for the largest on each of 12, and that of a monitor with 1 GiB on each of 32, whatever the border goes by, and for the lists of a page's entries. Those
 //! are made by one vCPU at a time, under the cache's lock, and no page has more than some 20,000 entries, so they take less than 1 MiB. If less than `work` is free,
 //! others lost more than their share is, and whoever is about to make a unit first has the units at hand given back, and then up to an eighth of the
 //! notes.
@@ -65,7 +64,12 @@ pub(crate) struct Shares {
 pub(crate) fn divide(heap: u64, end: u64, cpus: u64, ram: u64, part: u64) -> u64 {
     let all = end - heap;
     let least = (all / 2).min(64 * MIB);
-    let is_enough = |code: &u64| part * programs(*code) >= 1000 * notes(all - code, cpus, ram);
+    let has_work = |code| has_work_for_all(behind_tables(all - code, cpus, ram), cpus);
+    let is_enough = |code: &u64| {
+        let is_even = part * programs(*code) >= 1000 * notes(all - code, cpus, ram);
+        // One step more, and all vCPUs together could be out of memory.
+        is_even || has_work(*code) && !has_work(code + LARGE)
+    };
     let code = (least..all).step_by(LARGE as usize).find(is_enough);
     (end - code.unwrap_or(least)).next_multiple_of(LARGE)
 }
@@ -112,8 +116,23 @@ fn programs(code: u64) -> u64 {
 
 /// How much of a heap of so many bytes there is for what is kept about units.
 fn notes(heap: u64, cpus: u64, ram: u64) -> u64 {
+    Shares::of(behind_tables(heap, cpus, ram), cpus).notes
+}
+
+/// What a heap has left behind the page tables and the table of the ARM system's pages.
+fn behind_tables(heap: u64, cpus: u64, ram: u64) -> u64 {
     let page_tables = (FRAME * cpus) << page_tables(heap / FRAME, cpus);
-    Shares::of((heap - page_tables).saturating_sub(of_pages(ram)), cpus).notes
+    (heap - page_tables).saturating_sub(of_pages(ram))
+}
+
+/// The largest unit on each vCPU, and the lists of a page's entries.
+const fn work_of_all(cpus: u64) -> u64 {
+    cpus * UNIT + MIB
+}
+
+/// Whether so much behind the page tables has room for that.
+const fn has_work_for_all(rest: u64, cpus: u64) -> bool {
+    rest / 5 >= work_of_all(cpus)
 }
 
 /// What [`tables::make`](crate::tables::make) takes for each page of the ARM system's memory.
@@ -171,7 +190,7 @@ const fn lost(rest: u64) -> u64 {
 
 const MIB: u64 = 1 << 20;
 /// What is kept about programs' code, in thousandths of that, as long as a file knows nothing better; and the least and the most that it may say.
-const PART: u64 = 667;
+const PART: u64 = 580;
 const LEAST_PART: u64 = 400;
 const MOST_PART: u64 = 1200;
 /// The code is mapped with pages of so many bytes.
@@ -187,9 +206,8 @@ impl Shares {
     /// Of what the page tables have left.
     pub(crate) fn of(rest: u64, cpus: u64) -> Shares {
         let part = rest / 8;
-        // The largest unit on each, and the lists of a page's entries.
-        let of_all = cpus * UNIT + MIB;
-        let least = if rest / 5 >= of_all { of_all } else { UNIT };
+        let has_all = has_work_for_all(rest, cpus);
+        let least = if has_all { work_of_all(cpus) } else { UNIT };
         let work = part.min(32 * MIB).max(least);
         let lost = lost(rest);
         let kept = (2 * part).min(256 * MIB);
@@ -226,11 +244,12 @@ mod tests {
             // Whatever the last starts came to.
             (divide(0, 1024 * MIB, 8, 0, LEAST_PART) / MIB, 8),
             (divide(0, 1024 * MIB, 32, 0, PART) / MIB, 32),
+            (divide(0, 1024 * MIB, 32, 0, LEAST_PART) / MIB, 32),
         ] {
             let page_tables = (FRAME * cpus) << page_tables(heap * MIB / FRAME, cpus);
             let work = Shares::of(heap * MIB - page_tables, cpus).work;
             assert!(
-                work >= cpus * UNIT + MIB,
+                work >= work_of_all(cpus),
                 "{heap} MiB, {cpus} vCPUs: {work}"
             );
         }
@@ -252,7 +271,7 @@ mod tests {
     }
 
     #[test]
-    fn notes_have_two_thirds_of_the_room_of_programs_code() {
+    fn notes_have_their_part_of_the_room_of_programs_code() {
         for (all, cpus, ram) in [
             (4096, 8, 8192),
             // With as little as QEMU gives, and a table of 72 MiB for the pages of the guest.
@@ -270,16 +289,16 @@ mod tests {
             let (code, notes) = (all * MIB - start, notes(start - 7 * MIB, cpus, ram));
             let programs = programs(code);
             assert!(
-                (programs * 2 / 3).abs_diff(notes) <= 4 * MIB,
+                (programs * PART / 1000).abs_diff(notes) <= 4 * MIB,
                 "{programs} and {notes} of {all} MiB, {cpus} vCPUs"
             );
         }
     }
 
     #[test]
-    fn macos_has_half_for_code() {
+    fn macos_has_a_little_over_half_for_code() {
         let code = 4096 * MIB - divide(7 * MIB, 4096 * MIB, 8, 0, PART);
-        assert!(code.abs_diff(2046 * MIB) < 32 * MIB, "{} MiB", code / MIB);
+        assert!(code.abs_diff(2160 * MIB) < 32 * MIB, "{} MiB", code / MIB);
         let kernel = kernel(code);
         assert_eq!(kernel, KERNELS);
         let tables = [lookups(kernel), lookups_of_programs(code - kernel)];
@@ -347,11 +366,11 @@ mod tests {
     #[test]
     fn one_odd_start_moves_the_border_by_no_more_than_half_of_what_it_asks_for() {
         assert_eq!(part([].into_iter()), PART);
-        assert_eq!(part([1000].into_iter()), 833);
-        assert_eq!(part([1200, 600, 600, 600].into_iter()), 733);
+        assert_eq!(part([1000].into_iter()), 790);
+        assert_eq!(part([1200, 600, 600, 600].into_iter()), 716);
         // Whatever stands in the file, it is within the ends.
-        assert_eq!(part([1, 1, 1, 1].into_iter()), 453);
-        assert_eq!(part([u16::MAX; 4].into_iter()), 1093);
+        assert_eq!(part([1, 1, 1, 1].into_iter()), 436);
+        assert_eq!(part([u16::MAX; 4].into_iter()), 1076);
     }
 
     #[test]
