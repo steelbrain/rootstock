@@ -197,7 +197,7 @@ fn a_large_unit_throws_out_little_more_than_it_needs() {
     // And the log of every minute has it.
     let (room, tally) = (cache.room(), cache.tally());
     assert!((80..=100).contains(&room.code[0]), "{room:?}");
-    assert_eq!(room.gone, tally.gone_for_code + tally.gone_for_notes);
+    assert_eq!(room.gone, [tally.gone_for_notes, tally.gone_for_code]);
 }
 
 // Only there is a clock.

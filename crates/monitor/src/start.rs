@@ -12,7 +12,7 @@ use crate::layout::{GIB, LARGE, Layout, PAGE, RAM_END};
 use crate::paging::{self, CONSTANTS, DATA, TEXT, map};
 use crate::{
     aes, apart, apic, code, counts, guest, heap, host, layout, log, own, patience, percpu, shares,
-    traps, vcpus, waits, x86,
+    store, traps, vcpus, waits, x86,
 };
 use abi::Boot;
 use core::arch::global_asm;
@@ -145,6 +145,8 @@ static ENTRY: AtomicU64 = AtomicU64::new(0);
 /// Tables that hold the monitor's slot and nothing else, for good.
 static BARE: AtomicU64 = AtomicU64::new(0);
 static BOOT: AtomicU64 = AtomicU64::new(0);
+/// Where the memory for code begins, if that was for us to say, else 0.
+static BORDER: AtomicU64 = AtomicU64::new(0);
 static ONLINE: AtomicU32 = AtomicU32::new(0);
 
 /// Where the image is now, by the address of its first byte.
@@ -168,6 +170,13 @@ pub(crate) fn text() -> &'static [u8] {
 /// The top-level table with nothing but the monitor's slot, by its physical address.
 pub(crate) fn bare() -> u64 {
     BARE.load(Relaxed)
+}
+
+/// How many bytes the heap got and how many the code, if that was for us to say.
+pub(crate) fn divided() -> Option<[u64; 2]> {
+    let border = BORDER.load(Relaxed);
+    let Boot { heap, cache, .. } = boot();
+    (border != 0).then(|| [border - heap.at, cache.at + cache.len - border])
 }
 
 /// The boot block.
@@ -199,15 +208,20 @@ unsafe extern "C" fn first(at: *mut Boot) -> Crossing {
     check(boot);
     apic::choose(boot);
     let mut boot = *boot;
+    // SAFETY: the heap is ours by `abi`, and nobody uses it yet.
+    let ends = unsafe { store::ends(&boot) };
     let (heap, cache) = (&mut boot.heap, &mut boot.cache);
     let end = cache.at + cache.len;
     if heap.at + heap.len == cache.at {
-        cache.at = shares::divide(heap.at, end, boot.cpus.into(), boot.ram.len);
+        let (all, cpus, ram) = (end - heap.at, boot.cpus.into(), boot.ram.len);
+        let part = shares::part(ends.of(shares::size(all, cpus, ram)));
+        cache.at = shares::divide(heap.at, end, cpus, ram, part);
         (heap.len, cache.len) = (cache.at - heap.at, end - cache.at);
+        BORDER.store(cache.at, Relaxed);
     }
     let boot = &boot;
-    // SAFETY: the heap is ours by `abi`, below 4 GiB, and so reachable now.
-    unsafe { heap::init(boot.heap) };
+    // SAFETY: the heap is ours by `abi`, below 4 GiB, and so reachable now, and nobody else has what is behind the places.
+    unsafe { heap::init(store::behind_places(boot.heap)) };
     let layout = Layout::choose(boot.is_wide());
     let tables = match tables(boot, at as u64, &layout) {
         Ok(root) => root,

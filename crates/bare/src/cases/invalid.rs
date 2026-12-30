@@ -194,4 +194,51 @@ extern "C" fn main() {
         0,
         four(NAN)
     );
+    // Denormal numbers are zero, as libraries for pictures, sound and neural networks set it.
+    set!("s3_3_c4_c4_0", 1 << 24);
+    part!("a root, FZ", "fsqrt d0, d1", FOUR_D, 0, 0x4000 << 48);
+    part!(
+        "four products, one of a NaN, FZ",
+        "fmul v0.4s, v1.4s, v2.4s",
+        four(FOUR) & !0xffff_ffff | NAN,
+        four(ONE),
+        four(FOUR) & !0xffff_ffff | NAN
+    );
+    part!(
+        "are four NaNs more than one, FZ",
+        "fcmgt v0.4s, v1.4s, v2.4s",
+        four(NAN),
+        four(ONE),
+        0
+    );
+    part!(
+        "the larger of a NaN and one, FZ",
+        "fmax d0, d1, d2",
+        NAN_D,
+        ONE_D,
+        NAN_D
+    );
+    part!(
+        "four sums of products with a NaN, FZ",
+        "fmla v0.4s, v1.4s, v2.4s",
+        four(NAN),
+        four(ONE),
+        four(NAN)
+    );
+    // And only one NaN comes out.
+    set!("s3_3_c4_c4_0", 1 << 25);
+    part!(
+        "a sum with a NaN, DN",
+        "fadd d0, d1, d2",
+        NAN_D | 1 << 63 | 1,
+        ONE_D,
+        NAN_D
+    );
+    part!(
+        "four integers of NaNs, DN",
+        "fcvtzs v0.4s, v1.4s",
+        four(NAN),
+        0,
+        0
+    );
 }

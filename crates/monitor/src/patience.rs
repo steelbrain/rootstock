@@ -120,6 +120,11 @@ pub(crate) fn is_asleep(cpu: usize) -> bool {
     ALL[cpu].asleep.load(Relaxed)
 }
 
+/// Whether a vCPU has something to do but no CPU, as far as KVM tells.
+pub(crate) fn is_put_off(cpu: u32) -> bool {
+    ALL[cpu as usize].is_put_off()
+}
+
 /// Has KVM mark this vCPU whenever it could run but has no CPU, and let it sleep at once when it halts: [`rest()`] has waited by then.
 pub(crate) fn init() {
     const STEAL_TIME: u32 = 1 << 5;
@@ -139,6 +144,7 @@ pub(crate) fn init() {
     if x86::kvm_features() & STEAL_TIME == 0 {
         return;
     }
+    IS_TOLD.store(true, Relaxed);
     let at = physical(&raw const own().kvm);
     // SAFETY: the feature is there. The memory is a static of the image, laid out as KVM wants it, and nothing else ever
     // is there, as the monitor stays for as long as the vCPU does.
@@ -154,6 +160,14 @@ pub(crate) fn init() {
         // SAFETY: the feature is there, and 0 only has KVM let a vCPU sleep at once.
         unsafe { wrmsr(MSR_POLL_CONTROL, 0) };
     }
+}
+
+/// The host tells which vCPUs have no CPU.
+static IS_TOLD: AtomicBool = AtomicBool::new(false);
+
+/// Whether vCPUs find out by themselves how late [kicks](crate::kicks) are. The tests with `checks` have it always, as their hosts tell.
+pub(crate) fn measures_kicks() -> bool {
+    cfg!(feature = "checks") || !IS_TOLD.load(Relaxed)
 }
 
 fn own() -> &'static Seen {
@@ -502,7 +516,13 @@ pub(crate) fn is_crowded() -> bool {
 }
 
 /// Waits until `look` has found something: [`rest::rest`]. `spare` does a little of what can wait, and says whether there was any.
-pub(crate) fn rest<T>(
+pub(crate) fn rest<T>(look: impl FnMut() -> Result<T, u64>, spare: impl FnMut() -> bool) -> T {
+    rest_behind(0, look, spare)
+}
+
+/// The same behind a watch of at least so many cycles.
+pub(crate) fn rest_behind<T>(
+    least: u64,
     mut look: impl FnMut() -> Result<T, u64>,
     mut spare: impl FnMut() -> bool,
 ) -> T {
@@ -523,7 +543,7 @@ pub(crate) fn rest<T>(
         without_work(|| worked = hearing::within(hearing::What::Spare, idle::go_on));
         worked
     };
-    let found = minute::resting(|| rest::rest(&Own, &own().word, look, spare));
+    let found = minute::resting(|| rest::rest(&Own, (&own().word, least), look, spare));
     hot::go_on();
     found
 }

@@ -8,6 +8,21 @@ QEMU, must have the same one.
 
 ## Unreleased
 
+### Fixed
+
+- A lock-free list, or another pair of exclusive instructions with something in between, waits no longer for a slow device. While one virtual processor read or wrote a device's
+  register, such a pair of any other failed again and again until the device had answered: over 6 million times in 3 s in our test. All betas before this one had that.
+- On a host that is a virtual machine itself, a program could stand for good at a lock or a list that it takes something from with a pair of exclusives. It has to be alone for
+  that for a moment, and gave the other virtual processors 50 us to stop, at each try. Where they always take longer, the next try now waits for twice as long. It was seen on one of GitHub's
+  machines (EPYC 9V45), in a test.
+- Under Windows macOS could stand still for minutes while other programs used all of the PC's CPUs: its virtual processors slept in a row for one lock of the
+  kernel's, and each was given a CPU only some 3 ms after it was woken. While wakes are that late, one that waits for a lock stays awake for a while first.
+
+### Faster
+
+- How much of its memory the monitor gives to translated code, and how much to what it keeps about that, goes by the last four starts with the same translation file in
+  which either ran full, on a machine of the same size. In three cases of ours that need more room than there is, a fifth less code had to go in the fifth such start.
+
 ## 0.1.0-beta.6 - 2026-12-30
 
 Monitor ABI 8, as in 0.1.0-beta.5.1. A machine that was suspended under beta.3 or a later one can go on with this one. But reims-vgpu's `reims-ctl` resumes it with the
@@ -88,6 +103,8 @@ with macOS 27.3: a machine that was suspended under beta.5.1 goes on.
 - Code that meets a NaN again and again in a comparison, a maximum or minimum, or a sum of products no longer stops the virtual processor for each.
 - Estimates of a reciprocal or of a root (FRECPE and FRSQRTE of single numbers) are quick for zeros and infinities too, as code meets them that makes
   vectors one long. Before, one such number among four took some 0.2 us.
+- Code that calculates what has no answer again and again, such as zero times infinity or zero by zero, no longer stops the virtual processor for each, which took
+  0.6 to 0.8 us. After 100 at one place the translated code does it by itself. Ray tracers do so where they look whether a ray that runs along an axis meets a box.
   After 100 at one place each takes 0.5 to 4.5 ns (AMD EPYC 9V74). In JavaScript a comparison with `undefined` is one with a NaN.
 - Programs that shift vectors by a register, with rounding and without an overflow (SQSHL, UQSHL, SQRSHL and UQRSHL of 16 and 32 bits), as neural networks with small integers and
   some code for pictures do: a loop that scales sums to bytes took 4,061 ms on an Intel Core i9-13900H and takes 76; built for that CPU it takes 24

@@ -117,6 +117,7 @@ mod on {
     use regret::locks::{Longest, Place, Waited};
 
     use super::{APART, Stretch, Utc, Waiter};
+    use crate::kicks::Sum;
     use crate::percpu::me;
     use crate::{alone, hearing, host, log, own, patience, start, x86};
 
@@ -254,12 +255,25 @@ mod on {
         if let Some(cache) = host::cache_if_there() {
             tell_of_room(cache, us, now);
         }
+        let [watched, slept] = host::HANDED.each_ref().map(Sum::take);
+        if watched[0] + slept[0] != 0 {
+            log::log!(
+                "monitor: in the same time: a lock of the ARM system's was given on to {} vCPUs that watched for it, {} us from the kick on average and {} at the longest; and to {} that slept, {} us and {}",
+                watched[0],
+                us(watched[1]),
+                us(watched[2]),
+                slept[0],
+                us(slept[1]),
+                us(slept[2])
+            );
+        }
         // Programs hardly have what this is for. One that had it at every turn made a whole machine five times as slow, and no line said so.
-        let [times, kept] = alone::taken();
+        let [times, kept, longest] = alone::taken();
         if times != 0 {
             log::log!(
-                "monitor: in the same time: a vCPU was alone for a pair of exclusives {times} times, which kept all others out for {} us",
-                us(kept)
+                "monitor: in the same time: a vCPU was alone for a pair of exclusives {times} times, which kept all others out for {} us, {} at the longest",
+                us(kept),
+                us(longest)
             );
         }
     }
@@ -267,11 +281,14 @@ mod on {
     /// The same of the store for translated code. If it is full a vCPU has to make room before it can go on.
     fn tell_of_room(cache: &Cache, us: impl Fn(u64) -> u64, now: Option<(u64, u64)>) {
         static GONE: AtomicU64 = AtomicU64::new(0);
+        let room = cache.room();
+        host::note_ends(&room);
         let RoomLeft {
             code: [programs, kernel],
             notes,
             gone,
-        } = cache.room();
+        } = room;
+        let gone = gone[0] + gone[1];
         let went = gone - GONE.swap(gone, Relaxed);
         let [(code, at), (room, until)] = [Took::Code, Took::Room].map(|what| cache.longest(what));
         log::log!(

@@ -157,7 +157,7 @@ impl Emitter<'_> {
             self.widen_brains(upper, w, vn);
         }
         self.asm.vector(VFMADD231PS, t, u, w);
-        self.check_lanes(shape, t, true);
+        self.check_or_leave_lanes(shape, t, true);
         self.vector_write(vd, t);
     }
 

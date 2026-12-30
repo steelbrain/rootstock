@@ -11,6 +11,7 @@ use super::pages::{
 };
 use super::programs::{Bench, WELL, load, own, shared};
 use super::{meet, rounds};
+use crate::percpu::taken;
 use crate::vcpus::El;
 use crate::{apic, log, patience, start, x86};
 
@@ -576,6 +577,13 @@ fn comes_and_goes(t: &Test, b: &mut Bench) {
         apic::send_others(abi::VECTOR);
         apic::send(0, abi::VECTOR);
     };
+    // An interrupt that comes later than it is wanted would have the program walk ARM's tables again, in the middle of what is looked at here.
+    let heard = taken(abi::VECTOR);
+    let hears = |times: u64| {
+        while taken(abi::VECTOR) - heard < times {
+            x86::interrupts_for_a_moment();
+        }
+    };
     let mut entry = 0;
     let open = form.value(page, form.page, USER | NOT_GLOBAL | DEVICE);
     meet();
@@ -599,6 +607,7 @@ fn comes_and_goes(t: &Test, b: &mut Bench) {
     if first {
         tell([page, 64 << 10]);
     }
+    hears(1);
     meet();
     if !first {
         let sleeps = b.number % 2 == 1;
@@ -611,7 +620,7 @@ fn comes_and_goes(t: &Test, b: &mut Bench) {
         let pc = t.program(b, 0, &program);
         assert_eq!(b.start(pc, &[(1, 1), (10, own)]), Stopped::Left);
         assert_eq!(b.vcpu.cpu.pc, pc + 4);
-        return;
+        return hears(2);
     }
     let come_by = |more: u64| {
         for (cpu, word) in (1..).zip(words()) {
@@ -642,5 +651,6 @@ fn comes_and_goes(t: &Test, b: &mut Bench) {
     tell([0; 2]);
     THERE.store(0, SeqCst);
     IS_EARLY.store(false, SeqCst);
+    hears(2);
     assert!(!allowed(t, b, ldr(2, 0, 8), own));
 }
