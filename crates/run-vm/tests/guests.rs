@@ -1336,11 +1336,21 @@ mod tests {
     /// Whether a monitor that looks, by `cargo xtask vm --checks`, has found nothing wrong. A guest may go on all the same where one has, and
     /// what a test that passes has said is shown nowhere but with `--success-output=immediate`: then this says how much was compared.
     fn is_right(outcome: &Outcome) -> bool {
-        // The last four are parts of units that nobody could compare. Those of an earlier start may lie elsewhere, as an idle vCPU makes units
+        // Four from `lay` on are parts of units that nobody could compare. Those of an earlier start may lie elsewhere, as an idle vCPU makes units
         // anew by which ways branches went, and that nobody knows any more: where other kernels have filled the file, that can be a
         // quarter of all. A fault that moves instructions isn't seen in these.
-        const WHAT: [&str; 9] = [
-            "pages,", "returns,", "spaces", "units,", "parts", "lay", "may", "might", "could",
+        const WHAT: [&str; 11] = [
+            "pages,",
+            "returns,",
+            "spaces",
+            "units,",
+            "parts",
+            "lay",
+            "may",
+            "might",
+            "could",
+            "entries",
+            "unchecked,",
         ];
         let mut compared = BTreeMap::new();
         for line in outcome.log.lines() {
@@ -1366,9 +1376,11 @@ mod tests {
                 said,
                 unknown,
                 forgotten,
+                entries,
+                unchecked,
             ] = core::array::from_fn(|n| compared.values().map(|all| all[n]).sum::<u64>());
             println!(
-                "compared at least {pages} pages, {returns} returns, {spaces} spaces, {units} units; {parts} parts of units made again; not compared of these: {elsewhere} lay elsewhere, {said} by what memory says now, {unknown} by what an earlier start knew, {forgotten} by what this one has forgotten"
+                "compared at least {pages} pages, {returns} returns, {spaces} spaces, {units} units; {parts} parts of units made again; not compared of these: {elsewhere} lay elsewhere, {said} by what memory says now, {unknown} by what an earlier start knew, {forgotten} by what this one has forgotten; {unchecked} of {entries} entries went without, as the check before had taken long"
             );
             // Up to 85 of 26,231 on 28 December 2026, and 2,165 of 13,231 with another byte in each unit from the file.
             if unknown > 50 && 20 * unknown > parts {
@@ -3071,6 +3083,8 @@ mod tests {
             let mut machine = start(&monitor, &guest, &initramfs, " guest.shell");
             machine.cpu_numbers = numbers;
             as_macos_has_it(&mut machine);
+            // Each takes some 2 s. One once ran until the whole test was ended, and nobody knew which, nor what its vCPUs did.
+            machine.limit = Duration::from_secs(60);
             let (mut ran, mut sent) = (None, None);
             let outcome = machine
                 .listen(|line, control| {
@@ -3098,9 +3112,11 @@ mod tests {
             }
             assert!(
                 is_well(&outcome),
-                "{name}\n{}\n{}",
+                "{name}: {:?}\n{}\n{}\n{}",
+                outcome.end,
                 outcome.console,
-                outcome.log
+                outcome.log,
+                outcome.cpus
             );
             // The kernel says for how many it has made room: no more than it was built for.
             let room = outcome.console.split_once(", CPUs=");

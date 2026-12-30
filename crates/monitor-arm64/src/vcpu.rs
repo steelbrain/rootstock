@@ -44,7 +44,7 @@ const ZVA: SysOp = SysOp::new(3, 7, 4, 1);
 /// ARM's code for an external abort: nothing answers at the physical address.
 const NOTHING_THERE: u8 = 0b01_0000;
 
-/// Odd while the vCPU of this number runs guest code or is on its way out of a stub.
+/// Odd while the vCPU of this number runs guest code, or is in a stub or on its way out of one.
 static INSIDE: [AtomicU64; CPUS] = [const { AtomicU64::new(0) }; CPUS];
 
 /// Waits until each vCPU has been out of guest code, and out of its stubs, at least for a moment. The caller is in
@@ -183,14 +183,19 @@ impl Runner {
                 self.prepare();
             }
             let inside = &INSIDE[self.system.number];
-            inside.fetch_add(1, AcqRel);
-            // Whoever has cleared a table and then finds this vCPU outside may count on it.
-            fence(SeqCst);
+            if !in_stub {
+                inside.fetch_add(1, AcqRel);
+                // Whoever has cleared a table and then finds this vCPU outside may count on it.
+                fence(SeqCst);
+            }
             // SAFETY: `prepare` has made the CPU the guest's.
             let stop = unsafe { way::enter(&mut self.vcpu) };
             let left = self.leave_stub(stop);
             in_stub = left == Left::Inside;
-            inside.fetch_add(1, AcqRel);
+            // One that goes on in its stub has not left it, and whoever waits for that may give the stub away.
+            if !in_stub {
+                inside.fetch_add(1, AcqRel);
+            }
             match stop {
                 _ if matches!(left, Left::Inside | Left::Ready) => {}
                 Stop::Interrupt => self.system.attend(&mut self.vcpu),

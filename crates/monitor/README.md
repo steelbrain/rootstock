@@ -38,11 +38,12 @@ table with what they are to be. It makes each new unit twice, and units that are
 file has brought is compared too. The feature `checks` does the same with any other guest, and says in lines with `checks:`
 what is wrong and how much it has compared. Every third large piece of memory is one [whose frames don't lie together](src/joined.rs) then,
 and every one over 32 KiB, which is seldom needed otherwise: once the monitor has started, the heap loses all larger blocks. One in 64 of the
-requests for which a `dsb` waits is sent [20 to 50 us late](src/checks/held_back.rs), so that one that doesn't wait is seen. What it can't see is
-said in [`checks.rs`](src/checks.rs).
+requests for which a `dsb` waits is sent [20 to 50 us late](src/checks/held_back.rs), so that one that doesn't wait is seen. A vCPU that
+[comes back to the same fault for ever](src/tried.rs) ends the machine. What it can't see is said in [`checks.rs`](src/checks.rs).
 
 It looks at every fourth entry to EL0 and every sixteenth to EL1, so what is wrong for a few milliseconds may pass unseen, and a
-run without a line says less than it seems. `cargo xtask vm --checks the_checks_tell` shows that they find what they are there
+run without a line says less than it seems. In a machine with more than 16 vCPUs one whose check took over a millisecond, as they all wait for each other
+on a host with few CPUs, goes without for as long. The lines say how many entries went unchecked. `cargo xtask vm --checks the_checks_tell` shows that they find what they are there
 for: in its machines some `TLBI`s and `IC`s take effect 40 ms late, and every entry is looked at meanwhile. See [`plant.rs`](src/plant.rs).
 
 To see where the time goes, `cargo xtask vm --counts --no-capture linux_runs` starts Linux on a monitor with the

@@ -594,6 +594,9 @@ mod on_kvm {
         machine.small_own_pages = place.small_code;
         machine.store = place.store.map(|(store, _)| store.to_owned());
         machine.forgets = place.forgotten.then_some(Duration::from_millis(50));
+        // It asks what a disk costs, and a real one takes another time each time.
+        let asks_a_disk = case.name == "sparse" && place.store.is_some();
+        machine.disk_takes = asks_a_disk.then_some(Duration::from_micros(100));
         machine.ram = Span {
             at: RAM,
             len: FAR + FAR_LEN - RAM,

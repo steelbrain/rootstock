@@ -114,15 +114,17 @@ mod on {
     };
 
     use cache::{Cache, RoomLeft, Took};
-    use regret::locks::{Longest, Place, Waited};
+    use regret::locks::{Holders, Longest, Place, Waited};
 
     use super::{APART, Stretch, Utc, Waiter};
+    use crate::kicks::Sum;
     use crate::percpu::me;
     use crate::{alone, hearing, host, log, own, patience, start, x86};
 
     /// Cycles that they waited since the last telling, all together; the longest wait, and the longest stretch.
     static ALL: AtomicU64 = AtomicU64::new(0);
     static WAIT: Longest = Longest::new();
+    static FOR: Holders = Holders::new();
     static STOOD: Longest = Longest::new();
 
     /// When to look again; whether somebody does; and the [`Stretch`], word by word, which is his meanwhile.
@@ -150,6 +152,7 @@ mod on {
         let cycles = wait.until.saturating_sub(wait.since);
         ALL.fetch_add(cycles, Relaxed);
         WAIT.note(cycles, wait.holder, wait.until);
+        FOR.note(wait.holder, cycles);
     }
 
     /// Whether any vCPU is in ARM code now, and for how long none has been. For one that waits, at some of its turns.
@@ -235,6 +238,20 @@ mod on {
         }
     }
 
+    /// What was waited for the most since the last telling.
+    struct Most;
+
+    impl Display for Most {
+        fn fmt(&self, to: &mut Formatter<'_>) -> core::fmt::Result {
+            for (n, sum) in FOR.take::<5>().enumerate() {
+                let between = if n == 0 { "; the most for " } else { ", " };
+                let (at, ms) = (Where(sum.holder), hearing::milliseconds(sum.cycles));
+                write!(to, "{between}{at} {ms} ms in {}", sum.times)?;
+            }
+            Ok(())
+        }
+    }
+
     /// Says it in one line, and begins anew.
     pub(crate) fn tell() {
         let all = ALL.swap(0, Relaxed);
@@ -242,7 +259,7 @@ mod on {
         let us = |cycles: u64| cycles / (start::boot().tsc_hz / 1_000_000).max(1);
         let now = x86::time_of_day();
         log::log!(
-            "monitor: from the last of these lines until {} ms after the start: vCPUs with something to do waited for the monitor's own locks for {} ms in all, {} us at the longest, for {}, until {}; the longest that none ran ARM code though one waited to was {} us, until {}",
+            "monitor: from the last of these lines until {} ms after the start: vCPUs with something to do waited for the monitor's own locks for {} ms in all, {} us at the longest, for {}, until {}; the longest that none ran ARM code though one waited to was {} us, until {}{Most}",
             hearing::since_start(),
             hearing::milliseconds(all),
             us(wait),
@@ -253,6 +270,18 @@ mod on {
         );
         if let Some(cache) = host::cache_if_there() {
             tell_of_room(cache, us, now);
+        }
+        let [watched, slept] = host::HANDED.each_ref().map(Sum::take);
+        if watched[0] + slept[0] != 0 {
+            log::log!(
+                "monitor: in the same time: a lock of the ARM system's was given on to {} vCPUs that watched for it, {} us from the kick on average and {} at the longest; and to {} that slept, {} us and {}",
+                watched[0],
+                us(watched[1]),
+                us(watched[2]),
+                slept[0],
+                us(slept[1]),
+                us(slept[2])
+            );
         }
         // Programs hardly have what this is for. One that had it at every turn made a whole machine five times as slow, and no line said so.
         let [times, kept, longest] = alone::taken();
@@ -268,18 +297,21 @@ mod on {
     /// The same of the store for translated code. If it is full a vCPU has to make room before it can go on.
     fn tell_of_room(cache: &Cache, us: impl Fn(u64) -> u64, now: Option<(u64, u64)>) {
         static GONE: AtomicU64 = AtomicU64::new(0);
+        static BACK: AtomicU64 = AtomicU64::new(0);
         let room = cache.room();
         host::note_ends(&room);
         let RoomLeft {
             code: [programs, kernel],
             notes,
             gone,
+            back,
         } = room;
         let gone = gone[0] + gone[1];
         let went = gone - GONE.swap(gone, Relaxed);
+        let back = back - BACK.swap(back, Relaxed);
         let [(code, at), (room, until)] = [Took::Code, Took::Room].map(|what| cache.longest(what));
         log::log!(
-            "monitor: in the same time: {went} units went to make room; the room for programs' code is {programs} % full, that for the kernel's {kernel} % and that for notes {notes} %; the longest that a vCPU heard nothing as it got new code was {} us, until {}, and as it made room for some {} us, until {}",
+            "monitor: in the same time: {went} units went to make room; the room for programs' code is {programs} % full, that for the kernel's {kernel} % and that for notes {notes} %; {back} units came back that had gone so; the longest that a vCPU heard nothing as it got new code was {} us, until {}, and as it made room for some {} us, until {}",
             us(code),
             When { at, now },
             us(room),

@@ -1,0 +1,46 @@
+{
+ "name": "Try",
+ "on": {
+  "push": {
+   "branches": [
+    "public/try/**"
+   ]
+  }
+ },
+ "permissions": {
+  "contents": "read"
+ },
+ "env": {
+  "CARGO_TERM_COLOR": "never"
+ },
+ "jobs": {
+  "try": {
+   "runs-on": "ubuntu-26.04",
+   "timeout-minutes": 52,
+   "steps": [
+    {
+     "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+     "with": {
+      "persist-credentials": false
+     }
+    },
+    {
+     "run": "rustup toolchain install"
+    },
+    {
+     "uses": "taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a",
+     "with": {
+      "tool": "cargo-nextest@0.9.151"
+     }
+    },
+    {
+     "shell": "bash",
+     "env": {
+      "RUN": "bash -c 'd=$HOME/rootstock/lint; mkdir -p \"$d\"; from=$PWD; s=\nfor n in 1 2 3 4 5 6 7 8; do l=$d/$n.lock; [ -z \"$(find \"$l\" -maxdepth 0 -mmin +25 2>/dev/null)\" ] || rmdir \"$l\" 2>/dev/null; if mkdir \"$l\" 2>/dev/null; then s=$n; break; fi; done\nif [ -n \"$s\" ]; then\n  trap \"rmdir \\\"$l\\\"\" EXIT; w=$d/$s; [ -d \"$w/.git\" ] || { git init -q \"$w\"; git -C \"$w\" config core.autocrlf false; git -C \"$w\" config core.filemode false; }\n  # Only Windows has no execute bits. A folder made before 09:20 on 27 December said so everywhere, and scripts/rustc-wrapper could not run.\n  [ \"${OS:-}\" = Windows_NT ] || git -C \"$w\" config core.filemode true\n  export GIT_INDEX_FILE=$w/.git/from; git --git-dir=\"$w/.git\" --work-tree=\"$from\" add -A . && t=$(git --git-dir=\"$w/.git\" write-tree); unset GIT_INDEX_FILE\n  c=$(git -C \"$w\" -c user.name=lint -c user.email=lint commit-tree \"$t\" -m lint) && git -C \"$w\" checkout -q -f --detach \"$c\" && cd \"$w\" && echo \"lint: folder $s\" >&2\nfi\nr=0; \"$@\" || r=$?; exit $r' slot bash -c 'r=0; more=$1; shift; one() { local at=$SECONDS name=$1; shift; \"$@\" || { r=1; echo \"lint: $name failed\"; }; echo \"lint: $name, $((SECONDS - at)) s\"; }; one bounds cargo test -q -p regret audit; [ $r = 0 ] || exit 1; for t in x86_64-unknown-linux-gnu aarch64-unknown-linux-musl aarch64-apple-darwin; do one $t cargo clippy \"$@\" --all-targets --target $t -- -D warnings; [ $r = 0 ] || exit 1; done; for s in $more; do case $s in monitor) one $s cargo clippy -p monitor --target x86_64-unknown-none -- -D warnings ;; selftest) f=selftest,counts; for w in better work; do ! grep -q \"^$w = \" crates/monitor/Cargo.toml || f=$f,$w; done; one $s cargo clippy -p monitor --features $f --target x86_64-unknown-none -- -D warnings ;; monitor-arm64) one $s cargo clippy -p monitor-arm64 --target aarch64-unknown-none-softfloat -- -D warnings ;; disk) one $s cargo clippy -p disk --target x86_64-unknown-none -- -D warnings ;; count) f=speed/count,xlate/count; ! grep -q \"^work = \" crates/xlate/Cargo.toml || f=$f,xlate/work; one $s cargo clippy --all-targets -p speed -p xlate --features $f --target x86_64-unknown-linux-gnu -- -D warnings ;; windows) one $s cargo check -q --locked --tests --examples -p a64 -p unit -p abi -p state -p el1 -p gic -p mmu -p cache -p litmus -p runtime -p monitor ;; bare) one \"tests of bare\" cargo test -q --locked -p bare ;; cache) one \"tests of cache with checks\" cargo check -q --locked --tests -p cache --features cache/checks --target x86_64-unknown-linux-gnu ;; esac; done; case \" $more :$*\" in *\" selftest \"*:*) ;; *:*--workspace*|*:*monitor*) cargo clippy -p monitor --features selftest,counts,checks --target x86_64-unknown-none -- -D warnings || r=1 ;; esac; case \"$*\" in *--workspace*|*bare*) cargo clippy -p bare --target aarch64-unknown-none-softfloat -- -D warnings || r=1 ;; esac; RUSTDOCFLAGS=-Dwarnings cargo doc \"$@\" --no-deps --document-private-items --target x86_64-unknown-linux-gnu || r=1; ! grep -q \"\\\"--own\\\"\" xtask/src/main.rs || cargo run -q -p xtask -- check --own || r=1; [ $r = 0 ] && echo \"lint: clean\"; exit $r' lint 'monitor selftest monitor-arm64 count windows bare cache' --workspace"
+     },
+     "run": "echo \"FAR BEGINS\"; r=0; timeout 40m bash -c \"$RUN\" 2>&1 || r=$?; echo; echo \"FAR ENDS $r on $(sed -n \"s/^model name.*: //p;T;q\" /proc/cpuinfo)\"; exit $r"
+    }
+   ]
+  }
+ }
+}

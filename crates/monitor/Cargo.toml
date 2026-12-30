@@ -47,6 +47,8 @@ xlate.workspace = true
 a64.workspace = true
 by-hand.workspace = true
 cache = { workspace = true, features = ["checks", "orders"] }
+el1.workspace = true
+gic.workspace = true
 image.workspace = true
 mmu.workspace = true
 regret.workspace = true
