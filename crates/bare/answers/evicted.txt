@@ -1,0 +1,4 @@
+tables alone in 2 MiB: 0 of 168 turns went wrong
+# 11491619 ns a turn, 164 of them to fill the hole
+tables among others: 0 of 336 turns went wrong
+# 18507057 ns a turn, 193 of them to fill the hole

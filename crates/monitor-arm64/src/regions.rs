@@ -422,9 +422,10 @@ impl Regions {
         its.map(|one| (one.at, one.len))
     }
 
-    /// The region that `va` is in, and the use that `owner` makes of it.
+    /// The region that `va` is in, and the use that `owner` makes of it. One that is only asked for is none yet: the system may
+    /// have code there by now, and other address spaces stubs.
     fn around(&self, owner: Owner, va: u64) -> Option<(&Region, &Use)> {
-        let mut uses = self.uses.iter();
+        let mut uses = self.uses.iter().filter(|one| one.state != State::Asked);
         let one = uses.find(|one| one.owner == owner && va.wrapping_sub(one.at) < one.len)?;
         let region = self.all.iter().find(|region| region.at == one.at)?;
         Some((region, one))
@@ -464,8 +465,11 @@ impl Regions {
     }
 
     /// Lets nobody in any more, and gives the numbers of these uses, of which others may have closed some. Afterwards, without
-    /// the lock, [`left`] makes sure that all are out.
+    /// the lock, [`left`] makes sure that all are out. A use that is only asked for ends at once: nobody was let in, and closed
+    /// it would look as if somebody had been.
     fn close(&mut self, which: impl Fn(&Use) -> bool) -> Vec<u64> {
+        self.uses
+            .retain(|one| one.state != State::Asked || !which(one));
         let which = self.uses.iter_mut().filter(|one| which(one));
         which
             .map(|one| {

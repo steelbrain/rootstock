@@ -39,6 +39,7 @@ them. They say whether a machine treats exceptions, system registers, page table
 | `keys` | A kernel that signs its returns, its pointers and the registers it saves with keys of its own, and seven programs with other keys that sign theirs, on 4 vCPUs: a timer interrupts the programs, and any vCPU goes on with one. A key that isn't changed at an entry or exit ends a program on a CPU that checks |
 | `pieces` | 17,200 functions in 500 MiB of code that lies as macOS's shared library cache does: pieces of 125 MiB, at no multiple of 32 KiB, with 1.1 to 4 MiB between two of them. A machine that puts code of its own within a branch's reach has only these gaps for it. It says how long a call takes, and that with much room between the pieces |
 | `gaps` | 2,640 pages of code full of an instruction that not every CPU has, on 4 vCPUs, with nothing mapped near them. A machine that puts code of its own there runs out of room, and starts anew while others run that code. Then one vCPU writes to page table entries that say that nothing is there, as 3 run code near it |
+| `evicted` | A program maps something at one place near its code after another, 7 in turn, as 3 other vCPUs run that code, which is full of instructions that not every CPU has. A machine that puts code of its own there has to leave at once. Then each of the 4 vCPUs looks whether it reads and runs what is mapped there now, and whether the code still counts right |
 | `wide` | A kernel and four programs, by turns on 4 vCPUs, of whom each comes to 10,000 pages that lie 2 MiB apart. A machine that makes page tables for its CPU from these needs one for each page, so each of the five wants more than all that there is room for |
 | `straddle-16k`, `straddle-4k` | Loads and stores of every form over the ends of pages, which go and come back in another frame while a block runs, against a model |
 
@@ -50,7 +51,7 @@ there with a program's number in `x0`. The program writes lines to the serial po
 `BARE_ONLY=NAME cargo xtask vm bare_programs_see` runs one of them. `cargo xtask vm --checks bare_programs_see` has the monitor
 compare what vCPUs may enter with ARM's tables meanwhile: see the monitor's [`checks.rs`](../monitor/src/checks.rs).
 
-Those of `order`, `remap`, `overtaken`, `recode`, `regions`, `hot`, `endings`, `straddle`, `wakes`, `handoff`, `messages`, `keys`, `gaps` and `threads` look for races between vCPUs, and a short run may miss one. `BARE_EFFORT=10 cargo xtask vm
+Those of `order`, `remap`, `overtaken`, `recode`, `regions`, `hot`, `endings`, `straddle`, `wakes`, `handoff`, `messages`, `keys`, `gaps`, `evicted` and `threads` look for races between vCPUs, and a short run may miss one. `BARE_EFFORT=10 cargo xtask vm
 bare_programs_see --profile long` has them do ten times as much. `BARE_CPUS=8` gives the first four 8 vCPUs in place of
 4: two sets of 4 run each litmus test side by side, and in the others 7 use what the first one changes, or all 8 share
 the tables. `BARE_CPUS=3` gives them 3, all but `order`, whose tests need 4, for a machine with 3 CPUs to spare: a race needs vCPUs that run at the same time.
