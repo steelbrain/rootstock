@@ -17,7 +17,9 @@ struct Slips {
     all: &'static [(&'static str, &'static str, &'static str)],
 }
 
-const SLIPS: [Slips; 8] = [PAIRS, ZEROS, LANES, SHORT, NANS, MARKS, WAYS, NUMBERS];
+const SLIPS: [Slips; 9] = [
+    PAIRS, ZEROS, LANES, SHORT, NANS, MARKS, WAYS, NUMBERS, SENDER,
+];
 
 /// Which store-exclusives go by the value.
 const PAIRS: Slips = Slips {
@@ -307,16 +309,46 @@ const WAYS: Slips = Slips {
     ],
 };
 
-/// How long a run's number is nobody else's.
+/// What one thread is enough for.
+const ALONE: &[&str] = &[
+    "--features=orders",
+    "--lib",
+    "--",
+    "pages_that_follow_another_to_a_run",
+    "who_comes_to_a_page_as_it_moves",
+    "who_sends_a_tlbi_keeps_no_mark",
+];
+
+/// How long a number is nobody else's.
 const NUMBERS: Slips = Slips {
     package: "cache",
     file: "crates/cache/src/lib.rs",
-    test: &["--lib", "pages_that_follow_another"],
+    test: ALONE,
+    many: ("ORDERS", "1"),
+    all: &[
+        (
+            "a page's record is that of its address, whatever has moved",
+            "let stays = code.run() == run && code.life() == life;",
+            "_ = life;\n        let stays = code.run() == run;",
+        ),
+        (
+            "a run's number is free as soon as the run is gone",
+            "                inner.retired.push_back((moment, Retired::Number(number)));\n            }\n            if let Some(page) = inner.pages.get_mut(&key) {",
+            "                _ = moment;\n                if let Some(runs) = &mut inner.runs {\n                    runs.give_back(number);\n                }\n            }\n            if let Some(page) = inner.pages.get_mut(&key) {",
+        ),
+    ],
+};
+
+/// Whether who sends a `TLBI` keeps the mark that it has.
+const SENDER: Slips = Slips {
+    package: "cache",
+    file: "crates/cache/src/runs.rs",
+    test: ALONE,
     many: ("ORDERS", "1"),
     all: &[(
-        "a run's number is free as soon as the run is gone",
-        "                inner.retired.push_back((moment, Retired::Number(number)));\n            }\n            if let Some(page) = inner.pages.get_mut(&key) {",
-        "                _ = moment;\n                if let Some(runs) = &mut inner.runs {\n                    runs.give_back(number);\n                }\n            }\n            if let Some(page) = inner.pages.get_mut(&key) {",
+        "a mapping that somebody notes while it looks doesn't matter",
+        "found.map(|found| !is_noted && found.iter().all(stays))",
+        "found.map(|found| (is_noted || true) && found.iter().all(stays))",
     )],
 };
 

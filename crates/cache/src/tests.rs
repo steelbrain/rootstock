@@ -1262,6 +1262,80 @@ fn a_tlbi_during_the_look_of_another_takes_the_mark() {
     assert!(!b.let_go(moment));
 }
 
+/// A vCPU has the mark of a page's run, by a mapping of the page alone. Now there is a block, and it names the page and finds it by that. Before
+/// it looks at what is known of the page, the block goes, with a `TLBI` for another address of it: that names no page, as nobody has noted any by
+/// the block. Then somebody does who walked there before.
+#[test]
+fn who_sends_a_tlbi_keeps_no_mark_by_a_block_that_goes_as_another_notes_it() {
+    let (b, _) = marking();
+    let page = key(2, B);
+    b.place(page, &piece(0, 0)).unwrap();
+    let run = b.cache.inner.lock().number(&page);
+    assert!(b.cache.may(0)(run));
+    let by_block = |pages: &mut [Asked]| {
+        for page in pages {
+            page.found = Some(Mapping {
+                bits: 21,
+                ..Mapping::PAGE
+            });
+        }
+    };
+    let mut walks = 0;
+    let look = &mut |pages: &mut [Asked]| {
+        by_block(pages);
+        // Its first walk only says that there are larger mappings.
+        let found = b.cache.find(1, &page, 0, b.cache.now(), |pages| {
+            walks += 1;
+            if walks <= 2 {
+                by_block(pages);
+            }
+            if walks == 2 {
+                b.cache.unmark(Some(&only(5)), B + PAGE..=B + PAGE);
+            }
+        });
+        assert_eq!(found, None);
+    };
+    let sender = Some(Sender { cpu: 0, look });
+    b.cache.unmark_by(sender, Some(&only(5)), B..=B);
+    assert!(walks > 2, "it has noted the block, and looked again");
+    let wide = b.cache.inner.lock().wide(&page);
+    assert_eq!(wide, Some(21));
+    assert!(!b.cache.may(0)(run), "nothing leads there any more");
+}
+
+/// Without marks, a page that sleeps goes to another address of its frame as somebody comes there. Whoever comes to it by the old address may have
+/// read its number before.
+#[cfg(feature = "orders")]
+#[test]
+fn who_comes_to_a_page_as_it_moves_to_another_address_finds_no_code_of_that() {
+    use crate::orders::between::{act_after, has_acted};
+
+    for steps in 0.. {
+        let b: &'static Bench = Box::leak(Box::new(bench()));
+        let [from, to] = [key(2, B), key(2, A)];
+        b.place(from, &piece(0, 0)).unwrap();
+        b.cache.forget(None, only(5), B..=B);
+        (0..3).for_each(|cpu| b.cache.quiet(cpu));
+        let act = move || {
+            let is_free = b.cache.inner.try_lock().is_some();
+            if is_free {
+                assert!(b.cache.find(1, &to, 0, b.cache.now(), all).is_some());
+            }
+            is_free
+        };
+        act_after(steps, Box::new(act));
+        let found = b.find(&from, 0);
+        let whose = found.and_then(|found| b.origin(found.host));
+        if let Some(its) = &whose {
+            assert_eq!(its.key, from, "after {steps} steps");
+        }
+        if !has_acted() {
+            assert!(steps > 4, "{steps} steps");
+            break;
+        }
+    }
+}
+
 #[test]
 fn all_pages_that_a_tlbi_names_have_to_stay() {
     let (b, marks) = marking();

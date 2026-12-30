@@ -43,6 +43,8 @@ mod asked {
     }
 
     pub(crate) fn step() {
+        #[cfg(test)]
+        super::between::step();
         let whom = ASKED.load(Ordering::Relaxed);
         if !whom.is_null() {
             // SAFETY: `ask` stored a function of this type, and nothing else is ever stored.
@@ -56,6 +58,44 @@ mod asked {
 pub use asked::ask;
 #[cfg(feature = "orders")]
 pub(crate) use asked::{few, is_asked, room, step};
+
+/// For the tests here, which are one thread: what others do at a step of its.
+#[cfg(all(test, feature = "orders"))]
+pub(crate) mod between {
+    extern crate std;
+
+    use std::boxed::Box;
+    use std::cell::RefCell;
+
+    /// Says whether it could: not where the thread has a lock that it needs.
+    type Act = Box<dyn FnMut() -> bool>;
+
+    std::thread_local! {
+        static NEXT: RefCell<Option<(usize, Act)>> = const { RefCell::new(None) };
+    }
+
+    /// Has `act` come behind so many of this thread's steps, or at the first one after them where it can.
+    pub(crate) fn act_after(steps: usize, act: Act) {
+        NEXT.set(Some((steps, act)));
+    }
+
+    /// Whether it has come. It doesn't any more.
+    pub(crate) fn has_acted() -> bool {
+        NEXT.take().is_none()
+    }
+
+    pub(super) fn step() {
+        // Its own steps are nobody's.
+        let Some((steps, mut act)) = NEXT.take() else {
+            return;
+        };
+        if steps > 0 {
+            NEXT.set(Some((steps - 1, act)));
+        } else if !act() {
+            NEXT.set(Some((0, act)));
+        }
+    }
+}
 
 #[cfg(not(feature = "orders"))]
 #[inline(always)]
