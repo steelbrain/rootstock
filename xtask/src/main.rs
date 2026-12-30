@@ -35,7 +35,8 @@ commands:
   frames   what the functions of the monitor take of a stack, as users get it, and whether one takes too much
   programs real programs through run-user: `make DIR` on an ARM host, then `run DIR` or `speed DIR`
   referee  run the ARM programs of `bare` on an ARM Mac's own CPU; --record keeps what they say
-  slips    whether random programs find mistakes in which store-exclusives go by the value, and in floating point, planted in a copy
+  slips    whether the tests find mistakes that are planted in a copy: in which store-exclusives go by the value, in floating point, and in when
+           a vCPU may run which code; [PACKAGE...] for those that its tests are to find
   speed    how fast translated programs are beside this CPU's own, on x86-64 Linux: [NAME...] for some
            alone, --hot NAME for where one's time goes, --vm [NAME...] for Linux on the monitor as well,
            --kernel [NAME...] for what its kernel does beside that of an ordinary machine,
@@ -70,7 +71,7 @@ fn main() -> ExitCode {
         ["frames"] => frames::run(root),
         ["programs", args @ ..] => programs::run(root, args),
         ["referee", args @ ..] => referee::run(root, args),
-        ["slips"] => slips::run(root),
+        ["slips", packages @ ..] => slips::run(root, packages),
         ["speed", rest @ ..] => speed::run(root, rest),
         ["vm", tests @ ..] => vm::run(root, tests),
         ["help" | "-h" | "--help"] => {

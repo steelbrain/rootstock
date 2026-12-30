@@ -1,6 +1,7 @@
 # Which store-exclusives go by the value alone: a wrong answer there loses a store of another vCPU, rarely and without a trace. So the random programs of
 # crates/xlate/tests/depends.rs run at length, others each time, and mistakes are planted that they have to find. So do those of
-# crates/xlate/src/fp/tests/learnt.rs: loops over numbers that x86 leaves to us, whose code changes once there were many.
+# crates/xlate/src/fp/tests/learnt.rs: loops over numbers that x86 leaves to us, whose code changes once there were many. And mistakes in when a vCPU may
+# run which code are planted too, which the planned orders of crates/monitor/src/orders have to find.
 name: Pairs
 
 on:
@@ -76,6 +77,10 @@ jobs:
           $good
 
   slips:
+    strategy:
+      fail-fast: false
+      matrix:
+        packages: [xlate, monitor cache]
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
@@ -83,4 +88,4 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install
-      - run: cargo xtask slips
+      - run: cargo xtask slips ${{ matrix.packages }}

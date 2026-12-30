@@ -8470,6 +8470,23 @@ fn who_stays_in_a_page_by_the_mark_of_the_run_that_this_left_is_waited_for() {
     hold_some(&history);
 }
 
+/// Two programs have a run's two pages, and each another third one. The first one's comes to the run, at any step of which the second program
+/// goes there: it has the mark of the run, and loses that before the page says that it is of this run.
+#[test]
+fn who_has_the_mark_of_a_run_as_a_page_comes_to_it_goes_to_its_own_page() {
+    let both = [Run(0), Run(PAGE), Tell];
+    let history = History {
+        words: four_pages(&[]),
+        cpus: vec![
+            (A, [&both[..], &[Await(2), Start, Run(2 * PAGE)]].concat()),
+            (C, [&both[..], &[Await(3), Run(2 * PAGE), Run(0)]].concat()),
+        ],
+        units: 32,
+    };
+    hold_stops(&history, &[(0, 1, 400), (1, 0, 0)], &[0]);
+    hold_some(&history);
+}
+
 /// Two of a run's four pages leave it, as a program comes that has other ones there. At any step of that another vCPU comes with this program. It
 /// gets the mark of the run as soon as the page isn't one of it any more, and by then nothing that asks for this mark leads there.
 #[test]

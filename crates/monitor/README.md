@@ -28,6 +28,10 @@ It is part of the crate's tests and runs on any host; its documentation says how
 it can't show. A change to what [`order-tests.paths`](order-tests.paths) names gets 3,000 random orders of each history before it lands, any
 other may do with 2,000 (`ORDERS=2000`).
 
+Random orders find a fault once in thousands, if they do. So whatever guards such a place has an order that is planned for it (`hold_stops`), and
+`cargo xtask slips monitor cache` takes these guards out one by one, in a copy of the tree, and fails if no planned order notices. It runs each
+night. A new guard goes on its list, in [`slips.rs`](../../xtask/src/slips.rs).
+
 `cargo xtask vm --checks bare_programs_see` asks the same of the monitor as it runs: before some of the entries into
 translated code it compares the marks, the space and the return stack with ARM's tables, and units, gates, links and the lookup
 table with what they are to be. It makes each new unit twice, and units that are there once more, so that what the translation

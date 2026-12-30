@@ -1,11 +1,13 @@
-//! `cargo xtask slips`: whether the random programs of some tests find a mistake in what they are there for. A copy of the tree gets one
-//! mistake after the other.
+//! `cargo xtask slips [PACKAGE]`: whether the random programs and planned orders of some tests find a mistake in what they are there for. A copy
+//! of the tree gets one mistake after the other.
 
 use std::fs;
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
 struct Slips {
+    /// Whose tests are to find them.
+    package: &'static str,
     /// The file that gets them.
     file: &'static str,
     /// What Cargo is to test, and with what in the environment.
@@ -15,10 +17,11 @@ struct Slips {
     all: &'static [(&'static str, &'static str, &'static str)],
 }
 
-const SLIPS: [Slips; 5] = [PAIRS, ZEROS, LANES, SHORT, NANS];
+const SLIPS: [Slips; 8] = [PAIRS, ZEROS, LANES, SHORT, NANS, MARKS, WAYS, NUMBERS];
 
 /// Which store-exclusives go by the value.
 const PAIRS: Slips = Slips {
+    package: "xlate",
     file: "crates/xlate/src/region.rs",
     test: &["--test=depends"],
     many: ("DEPENDS", "60"),
@@ -71,6 +74,7 @@ const LEARNT: &[&str] = &["--release", "--lib", "learnt"];
 
 /// What floating-point code does with numbers that x86 leaves to it.
 const ZEROS: Slips = Slips {
+    package: "xlate",
     file: "crates/xlate/src/fp.rs",
     test: LEARNT,
     many: ("LEARNT", "6000"),
@@ -100,6 +104,7 @@ const ZEROS: Slips = Slips {
 
 /// The same for lanes.
 const LANES: Slips = Slips {
+    package: "xlate",
     file: "crates/xlate/src/fp/lanes.rs",
     test: LEARNT,
     many: ("LEARNT", "6000"),
@@ -149,6 +154,7 @@ const LANES: Slips = Slips {
 
 /// And for numbers that are shortened to 16 bits.
 const SHORT: Slips = Slips {
+    package: "xlate",
     file: "crates/xlate/src/fp/products.rs",
     test: LEARNT,
     many: ("LEARNT", "6000"),
@@ -161,6 +167,7 @@ const SHORT: Slips = Slips {
 
 /// And for NaNs that come often.
 const NANS: Slips = Slips {
+    package: "xlate",
     file: "crates/xlate/src/fp/nans.rs",
     test: LEARNT,
     many: ("LEARNT", "6000"),
@@ -208,15 +215,129 @@ const NANS: Slips = Slips {
     ],
 };
 
-pub(crate) fn run(root: &Path) -> ExitCode {
-    let missed = match all(root) {
+/// The orders of vCPUs that are planned, and next to no random ones: each mistake lets one run old code behind a `TLBI`.
+const PLANNED: &[&str] = &[
+    "--release",
+    "--",
+    "a_page_that_comes_back_to_its_run_is",
+    "a_tlbi_that_finds_no_code_is_heard",
+    "what_a_vcpu_dropped_for_itself_does_not_come_back",
+    "what_is_dropped_again_while_somebody_looks",
+    "who_comes_as_a_page_is_cut",
+    "who_finds_its_table_as_it_was_hears",
+    "who_finds_the_first_larger_mapping_walks",
+    "who_gets_the_mark_of_a_run_as_a_page_leaves",
+    "who_has_the_mark_of_a_run_as_a_page_comes",
+    "who_is_in_a_page_that_wakes_for_another_program",
+    "who_stays_in_a_page_by_the_mark",
+];
+
+/// Who gets the mark of a run, and until when that is good.
+const MARKS: Slips = Slips {
+    package: "monitor",
+    file: "crates/cache/src/runs.rs",
+    test: PLANNED,
+    many: ("ORDERS", "1"),
+    all: &[
+        (
+            "a TLBI during the look of a vCPU doesn't matter",
+            "if vcpu.times != times || is_noted {",
+            "if is_noted {",
+        ),
+        (
+            "nor one while it compares its table",
+            "self.has_as_before((cpu, times, begun), (space, its, chances), (run, end), says)",
+            "{\n            let times = self.vcpu(cpu).times;\n            self.has_as_before((cpu, times, begun), (space, its, chances), (run, end), says)\n        }",
+        ),
+        (
+            "nor one while it has its marks given back",
+            "let (who, says) = ((cpu, times, begun), &look.says);",
+            "let (who, says) = ((cpu, self.vcpu(cpu).times, begun), &look.says);",
+        ),
+        (
+            "nor one while it brings a page to a run",
+            "if vcpu.times == times && (has || is_first) {",
+            "if has || is_first {",
+        ),
+        (
+            "a larger mapping that somebody notes meanwhile doesn't matter",
+            "if vcpu.times != times || is_noted {",
+            "if vcpu.times != times {",
+        ),
+        (
+            "nobody is waited for who had lost a run's mark before a page came to it",
+            "        if any || !self.moments.passed(run.left) {\n            run.left = self.moments.next();\n        }\n        {",
+            "        _ = any;\n        {",
+        ),
+        (
+            "nor who is in a page by the mark of the run that it left",
+            "            if has_lost || !late.is_empty() {\n                to.left = self.moments.next();\n            }\n            for cpu in late {\n                self.moments.lose(cpu, to.left);\n            }",
+            "            _ = (has_lost, late);",
+        ),
+        (
+            "a page is of a run before others have lost the mark of that",
+            "        inner.wake(key);\n        let (Some(mut run)",
+            "        inner.wake(key);\n        if let Some(code) = inner.code_at(key) {\n            code.set_run(number);\n        }\n        step();\n        let (Some(mut run)",
+        ),
+        (
+            "a page is out of its run before nothing asks for that one's mark",
+            "        inner.renumber(&key, from, into);",
+            "        runs.run(from)?.pages.take(&key);\n        inner.renumber(&key, from, into);",
+        ),
+    ],
+};
+
+/// The ways to code that ask for a mark without the cache's lock, and who may be in a page that sleeps.
+const WAYS: Slips = Slips {
+    package: "monitor",
+    file: "crates/cache/src/lib.rs",
+    test: PLANNED,
+    many: ("ORDERS", "1"),
+    all: &[
+        (
+            "a page that is of the same run again was so all the time",
+            "                                && now == run\n                                && self.may(cpu)(run)",
+            "                                && now == run",
+        ),
+        (
+            "nobody is waited for who is in a page as it falls asleep",
+            "            let slept = Retired::Units(key, NONE, wide);\n            inner.retired.push_back((moment, slept));",
+            "            _ = wide;",
+        ),
+    ],
+};
+
+/// How long a run's number is nobody else's.
+const NUMBERS: Slips = Slips {
+    package: "cache",
+    file: "crates/cache/src/lib.rs",
+    test: &["--lib", "pages_that_follow_another"],
+    many: ("ORDERS", "1"),
+    all: &[(
+        "a run's number is free as soon as the run is gone",
+        "                inner.retired.push_back((moment, Retired::Number(number)));\n            }\n            if let Some(page) = inner.pages.get_mut(&key) {",
+        "                _ = moment;\n                if let Some(runs) = &mut inner.runs {\n                    runs.give_back(number);\n                }\n            }\n            if let Some(page) = inner.pages.get_mut(&key) {",
+    )],
+};
+
+/// Those that the tests of the packages in `args` are to find, or all.
+pub(crate) fn run(root: &Path, args: &[&str]) -> ExitCode {
+    if let Some(none) = (args.iter()).find(|&&name| SLIPS.iter().all(|slips| slips.package != name))
+    {
+        eprintln!("xtask: slips: none are for the tests of \"{none}\"");
+        return ExitCode::FAILURE;
+    }
+    let asked = SLIPS.iter();
+    let asked = asked.filter(|slips| args.is_empty() || args.contains(&slips.package));
+    let asked: Vec<&Slips> = asked.collect();
+    let missed = match find(root, &asked) {
         Ok(missed) => missed,
         Err(error) => {
             eprintln!("xtask: slips: {error}");
             return ExitCode::FAILURE;
         }
     };
-    let all: usize = SLIPS.iter().map(|slips| slips.all.len()).sum();
+    let all: usize = asked.iter().map(|slips| slips.all.len()).sum();
     if missed == 0 {
         println!("slips: all {all} found");
         ExitCode::SUCCESS
@@ -227,11 +348,11 @@ pub(crate) fn run(root: &Path) -> ExitCode {
 }
 
 /// How many weren't found.
-fn all(root: &Path) -> Result<usize, String> {
+fn find(root: &Path, asked: &[&Slips]) -> Result<usize, String> {
     let copy = root.join("target/slips");
     copy_tree(root, &copy)?;
     let mut missed = 0;
-    for slips in &SLIPS {
+    for slips in asked {
         missed += some(root, &copy, slips)?;
     }
     Ok(missed)
@@ -239,16 +360,20 @@ fn all(root: &Path) -> Result<usize, String> {
 
 fn some(root: &Path, copy: &Path, slips: &Slips) -> Result<usize, String> {
     let Slips {
-        file, test, many, ..
+        package,
+        file,
+        test,
+        many,
+        ..
     } = slips;
     let path = copy.join(file);
     let right = fs::read_to_string(&path).map_err(|e| format!("reading {file}: {e}"))?;
     let write = |text: &str| fs::write(&path, text).map_err(|e| format!("writing {file}: {e}"));
     let test = |more: &[&str]| {
         Command::new("cargo")
-            .args(["test", "--quiet", "--locked", "--package=xlate"])
-            .args(*test)
+            .args(["test", "--quiet", "--locked", "--package", package])
             .args(more)
+            .args(*test)
             .env("CARGO_TARGET_DIR", root.join("target/slips-built"))
             .env(many.0, many.1)
             .current_dir(copy)
