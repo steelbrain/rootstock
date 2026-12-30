@@ -1079,8 +1079,10 @@ pub fn torn(file: &dyn File) -> (usize, Vec<Torn>) {
     (count, torn)
 }
 
-/// Goes over the units of a file whose bytes mean what they do here, by whatever translator, but for those of [regions](Region). For whoever
-/// counts what units are like.
+/// Goes over the units of a file but for those of [regions](Region), by whatever translator. For whoever counts what units are like.
+///
+/// The caller knows that a monitor of the same sources wrote it: a program can't tell, as [`image::MADE_OF`] also says for which target and with
+/// which settings the compiler made it. Most units of other sources are left out as broken, but some may be read as what they aren't.
 pub fn units(file: &dyn File, mut each: impl FnMut(&Image)) {
     let (ring, _) = Ring::open(file);
     let (mut at, end) = (ring.places().start, ring.places().end);
@@ -1089,10 +1091,8 @@ pub fn units(file: &dyn File, mut each: impl FnMut(&Image)) {
             at += 1;
             continue;
         };
-        // The second part of an identity: `wanted`.
-        let is_known = index.identity[8..16] == image::MADE_OF.to_le_bytes();
         let has_units = |kind| matches!(kind, Kind::Quick | Kind::Anew | Kind::Optimized);
-        for (record, _) in index.records(at).filter(|_| is_known) {
+        for (record, _) in index.records(at) {
             if record.kind().is_some_and(has_units)
                 && let range = record.range()
                 && let Ok(bytes) = file.one(ring.blocks().at(at) + range.start, range.len())

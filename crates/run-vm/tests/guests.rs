@@ -639,6 +639,10 @@ mod tests {
         let path = new_path("limit");
         // A vCPU of the monitor's own writes more, by the clock, and one of its batches may leave no room for another in so small a file.
         let first = kept(&monitor, &path, |machine| machine.own_cpu = false);
+        // A program that counts what units are like, for another target than the monitor.
+        let mut units = 0;
+        cache::store::units(&Whole(std::fs::read(&path).unwrap()), |_| units += 1);
+        assert_ne!(units, 0);
         let mode = std::fs::metadata(&path).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
         std::fs::remove_file(&path).unwrap();
