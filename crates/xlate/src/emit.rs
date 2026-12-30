@@ -1812,6 +1812,17 @@ impl<'a> Emitter<'a> {
         });
     }
 
+    /// AXFLAG behind a comparison of numbers whose own flags are still in EFLAGS: these are what it makes of them, in the form a subtraction
+    /// leaves, so there is nothing to do. False if they aren't there, or the operands are exchanged.
+    pub(crate) fn compared_as_x86(&mut self) -> bool {
+        let is_there = self.flags.host == Some(Form::Compare { swapped: false });
+        if is_there {
+            self.host_flags();
+            self.set_flags(Form::Borrow);
+        }
+        is_there
+    }
+
     /// NZCV in EFLAGS as an instruction of integers leaves them. `None`: the instruction is emitted
     /// again, as with [`Emitter::have_saved`].
     fn sum_flags(&mut self) -> Option<Form> {

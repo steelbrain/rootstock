@@ -5,6 +5,7 @@
 //! different from others a moment later. And how often [frames for page tables](crate::tables::KERNELS_GIVEN_UP) ran out by the kernel's part of them:
 //! a desktop as it begins has a sixth of them there and never gets to the half at which that goes. And how often a vCPU that didn't answer was
 //! [thrown out](crate::patience::is_held) of the guest: thousands in a minute are a host that fetches the machine's memory from a disk.
+//! And how often an instruction raised an [exception for a number](FLOATS), each of which costs some 0.7 us: 200,000 a minute were macOS's products of matrices.
 //! Two more behind it have what [waits for our own locks](crate::stands) came to, and how full the store for translated code is.
 //!
 //! A vCPU that begins to rest adds nothing until it is over, so a minute may lack up to one rest of each.
@@ -12,6 +13,9 @@ use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 #[cfg(target_os = "none")]
 pub(crate) use told::{look, resting};
+
+/// So many instructions raised an exception that the CPU raises for a number.
+pub(crate) static FLOATS: AtomicU64 = AtomicU64::new(0);
 
 /// What all vCPUs had together at some time.
 struct Then {
@@ -53,7 +57,7 @@ impl Then {
 mod told {
     use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
-    use super::Then;
+    use super::{FLOATS, Then};
     use crate::frames::FRAME;
     use crate::percpu::me;
     use crate::{apart, heap, hearing, log, patience, stands, start, tables, x86};
@@ -112,12 +116,13 @@ mod told {
         let [left, least, largest] = heap::stands().map(kib);
         let [joined, waits, longest] = apart::stands();
         log::log!(
-            "monitor: the minute until {} ms after the start: the vCPUs had something to do for {busy} % of it, and the host had no CPU for them for {taken} %, {worst} % in the worst second; the heap has {left} KiB left and had {least} at the least, the largest block {largest} KiB, and {} KiB are in large pieces of single frames, whose addresses were waited for {waits} times, {} ms at most; vCPUs gave up the kernel's half of their page tables {} times so far, and were thrown out of the guest as they didn't answer {} times",
+            "monitor: the minute until {} ms after the start: the vCPUs had something to do for {busy} % of it, and the host had no CPU for them for {taken} %, {worst} % in the worst second; the heap has {left} KiB left and had {least} at the least, the largest block {largest} KiB, and {} KiB are in large pieces of single frames, whose addresses were waited for {waits} times, {} ms at most; vCPUs gave up the kernel's half of their page tables {} times so far, and were thrown out of the guest as they didn't answer {} times; {} instructions raised an exception for a number",
             hearing::since_start(),
             kib(joined),
             longest * 1000 / second,
             tables::KERNELS_GIVEN_UP.load(Relaxed),
-            patience::THROWN_OUT.load(Relaxed)
+            patience::THROWN_OUT.load(Relaxed),
+            FLOATS.load(Relaxed)
         );
         stands::tell();
     }

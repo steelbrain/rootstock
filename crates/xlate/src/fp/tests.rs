@@ -2425,3 +2425,45 @@ fn what_often_meets_a_nan_learns_to_do_without_help() {
         }
     }
 }
+
+/// macOS draws a window by products of matrices of 4 by 4, with a NaN in some: sixty places that meet it by turns.
+#[test]
+fn sixty_places_that_meet_a_nan_by_turns_all_learn() {
+    const PLACES: usize = 60;
+    let plan = Plan::new(Features::default());
+    let mut tester = Tester::new(Counting(Translator::new(plan.clone()), 0), plan).unwrap();
+    // fmla v0.2d, v1.2d, v2.d[1], and subs x1, x1, #1, b.ne to the first.
+    let mut words = vec![0x4fc2_1820; PLACES];
+    words.push(0xf100_0421);
+    words.push(0x5400_0001 | (-(PLACES as i32 + 1) as u32 & 0x7_ffff) << 5);
+    let mut window = Box::new([0; WINDOW_BYTES]);
+    let (one, nan): (u128, u128) = (0x3ff0 << 48, 0x7ff8_0000_0000_0005);
+    for (rounds, asked) in [(1000, 100 * PLACES as u32), (1000, 100 * PLACES as u32)] {
+        let mut state = State {
+            x: [0; 31],
+            sp: 0,
+            pc: CODE_AT,
+            nzcv: 0,
+            v: [0; 32],
+            fpcr: 0,
+            fpsr: 0,
+        };
+        state.x[1] = rounds;
+        state.v[1] = one << 64 | one;
+        state.v[2] = nan << 64;
+        let mut memory = Window {
+            at: WINDOW_AT,
+            bytes: &mut window,
+        };
+        let outcome = tester.run(&words, &mut state, &mut memory);
+        assert_eq!(outcome, Outcome::Done);
+        assert_eq!(state.v[0], nan << 64 | nan);
+        assert_eq!(state.fpsr, 0, "a quiet NaN is nothing invalid");
+        let now = tester.translator().1;
+        assert!(
+            now <= asked,
+            "{now} of {} went to the runtime",
+            2000 * PLACES
+        );
+    }
+}

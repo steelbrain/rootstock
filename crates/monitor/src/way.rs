@@ -19,6 +19,7 @@ use core::arch::naked_asm;
 use core::cell::Cell;
 use core::hint::cold_path;
 use core::mem::{offset_of, size_of};
+use core::sync::atomic::Ordering::Relaxed;
 
 use cache::Addresses;
 use el1::Trap;
@@ -32,7 +33,7 @@ use crate::host::{Monitor, Slot};
 use crate::percpu::{self, GS_WAY, KERNEL_CODE, KERNEL_DATA, USER_CODE, USER_DATA};
 use crate::vcpus::{self, El};
 use crate::x86::*;
-use crate::{alone, code, host, hot, layout, log, start, traps};
+use crate::{alone, code, host, hot, layout, log, minute, start, traps};
 
 /// What a vCPU keeps for its way back, at a fixed distance from `gs`.
 #[repr(C)]
@@ -1374,7 +1375,10 @@ pub(crate) fn exception(f: &mut traps::Frame) -> Option<Back> {
             resume(way, f, el)
         }
         (PROTECTION, Some(_)) => leave(way, f, Left::Fault(None)),
-        (FLOAT, Some(_)) => leave(way, f, Left::Float),
+        (FLOAT, Some(_)) => {
+            minute::FLOATS.fetch_add(1, Relaxed);
+            leave(way, f, Left::Float)
+        }
         (PAGE_FAULT, Some(el)) => page_fault(me.number, way, f, el),
         // A program broke its own return stack, and went to where nothing is.
         (PAGE_FAULT, None) if f.cs == u64::from(USER_CODE) => {

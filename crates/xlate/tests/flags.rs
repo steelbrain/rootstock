@@ -1,6 +1,7 @@
 //! Flags of one instruction as another one reads them.
 #![cfg(target_arch = "x86_64")]
 
+use a64_tests::random::Random;
 use a64_tests::{CODE_AT, Machine, Outcome, State, WINDOW_AT, WINDOW_BYTES, Window};
 use by_hand::Translator;
 use run_user::Tester;
@@ -239,6 +240,161 @@ fn a_product_and_a_sum_are_the_same_in_the_register_of_a_factor() {
                 (elsewhere[3], flags),
                 "{words:08x?} on {x:016x?}"
             );
+        }
+    }
+}
+
+/// CFINV, AXFLAG, XAFLAG, RMIF and SETF, by Arm's words for them.
+fn changed(word: u32, x1: u64, nzcv: u32) -> u32 {
+    let [n, z, c, v] = [8, 4, 2, 1].map(|flag| nzcv & flag != 0);
+    let of = |flags: [bool; 4]| {
+        flags
+            .iter()
+            .fold(0, |all, &flag| all << 1 | u32::from(flag))
+    };
+    match word {
+        CFINV => of([n, z, !c, v]),
+        AXFLAG => of([false, z || v, c && !v, false]),
+        XAFLAG => of([!c && !z, z && c, c || z, !c && z]),
+        SETF8_X1 | SETF16_X1 => {
+            let bits = if word == SETF8_X1 { 8 } else { 16 };
+            let bit = |at: u32| x1 >> at & 1 != 0;
+            let is_zero = x1 & ((1 << bits) - 1) == 0;
+            of([bit(bits - 1), is_zero, c, bit(bits) != bit(bits - 1)])
+        }
+        _ => {
+            assert_eq!(word & !(63 << 15 | 15), RMIF_X1);
+            let (rotate, mask) = (word >> 15 & 63, word & 15);
+            nzcv & !mask | x1.rotate_right(rotate) as u32 & mask
+        }
+    }
+}
+
+const CFINV: u32 = 0xd500_401f;
+const AXFLAG: u32 = 0xd500_405f;
+const XAFLAG: u32 = 0xd500_403f;
+const SETF8_X1: u32 = 0x3a00_082d;
+const SETF16_X1: u32 = 0x3a00_482d;
+/// Neither a rotation nor a mask yet.
+const RMIF_X1: u32 = 0xba00_0420;
+
+/// Those that change NZCV by themselves find all sixteen of it wherever they are: in `Cpu`, in EFLAGS as an instruction of integers or
+/// of numbers left them, or as constants. Whoever reads them next finds what they made.
+#[test]
+fn whatever_changes_the_flags_alone_does_so_from_every_state_of_them() {
+    const MSR_NZCV_X0: u32 = 0xd51b_4200;
+    const NOP: u32 = 0xd503_201f;
+    const FCMP_D0_D1: u32 = 0x1e61_2000;
+    const FCMP_D1_D0: u32 = 0x1e60_2020;
+    const FCMP_D0_0: u32 = 0x1e60_2008;
+    // fccmp d0, d1, #nzcv, and ccmp x3, x4, #nzcv: both on "always" and "le"
+    const FCCMP: u32 = 0x1e61_0400;
+    const CCMP: u32 = 0xfa44_0060;
+    // cmp, cmn and tst of x3 and x4, of 64 bits and of 32
+    const INTEGERS: [u32; 6] = [
+        0xeb04_007f,
+        0xab04_007f,
+        0xea04_007f,
+        0x6b04_007f,
+        0x2b04_007f,
+        0x6a04_007f,
+    ];
+    // cset x2, whose field has the other condition
+    const CSET_X2: u32 = 0x9a9f_07e2;
+    // adc x2, xzr, xzr
+    const ADC_X2: u32 = 0x9a1f_03e2;
+    let holds = |cond: u32, nzcv: u32| {
+        let [n, z, c, v] = [8, 4, 2, 1].map(|flag| nzcv & flag != 0);
+        let holds = match cond / 2 {
+            0 => z,
+            1 => c,
+            2 => n,
+            3 => v,
+            4 => c && !z,
+            5 => n == v,
+            _ => n == v && !z,
+        };
+        holds != (cond % 2 != 0)
+    };
+
+    let mut before = vec![vec![MSR_NZCV_X0], vec![MSR_NZCV_X0, NOP]];
+    before.extend([FCMP_D0_D1, FCMP_D1_D0, FCMP_D0_0].map(|word| vec![word]));
+    before.push(vec![FCMP_D0_D1, NOP]);
+    before.extend(INTEGERS.map(|word| vec![word]));
+    for cond in [13 << 12, 14 << 12] {
+        for nzcv in [0, 3, 6, 9, 15] {
+            before.push(vec![FCMP_D1_D0, FCCMP | cond | nzcv]);
+            before.push(vec![INTEGERS[0], CCMP | cond | nzcv]);
+        }
+    }
+    let rmif = (0..64).flat_map(|rotate| (0..16).map(move |mask| RMIF_X1 | rotate << 15 | mask));
+    let all: Vec<u32> = [CFINV, AXFLAG, XAFLAG, SETF8_X1, SETF16_X1]
+        .into_iter()
+        .chain(rmif)
+        .collect();
+
+    let plan = Plan::new(Features::default());
+    let mut tester = Tester::new(Translator::new(plan.clone()), plan).unwrap();
+    let mut memory = Box::new([0; WINDOW_BYTES]);
+    let mut run = |words: &[u32], x: [u64; 5], d: [f64; 2]| {
+        let mut state = State {
+            x: [0; 31],
+            sp: 0,
+            pc: CODE_AT,
+            nzcv: 0,
+            v: [0; 32],
+            fpcr: 0,
+            fpsr: 0,
+        };
+        state.x[..5].copy_from_slice(&x);
+        (state.v[0], state.v[1]) = (d[0].to_bits().into(), d[1].to_bits().into());
+        let mut window = Window {
+            at: WINDOW_AT,
+            bytes: &mut memory,
+        };
+        let outcome = tester.run(words, &mut state, &mut window);
+        assert_eq!(outcome, Outcome::Done, "{words:08x?}");
+        assert_eq!(state.x[1], x[1], "{words:08x?}");
+        (state.x[2], state.nzcv >> 28)
+    };
+    let mut random = Random(5);
+    for (turn, word) in all.into_iter().enumerate() {
+        // The many forms of RMIF take turns with what is before them, but for the sixteen.
+        let is_rmif = turn > 4;
+        let some = |at: &usize| !is_rmif || *at == 0 || *at == 1 + turn % (before.len() - 1);
+        for before in (0..before.len()).filter(some).map(|at| &before[at]) {
+            let is_set = before[0] == MSR_NZCV_X0;
+            // All sixteen, or what the comparisons make of these.
+            for at in 0..16_u32 {
+                let x1 = match at {
+                    0..4 => [0, 0x80, 0x100, 0x8000][at as usize],
+                    4 => 0x1_0000,
+                    _ => random.bits(),
+                };
+                let few = [0, 1, u64::MAX, 1 << 63];
+                let x3 = few[at as usize % 4];
+                let x = [u64::from(at) << 28, x1, 0, x3, few[at as usize / 4]];
+                let d = [[1.0, 2.0], [2.0, 1.0], [0.0, 0.0], [f64::NAN, 1.0]][at as usize % 4];
+                let nzcv = if is_set { at } else { run(before, x, d).1 };
+                let expected = changed(word, x1, nzcv);
+                let words = [&before[..], &[word]].concat();
+                assert_eq!(run(&words, x, d).1, expected, "{words:08x?} {x:x?} {d:?}");
+                // One reads them right behind it, another condition each time.
+                let cond = (at + word % 7) % 14;
+                let (reader, is_so) = if at % 5 == 4 {
+                    (ADC_X2, expected & 2 != 0)
+                } else {
+                    (CSET_X2 | (cond ^ 1) << 12, holds(cond, expected))
+                };
+                let words = [&words[..], &[reader]].concat();
+                let expected = (is_so.into(), expected);
+                assert_eq!(run(&words, x, d), expected, "{words:08x?} {x:x?} {d:?}");
+                // The next one of them begins with what this one made.
+                let next = [AXFLAG, XAFLAG, SETF8_X1, RMIF_X1 | 7 << 15 | 5][at as usize % 4];
+                let words = [&before[..], &[word, next]].concat();
+                let expected = changed(next, x1, expected.1);
+                assert_eq!(run(&words, x, d).1, expected, "{words:08x?} {x:x?} {d:?}");
+            }
         }
     }
 }
