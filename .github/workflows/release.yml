@@ -1,5 +1,6 @@
 # Publishes what `.github/release.sh` builds: nightlies each day that master has a new commit, and weeklies on Mondays.
 # Started by hand on master, it publishes the version that it is given, or without one the nightly of a commit that has none. A push to public/release-rehearsal publishes a pre-release, reads it back and deletes it.
+# On a branch public/release-VERSION, which begins at the tag of a released version, it publishes a mend of that one: 0.1.0-beta.5.1 of 0.1.0-beta.5.
 name: Release
 
 on:
@@ -12,6 +13,9 @@ on:
         type: string
       text:
         description: "That version is out: only bring its page up to what CHANGELOG.md says now"
+        type: boolean
+      wait:
+        description: "Build and check at once, but publish only once the branch public/publish is at this commit"
         type: boolean
   push:
     branches: [public/release-rehearsal]
@@ -70,11 +74,6 @@ jobs:
           RELEASE_VERSION: ${{ inputs.version }}
         run: |
           version=$(.github/release.sh version)
-          # A schedule runs on the default branch, whichever that is, and only what is on master is released.
-          case $(gh api "repos/$GH_REPO/compare/$GITHUB_SHA...master" --jq .status) in
-            identical | ahead) published=true ;;
-            *) published=$REHEARSAL ;;
-          esac
           versioned=false
           if [ -n "$RELEASE_VERSION" ]; then versioned=true; fi
           if [ "$REHEARSAL$versioned" != falsefalse ]; then
@@ -84,7 +83,12 @@ jobs:
             due=$(.github/release.sh due "$(date -u +%s)" "$version" <<< "$listing")
             if [ "$BY_HAND" = true ]; then due=${due/weekly=true/weekly=false}; fi
           fi
-          if [ "$published" = false ]; then echo "$GITHUB_SHA isn't on master"; due=${due//=true/=false} versioned=false; fi
+          # What the last job would refuse is refused here, before anything is built, and by the same lines of the script.
+          for kind in nightly weekly versioned rehearsal; do
+            case "$due versioned=$versioned rehearsal=$REHEARSAL" in
+              *"$kind=true"*) .github/release.sh may "$kind" "$version" "$GITHUB_SHA" ;;
+            esac
+          done
           any=$REHEARSAL
           if [ "$versioned" = true ]; then any=true; fi
           case $due in *=true*) any=true ;; esac
@@ -191,7 +195,8 @@ jobs:
       && (needs.check.result == 'success' || (needs.check.result == 'skipped'
       && (needs.due.outputs.checked == 'true' || github.event_name == 'push'))) }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 20
+    # `word` may wait for five hours of them.
+    timeout-minutes: 330
     # This one and `text` may write.
     permissions:
       contents: write
@@ -207,6 +212,9 @@ jobs:
         with:
           name: release
           path: out
+      # A rehearsal goes away at once.
+      - if: github.event_name != 'push'
+        run: .github/release.sh word "$GITHUB_SHA" ${{ inputs.wait && 'asked' || '' }}
       - if: needs.due.outputs.nightly == 'true'
         run: .github/release.sh publish nightly "$VERSION" "$GITHUB_SHA" out
       - if: needs.due.outputs.weekly == 'true'

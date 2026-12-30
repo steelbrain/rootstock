@@ -8,6 +8,24 @@ QEMU, must have the same one.
 
 ## Unreleased
 
+## 0.1.0-beta.5.1 - 2026-12-29
+
+This is 0.1.0-beta.5 with one fault mended, and nothing else in it is changed. Monitor ABI 8, as there, and the state of a suspended machine has the same form.
+
+### Fixed
+
+- A virtual processor could run code of a page that its own program doesn't have, and that program could then crash or compute something wrong. It took two programs that have a page of code
+  in common, on two virtual processors, and the monitor throwing out translated code of that page at the moment in which one of them came to it. It is in every beta so far, since
+  0.1.0-beta.1. One of our tests with random orders of events found it. We haven't seen it in a guest, but can't tell how often it happened in one.
+  This closes one way in which it could happen, not all: see below.
+
+A test of its own holds it: `a_unit_that_goes_as_a_vcpu_looks_at_its_tables_is_not_what_it_finds`.
+
+### Known limits
+
+- There is a second and rarer way to the same fault, over what a virtual processor remembers of the calls that it is in. We know it from reading the source; no test has shown it yet.
+- And all those of [0.1.0-beta.5](CHANGELOG.md#010-beta5---2026-12-29).
+
 ## 0.1.0-beta.5 - 2026-12-29
 
 Monitor ABI 8, as in 0.1.0-beta.4. The state of a suspended machine has the same form as in beta.4, so one that was suspended under
