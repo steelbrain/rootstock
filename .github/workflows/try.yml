@@ -1,0 +1,57 @@
+{
+ "name": "Try",
+ "on": {
+  "push": {
+   "branches": [
+    "public/try/**"
+   ]
+  }
+ },
+ "permissions": {
+  "contents": "read"
+ },
+ "env": {
+  "CARGO_TERM_COLOR": "never"
+ },
+ "jobs": {
+  "try": {
+   "runs-on": "ubuntu-26.04",
+   "timeout-minutes": 62,
+   "steps": [
+    {
+     "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+     "with": {
+      "persist-credentials": false
+     }
+    },
+    {
+     "run": "rustup toolchain install"
+    },
+    {
+     "uses": "taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a",
+     "with": {
+      "tool": "cargo-nextest@0.9.151"
+     }
+    },
+    {
+     "uses": "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
+     "with": {
+      "path": "linux",
+      "key": "linux-${{ hashFiles('scripts/linux/*') }}",
+      "fail-on-cache-miss": true
+     }
+    },
+    {
+     "run": "sudo chmod 666 /dev/kvm; mkdir -p ~/rootstock; ln -s \"$PWD/linux\" ~/rootstock/linux; echo \"ROOTSTOCK_LINUX=$PWD/linux\" >> \"$GITHUB_ENV\""
+    },
+    {
+     "shell": "bash",
+     "env": {
+      "RUN": "S=\"--checks\"; T=linux_uses_more_than_16_vcpus_in_both_numberings; ALL=\"linux_uses_more_than_16_vcpus_in_both_numberings\"; n=0; bad=0; tell() { echo \"FELL $1:\"; grep -hE \"^ +(FAIL|TIMEOUT|ABORT|SIG[A-Z]+) \\[|panicked|WRONG|crash on\" $1.log | head -12; grep -hA1 \"panicked at\" $1.log | tail -1; }\ncargo xtask vm $S $ALL > first.log 2>&1; r=$?; tail -4 first.log; grep -qE \"(PASS|FAIL|TIMEOUT) \\[.*tests::$T$\" first.log || { echo \"TWELVE nothing: the test did not run\"; exit 9; }\nn=1; [ $r = 0 ] || { bad=1; tell first; }\nfor i in 1 2 3 4 5 6; do (cargo xtask vm $S $ALL > a.log 2>&1; echo $? > a.end) & (taskset -c 0,1 cargo xtask vm $S $ALL > b.log 2>&1; echo $? > b.end) & wait\nfor k in a b; do n=$((n+1)); [ \"$(cat $k.end)\" = 0 ] || { bad=$((bad+1)); tell $k; }; done; done; echo \"TWELVE checks linux_uses_more_than_16_vcpus_in_both_numberings $n runs, $bad fell\"; [ $bad = 0 ]"
+     },
+     "run": "echo \"FAR BEGINS\"; r=0; timeout 50m bash -c \"$RUN\" 2>&1 || r=$?; echo; echo \"FAR ENDS $r on $(sed -n \"s/^model name.*: //p;T;q\" /proc/cpuinfo)\"; exit $r"
+    }
+   ]
+  }
+ }
+}
