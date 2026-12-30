@@ -392,10 +392,8 @@ impl Inner {
     }
 
     fn flaw_in_exits(&self, slot: u32) -> Option<Flaw> {
-        if !self.placed[slot].is_live() {
-            // Its exits lead where they did. Whoever is in it still has not been quiet since, so what is there stays too.
-            return None;
-        }
+        // Whoever is in one that has gone may get a mark, and what it leads to would have to know of it as it goes itself.
+        let live = self.placed[slot].is_live();
         let unit = self.placed.of(slot);
         let level = level(unit.ctx);
         let area = &self.code[level].area;
@@ -440,7 +438,7 @@ impl Inner {
                 let is_listed = link.is_straight() == goes_straight;
                 Some(is_listed && (goes_straight && is_straight || goes_by_gate))
             };
-            let is_right = is_own && (asks || leads() == Some(true));
+            let is_right = is_own && (asks || live && leads() == Some(true));
             (!is_right).then_some(Flaw::Exit { pc, host })
         })
     }

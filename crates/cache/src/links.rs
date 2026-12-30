@@ -395,8 +395,8 @@ impl Inner {
         area.copy(exit + EXIT_LINK, &data.to_le_bytes());
     }
 
-    /// Forgets where an exit is linked to. The jump itself stays.
-    pub(crate) fn unlink(&mut self, level: usize, exit: u32) {
+    /// Forgets where an exit is linked to. The jump itself stays, so whoever calls this writes it anew, or nobody would know of it.
+    fn unlink(&mut self, level: usize, exit: u32) {
         let Some(link) = self.link_at(level, exit) else {
             return;
         };
@@ -438,17 +438,38 @@ impl Inner {
 
     /// Cuts one link: the exit jumps to its stub.
     pub(crate) fn ask_again(&mut self, level: usize, exit: u32, why: Bound) {
+        self.turn_back(level, exit, why);
+        self.fresh.wrote();
+    }
+
+    /// Has a unit that goes lead nowhere: its exits jump to their stubs. A vCPU may still be in it, or have it on its return stack, and get
+    /// the mark of a run later. Where the unit led may have left that run by then, and nobody would have turned the jump away from there.
+    pub(crate) fn cut_out(&mut self, level: usize, slot: u32) {
+        let mut any = false;
+        for exit in self.exits_of(slot) {
+            // The others ask as it is.
+            if self.link_at(level, exit).is_some() {
+                self.turn_back(level, exit, Bound::LinkGone);
+                any = true;
+            }
+        }
+        if any {
+            self.fresh.wrote();
+        }
+    }
+
+    /// Cuts one link, for whoever says that code [was written](crate::fresh::Fresh::wrote).
+    fn turn_back(&mut self, level: usize, exit: u32, why: Bound) {
         self.tell_cut(level, exit, why);
         self.unlink(level, exit);
         let area = &mut self.code[level].area;
         let at = displacement_of(area, exit);
         // Both are in one area, less than 2 GiB long.
         area.store(at, (exit - EXIT_CALL).wrapping_sub(at + 4));
-        self.fresh.wrote();
     }
 
     /// Tells that a link is about to go, if there is one and that is counted.
-    pub(crate) fn tell_cut(&self, level: usize, exit: u32, why: Bound) {
+    fn tell_cut(&self, level: usize, exit: u32, why: Bound) {
         if regret::ON
             && self.link_of(level, exit).is_some()
             && let Some(name) = self.name_of(level, exit)
