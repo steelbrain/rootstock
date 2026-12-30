@@ -7,16 +7,18 @@
 //! The second test has another CPU store something in the middle.
 //!
 //! `DEPENDS=500 DEPENDS_FIRST=20` takes the 21st to the 520th page of such programs; the page of one that goes wrong is its number divided by
-//! 4096. The usual number is a second's.
+//! 4096, and `DEPENDS_AT`, as it says, makes the same of it again. The usual number is a second's.
 //!
 //! Not in these programs: SVE; vector loads and stores of several registers, or of lanes smaller than 8 bytes; accesses with SP as their base; FPCR;
-//! accesses that aren't aligned; pairs with a page's end in between; other CPUs on threads of their own, which `litmus` has.
+//! accesses that aren't aligned; a store-exclusive to where the program itself stored since its load-exclusive, where CPUs differ;
+//! pairs with a page's end in between; other CPUs on threads of their own, which `litmus` has.
 #![cfg(target_arch = "x86_64")]
 
 mod several;
 
 use std::collections::BTreeMap;
 use std::env;
+use std::ptr::null_mut;
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 
 use run_user::features;
@@ -64,6 +66,44 @@ const BYTES: u64 = WORDS as u64 * 8;
 
 #[repr(align(1024))]
 struct Shared([AtomicU64; WORDS]);
+
+/// The programs' memory, with nothing for 4 GiB on each side: one that leaves it is stopped there, and says which it is. What a number's
+/// program is hangs on the address, which is another one in each run but for `DEPENDS_AT`.
+#[expect(clippy::unwrap_used, reason = "a helper of the tests here")]
+fn apart() -> &'static Shared {
+    const AROUND: usize = 4 << 30;
+    const PAGE: usize = 1 << 12;
+    let flags = libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE;
+    let wanted = number("DEPENDS_AT").map_or(null_mut(), |at| (at as usize - AROUND) as *mut _);
+    // SAFETY: new memory where there is room, which nobody gives back.
+    let all = unsafe { libc::mmap(wanted, 2 * AROUND, libc::PROT_NONE, flags, -1, 0) };
+    assert_ne!(all, libc::MAP_FAILED);
+    let shared = all.wrapping_byte_add(AROUND);
+    // SAFETY: a page in the middle of it.
+    let opened = unsafe { libc::mprotect(shared, PAGE, libc::PROT_READ | libc::PROT_WRITE) };
+    assert_eq!(opened, 0);
+    // SAFETY: a page of zeros, for as long as the process lives.
+    unsafe { shared.cast::<Shared>().as_ref() }.unwrap()
+}
+
+/// Says which program it was if the test ends in it: its number, where its unit is interrupted, and what another CPU changes.
+struct Running<'a>(u64, &'a Program, Option<u64>, (u64, u64));
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        let Running(number, program, interrupt, change) = self;
+        if std::thread::panicking() {
+            let at = program.arm.x[0];
+            println!(
+                "in program {number}, DEPENDS_AT={at}, interrupt {interrupt:?}, change {change:x?}"
+            );
+            for op in &program.ops {
+                println!("  {:08x} {op:?}", op.word());
+            }
+            println!("  began {:x?}", program.arm);
+        }
+    }
+}
 
 /// How an address is made of its base and a number.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -603,8 +643,18 @@ struct Seen {
     ends: usize,
     /// An access was outside the memory.
     is_astray: bool,
+    /// The program stored to a pair's address between its two halves. CPUs differ in whether the store-exclusive then stores, and here
+    /// it doesn't if the value is another one. A loop that ends by one of the two alone may go anywhere by the other.
+    is_either: bool,
     /// It came to its end.
     ended: bool,
+}
+
+impl Seen {
+    /// It stays in its memory on every CPU.
+    fn stays(&self) -> bool {
+        !self.is_astray && !self.is_either
+    }
 }
 
 /// What a load is to read in place of what is there: which load, which half of a pair, and by what bits it differs.
@@ -634,6 +684,8 @@ struct Run<'a> {
     steps: usize,
     /// Store-exclusives so far.
     ends: usize,
+    /// The program has stored to what the open pair is about.
+    is_over_pair: bool,
     arm: Arm,
     base: u64,
     ops: &'a [Op],
@@ -669,6 +721,11 @@ impl Run<'_> {
     }
 
     fn write(&mut self, at: u64, size: u32, value: u64) {
+        if let Some((its, its_size, _)) = self.arm.open {
+            // One begins inside the other.
+            self.is_over_pair |=
+                at.wrapping_sub(its) < 1 << its_size || its.wrapping_sub(at) < 1 << size;
+        }
         for n in 0..1 << size {
             let (at, byte) = (at.wrapping_add(n), (value >> (8 * n)) as u8);
             let from = at.wrapping_sub(self.base);
@@ -785,6 +842,7 @@ impl Run<'_> {
             self.set(s, 1);
             return;
         };
+        self.seen.is_either |= self.is_over_pair;
         self.seen.stored.push(Stored {
             began,
             at,
@@ -1137,6 +1195,7 @@ impl Run<'_> {
 
     fn begin(&mut self, at: u64, size: u32) {
         self.arm.open = Some((at, size, self.began));
+        self.is_over_pair = false;
         self.began += 1;
     }
 
@@ -1234,6 +1293,7 @@ impl Program {
             change,
             steps: 0,
             ends: 0,
+            is_over_pair: false,
             arm: self.arm.clone(),
             base,
             ops: &self.ops,
@@ -1287,11 +1347,7 @@ impl Program {
                     end.memory[word] = value;
                 }
                 let stores = its.stored.iter().any(|stored| Some(stored.began) == open);
-                (
-                    (!its.is_astray && its.ended).then_some(its.ends),
-                    end,
-                    stores,
-                )
+                ((its.stays() && its.ended).then_some(its.ends), end, stores)
             };
             // As the CPU here has it: what was loaded is old.
             let (count, plain, stores) = run(&[], None);
@@ -2318,6 +2374,39 @@ fn program(number: u64, base: u64) -> Program {
     Program { ops, arm }
 }
 
+#[test]
+fn a_program_that_stores_to_the_address_of_its_open_pair_is_not_taken() {
+    let base = 1 << 20;
+    let its = |ops: &[Op]| {
+        let ops = ops.to_vec();
+        let arm = program(0, base).arm;
+        Program { ops, arm }.run(base, None, None).1.stays()
+    };
+    let begin = Op::LoadExclusive {
+        size: 3,
+        t: 4,
+        n: 0,
+        first: true,
+    };
+    let end = Op::StoreExclusive {
+        size: 3,
+        s: 6,
+        t: 5,
+        n: 0,
+    };
+    let store = |size, number| Op::Store {
+        size,
+        t: 5,
+        n: 0,
+        by: By::Offset,
+        number,
+    };
+    assert!(its(&[begin, end]));
+    assert!(its(&[store(3, 0), begin, store(3, 8), end, store(3, 0)]));
+    assert!(!its(&[begin, store(3, 0), end]));
+    assert!(!its(&[begin, store(0, 7), end]));
+}
+
 /// Programs that stay in their memory, one behind the other in a page, each with its number and its place there. The last word is behind all.
 fn page(first: u64, base: u64) -> (Vec<u32>, Vec<(u64, usize, Program)>) {
     const PAGE: usize = 4096;
@@ -2328,7 +2417,7 @@ fn page(first: u64, base: u64) -> (Vec<u32>, Vec<(u64, usize, Program)>) {
             break;
         }
         let (_, seen) = program.run(base, None, None);
-        if seen.is_astray || !seen.ended {
+        if !seen.stays() || !seen.ended {
             continue;
         }
         let at = words.len();
@@ -2360,7 +2449,7 @@ fn no_store_goes_by_the_value_where_something_is_left_of_a_load_in_between() {
     /// Tried each time as well. Programs 4268953657 and 4234006650 lie there: loops that do the same store twice, of which only the later one
     /// has something left of a load.
     const KNOWN: [u64; 2] = [1_042_225, 1_033_693];
-    let memory = Box::new(Shared([const { AtomicU64::new(0) }; WORDS]));
+    let memory = apart();
     let base = memory.0[0].as_ptr() as u64;
     let first = number("DEPENDS_FIRST").unwrap_or(0);
     let (mut stores, mut depend, mut strict, mut wrong, mut free) = (0, 0, 0, 0, 0);
@@ -2369,6 +2458,7 @@ fn no_store_goes_by_the_value_where_something_is_left_of_a_load_in_between() {
     for page_number in KNOWN.into_iter().chain(pages) {
         let (words, programs) = page(page_number * EACH, base);
         let mut machine = Machine::new(words);
+        machine.memory = base..base + BYTES;
         if page_number % 2 == 1 {
             machine.plan = Plan::new(features());
         }
@@ -2391,7 +2481,9 @@ fn no_store_goes_by_the_value_where_something_is_left_of_a_load_in_between() {
                 machine.exchanged.lock().unwrap().clear();
                 let mut vcpu = starting_at(*at);
                 set(&mut vcpu.cpu, &program.arm);
+                let running = Running(*number, program, interrupt, (0, 0));
                 machine.run(0, &mut vcpu, interrupt, &|_| ());
+                drop(running);
                 let exchanged = machine.exchanged.lock().unwrap().clone();
                 let mut slow = exchanged.iter().peekable();
                 let place = |stored: &Stored| CODE_AT + 4 * (*at as u64 + stored.held.pc as u64);
@@ -2468,13 +2560,14 @@ fn a_store_goes_by_a_value_that_came_back_only_if_that_makes_no_difference() {
     const EACH: u64 = 1 << 12;
     const PAGES: u64 = 10;
     const TIMES: u32 = 6;
-    let memory = Box::new(Shared([const { AtomicU64::new(0) }; WORDS]));
+    let memory = apart();
     let base = memory.0[0].as_ptr() as u64;
     let first = number("DEPENDS_FIRST").unwrap_or(0);
     let (mut tried, mut refused, mut free, mut guards, mut wrong) = (0, 0, 0, 0, 0);
     for page_number in first..first + number("DEPENDS").unwrap_or(PAGES) {
         let (words, programs) = page(page_number * EACH, base);
         let mut machine = Machine::new(words);
+        machine.memory = base..base + BYTES;
         if page_number % 2 == 1 {
             machine.plan = Plan::new(features());
         }
@@ -2512,7 +2605,9 @@ fn a_store_goes_by_a_value_that_came_back_only_if_that_makes_no_difference() {
                 let mut vcpu = starting_at(*at);
                 set(&mut vcpu.cpu, &program.arm);
                 let when = random.below(12 * program.ops.len() as u32 + 40);
+                let running = Running(*number, program, Some(when.into()), machine.change);
                 machine.run(0, &mut vcpu, Some(when.into()), &|_| ());
+                drop(running);
                 let there: [u64; WORDS] = std::array::from_fn(|at| memory.0[at].load(SeqCst));
                 let is_it = |(end, _): &&(Arm, Kind)| same(&vcpu.cpu, end) && there == end.memory;
                 tried += 1;

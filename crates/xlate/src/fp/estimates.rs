@@ -5,11 +5,14 @@
 //! to one part in 2730 and differ between CPUs: rounded, the most that they are off by is one in the last
 //! place. So this takes the lower of the two candidates, and what the middle between them gives, times the operand and less 1, tells
 //! whether it is the other. That is exact in the CPU's singles, as few digits are left of each: so nothing here raises a flag, as
-//! nothing does on ARM. The runtime does what is not a normal number, or has a result that isn't.
+//! nothing does on ARM.
+//!
+//! Zeros and infinities are seen to off the main way, as a program that makes vectors one long has zeros wherever there is nothing. Of
+//! these x86's own estimates are ARM's. The runtime does NaNs, negative numbers' roots, denormal numbers and what has a denormal result.
 
 use a64::{Lanes, Size, V};
 
-use crate::asm::{Cc, RAX, Width};
+use crate::asm::{Alu, Cc, Mem, RAX, RCX, Width, Xmm};
 use crate::emit::Emitter;
 use crate::vector::{SRLD, number_bits, splat};
 use crate::vop::*;
@@ -24,13 +27,40 @@ const HALF: u64 = 0x4000;
 
 impl Emitter<'_> {
     pub(crate) fn estimate(&mut self, root: bool, lanes: Lanes, vd: V, vn: V) {
-        let [t, u, w] = self.vector_scratch();
+        let [_, u, w] = self.vector_scratch();
         let mut n = self.vector_read(vn, w);
         if lanes == Lanes::Low {
             // Then no lane has anything else, which could raise a flag or trap.
             self.vector1(VMOVDDUP, w, n);
             n = w;
         }
+        let one = lanes == Lanes::One;
+        if self.is_again() {
+            let n = self.known(n, w);
+            self.estimate_with_ends(root, one, n);
+        } else {
+            self.not_ordinary(root, n);
+            self.test_lanes(one);
+            self.again_if(Cc::Ne);
+            self.estimate_of_ordinary(root, one, n);
+        }
+        self.vector_finish(vd, lanes, Size::S, u);
+        // Zeros and infinities, which come back from the other way, are neither NaNs nor small.
+        if !self.is_checked() {
+            if vn != vd {
+                self.vector_numbers_are(vn, number_bits(lanes, Size::S));
+            }
+            self.vector_numbers_are(vd, number_bits(Lanes::Full, Size::S));
+        }
+        if root {
+            // The operand is less than 2^128.
+            self.vector_is_no_smaller(vd, 64);
+        }
+    }
+
+    /// The first scratch register = the lanes with a number that is not normal, or whose estimate isn't.
+    fn not_ordinary(&mut self, root: bool, n: Xmm) {
+        let [t, ..] = self.vector_scratch();
         let words = |value| splat(Size::S, value);
         // The sign is shifted out of the way, or a negative number is one of the rare. Then the least of the
         // good ones becomes the least integer, and what is above the greatest is above as an integer too.
@@ -48,11 +78,66 @@ impl Emitter<'_> {
             self.asm.vector(VPADDD, t, t, least);
         }
         self.asm.vector(VPCMPGTD, t, t, greatest);
+    }
+
+    /// Whether the first scratch register has any lane that counts.
+    fn test_lanes(&mut self, one: bool) {
+        let [t, ..] = self.vector_scratch();
         self.asm.general_from(VMOVMSKPS, Width::B32, RAX, t);
-        let one = lanes == Lanes::One;
         self.asm.test_imm(Width::B32, RAX, if one { 1 } else { 15 });
+    }
+
+    /// The second scratch register = the estimates, off the main way. Whoever takes this way comes back to code that counts on having no NaN.
+    fn estimate_with_ends(&mut self, root: bool, one: bool, n: Xmm) {
+        /// FPSR's bit for a division by zero.
+        const BY_ZERO: i32 = 1 << 1;
+        let [t, u, w] = self.vector_scratch();
+        let (ends, theirs) = (Self::waiting(1), Self::waiting(2));
+        let words = |value| splat(Size::S, value);
+        // Shifted, a zero of either sign is 0. Of the infinities a root is only of the positive one.
+        self.asm.vector(VPADDD, u, n, n);
+        let zero = self.asm.constant(0);
+        self.asm.vector(VPCMPEQD, u, u, zero);
+        self.asm.general_from(VMOVMSKPS, Width::B32, RCX, u);
+        let infinity = self.asm.constant(words(0x7f80_0000));
+        self.asm.vector(VPCMPEQD, t, n, infinity);
+        self.asm.vector(VPOR, u, u, t);
+        if !root {
+            let infinity = self.asm.constant(words(0xff80_0000));
+            self.asm.vector(VPCMPEQD, t, n, infinity);
+            self.asm.vector(VPOR, u, u, t);
+        }
+        self.not_ordinary(root, n);
+        self.asm.vector(VPANDN, t, u, t);
+        self.test_lanes(one);
         self.rare_elsewhere_if(Cc::Ne);
 
+        self.vector1(if root { VRSQRTPS } else { VRCPPS }, t, n);
+        self.asm.vector(VPAND, t, t, u);
+        self.asm.vector_store_all(ends, u);
+        self.asm.vector_store_all(theirs, t);
+        // An ordinary number takes their place, as the rest is to raise no flag.
+        self.asm.vector(VPANDN, w, u, n);
+        let unit = self.asm.constant(words(0x3f80_0000));
+        self.asm.vector(VPAND, u, u, unit);
+        self.asm.vector(VPOR, w, w, u);
+        self.estimate_of_ordinary(root, one, w);
+        self.asm.vector_load_all(t, ends);
+        self.asm.vector(VPANDN, u, t, u);
+        self.asm.vector_load_all(t, theirs);
+        self.asm.vector(VPOR, u, u, t);
+
+        self.asm.test_imm(Width::B32, RCX, if one { 1 } else { 15 });
+        let none = self.asm.skip_if(Cc::E);
+        let fpsr = Mem::state(core::mem::offset_of!(state::Cpu, fpsr));
+        self.asm.alu_imm(Width::B32, Alu::Or, fpsr, BY_ZERO);
+        self.asm.land(none);
+    }
+
+    /// The second scratch register = the estimates of numbers that are normal, as they are.
+    fn estimate_of_ordinary(&mut self, root: bool, one: bool, n: Xmm) {
+        let [t, u, w] = self.vector_scratch();
+        let words = |value| splat(Size::S, value);
         // The middle of the numbers with these digits: 8 of them, or 7 for the root.
         let kept = self.asm.constant(words(KEPT));
         let (digits, half) = if root {
@@ -89,17 +174,6 @@ impl Emitter<'_> {
         self.vector_shift(SRLD, w, w, 17);
         self.asm.vector(VPADDD, u, u, w);
         self.asm.vector(VPAND, u, u, kept);
-        self.vector_finish(vd, lanes, Size::S, u);
-        if !self.is_checked() {
-            if vn != vd {
-                self.vector_numbers_are(vn, number_bits(lanes, Size::S));
-            }
-            self.vector_numbers_are(vd, number_bits(Lanes::Full, Size::S));
-        }
-        if root {
-            // The operand is less than 2^128.
-            self.vector_is_no_smaller(vd, 64);
-        }
     }
 }
 

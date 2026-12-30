@@ -1,0 +1,46 @@
+{
+ "name": "Try",
+ "on": {
+  "push": {
+   "branches": [
+    "public/try/**"
+   ]
+  }
+ },
+ "permissions": {
+  "contents": "read"
+ },
+ "env": {
+  "CARGO_TERM_COLOR": "never"
+ },
+ "jobs": {
+  "try": {
+   "runs-on": "ubuntu-26.04",
+   "timeout-minutes": 42,
+   "steps": [
+    {
+     "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+     "with": {
+      "persist-credentials": false
+     }
+    },
+    {
+     "run": "rustup toolchain install"
+    },
+    {
+     "uses": "taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a",
+     "with": {
+      "tool": "cargo-nextest@0.9.151"
+     }
+    },
+    {
+     "shell": "bash",
+     "env": {
+      "RUN": "grep -m1 \"model name\" /proc/cpuinfo\ncargo test --locked -q -p xlate --test depends --no-run 2>&1 | tail -5\nb=$(ls -t target/debug/build/xlate/*/out/depends-* 2>/dev/null | grep -v \"\\.d$\" | head -1)\nbad=0\none() { f=$2; DEPENDS=${3:-100} DEPENDS_FIRST=$f $b --nocapture > o$1 2>&1; e=$?; echo \"turn $1 first $f ENDED $e $(grep -a \"test result\" o$1)\"; [ $e = 0 ] || grep -a -A75 \"panicked\\|in program\\|^program\" o$1 | cut -c1-900 | head -100; }\nfor t in $(seq 1 60); do\nif [ $((t % 6)) = 0 ]; then f=1270060; else f=$(( (RANDOM << 15 | RANDOM) % 500000000 )); fi\none $t $f & [ $((t % 4)) = 0 ] && wait\ndone; wait"
+     },
+     "run": "echo \"FAR BEGINS\"; r=0; timeout 30m bash -c \"$RUN\" 2>&1 || r=$?; echo; echo \"FAR ENDS $r on $(sed -n \"s/^model name.*: //p;T;q\" /proc/cpuinfo)\"; exit $r"
+    }
+   ]
+  }
+ }
+}

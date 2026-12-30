@@ -167,6 +167,27 @@ extern "C" fn main() {
         0
     );
     part!(
+        "an estimate of a root",
+        "frsqrte v0.4s, v1.4s",
+        four(FOUR),
+        0,
+        four(0x3eff_8000)
+    );
+    part!(
+        "estimates of roots, one of zero",
+        "frsqrte v0.4s, v1.4s",
+        four(FOUR) & !0xffff_ffff,
+        0,
+        four(0x3eff_8000) & !0xffff_ffff | INFINITY
+    );
+    part!(
+        "estimates of one by zero",
+        "frecpe v0.4s, v1.4s",
+        0,
+        0,
+        four(INFINITY)
+    );
+    part!(
         "an estimate of a negative number's root",
         "frsqrte v0.4s, v1.4s",
         four(MINUS_FOUR),

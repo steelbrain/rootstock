@@ -1,6 +1,7 @@
 //! Several vCPUs in one process, which run the same translated code on the same memory.
 
 use std::mem::take;
+use std::ops::Range;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst, fence};
 
@@ -45,6 +46,8 @@ pub(crate) struct Machine {
     pub(crate) change: (u64, u64),
     /// How many store-exclusives failed as others had stored something.
     pub(crate) refused: AtomicUsize,
+    /// Where the programs' memory is, for those that can leave it.
+    pub(crate) memory: Range<u64>,
 }
 
 /// A store-exclusive as it was done by hand.
@@ -115,6 +118,7 @@ impl Machine {
             exchanged: Mutex::default(),
             change: (0, 0),
             refused: AtomicUsize::new(0),
+            memory: 0..u64::MAX,
         }
     }
 
@@ -283,7 +287,11 @@ impl Host for Vm<'_> {
         Next::Leave
     }
 
-    fn data_fault(&mut self, _: &mut Vcpu, _: u32, _: u64, _: bool) -> AfterFault {
+    fn data_fault(&mut self, vcpu: &mut Vcpu, word: u32, va: u64, write: bool) -> AfterFault {
+        println!(
+            "fault at {va:#x}, write {write}, by {word:08x} at {:#x}, X {:x?}",
+            vcpu.cpu.pc, vcpu.cpu.x
+        );
         Next::Leave.into()
     }
 
@@ -346,6 +354,11 @@ impl Memory for Vm<'_> {
         new: u128,
     ) -> Result<u128, Undone> {
         self.machine.by_hand.fetch_add(1, SeqCst);
+        let memory = &self.machine.memory;
+        assert!(
+            memory.contains(&va),
+            "by hand at {va:#x}, outside {memory:x?}"
+        );
         if take(&mut self.is_strict)
             && let Ok(mut exchanged) = self.machine.exchanged.lock()
         {
@@ -354,7 +367,8 @@ impl Memory for Vm<'_> {
                 x: vcpu.cpu.x,
             });
         }
-        // SAFETY: the programs reach nothing but a `Shared`, whose size is a multiple of 16 bytes, as its place is.
+        // SAFETY: the programs reach nothing but a `Shared`, whose size is a multiple of 16 bytes, as its place is. Those that could leave
+        // it have its place in `memory`.
         Ok(unsafe { runtime::exchange(va as *mut u8, bytes, old, new) })
     }
 }

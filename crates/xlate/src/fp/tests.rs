@@ -1290,6 +1290,99 @@ fn steps_to_a_quotient_and_a_root_learn_of_zero_and_infinity() {
     }
 }
 
+/// A program that makes vectors one long has a zero wherever there is nothing: then too the unit makes the estimates, whatever else is
+/// beside it, and code behind them that counts on what the estimates are has them right.
+#[test]
+fn estimates_of_zeros_and_infinities_need_no_runtime() {
+    // The negative ones that have no root are behind the others.
+    const NUMBERS: [u64; 10] = [
+        0,
+        0x8000_0000,
+        0x7f80_0000,
+        0x4080_0000,
+        0x0080_0000,
+        0x7e7f_ffff,
+        0x3f12_3456,
+        0xff80_0000,
+        0xc080_0000,
+        0x8080_0001,
+    ];
+    let vectors = vector_forms();
+    let is_estimate = |&word: &u32| {
+        matches!(
+            decode(word),
+            Inst::V2 {
+                op: V2Op::Frecpe | V2Op::Frsqrte,
+                esz: Size::S,
+                ..
+            }
+        )
+    };
+    let words: Vec<u32> = vectors
+        .values()
+        .flatten()
+        .copied()
+        .filter(is_estimate)
+        .collect();
+    assert!(words.len() >= 6, "{words:x?}");
+    let mut window = Box::new([0; WINDOW_BYTES]);
+    for features in [Features::default(), Features::AVX512] {
+        let plan = Plan::new(features);
+        if plan.features.has(Features::AVX512) && !is_x86_feature_detected!("avx512vl") {
+            continue;
+        }
+        let translator = Counting(Translator::new(plan.clone()), 0);
+        let mut tester = Tester::new(translator, plan).unwrap();
+        for (&word, [d, n]) in words.iter().flat_map(|word| {
+            [[0, 1], [1, 1], [30, 17], [15, 31]].map(|registers| (word, registers))
+        }) {
+            let word = word & !0x3ff | n << 5 | d;
+            let is_root = matches!(
+                decode(word),
+                Inst::V2 {
+                    op: V2Op::Frsqrte,
+                    ..
+                }
+            );
+            let numbers = &NUMBERS[..if is_root { 7 } else { NUMBERS.len() }];
+            for (fpcr, turn) in [0, FZ, DN, FZ | DN]
+                .into_iter()
+                .flat_map(|fpcr| (0..numbers.len().pow(2)).map(move |turn| (fpcr, turn)))
+            {
+                let mut before = State {
+                    x: [0; 31],
+                    sp: 0,
+                    pc: CODE_AT,
+                    nzcv: 0,
+                    v: [!0; 32],
+                    fpcr,
+                    fpsr: 0,
+                };
+                let number = |lane: usize| {
+                    let (first, second) = (turn % numbers.len(), turn / numbers.len());
+                    u128::from(numbers[(first + lane * second) % numbers.len()])
+                };
+                before.v[n as usize] =
+                    (0..4).fold(0, |all, lane| all | number(lane) << (32 * lane));
+                let (after, _) = expected(&before, &[word]);
+                let mut now = before;
+                let mut memory = Window {
+                    at: WINDOW_AT,
+                    bytes: &mut window,
+                };
+                let outcome = tester.run(&[word], &mut now, &mut memory);
+                assert_eq!(
+                    (outcome, now.v, now.fpsr),
+                    (Outcome::Done, after.v, after.fpsr),
+                    "{}: {before:x?}",
+                    decode(word)
+                );
+            }
+        }
+        assert_eq!(tester.translator().1, 0);
+    }
+}
+
 /// As it is for rays that pass by a ball: a compiler draws the root out of `sqrt(d > 0 ? d : 0)`. Once a root has met that often, it gives
 /// the right answer by itself for negative numbers and all others.
 #[test]

@@ -240,7 +240,8 @@ the unit is made again and does them by itself (`fp::learns`).
 | | the other FCVT of lanes; FRINTA of one S from 2^31 on, and of one D from 2^63 on | asks |
 | Any | FRINT32 and FRINT64 of vectors; FRECPE and FRSQRTE of D; FRECPX; FCVTXN; URECPE, URSQRTE; SQRDMLAH and SQRDMLSH of S lanes; SQSHL, UQSHL, SQRSHL and UQRSHL by a register, of S and D lanes; all with FPCR's FZ, DN or AHP set, but for ordinary numbers | asks |
 
-FADD, FSUB, FMUL, FDIV, FCMP and FCMEQ take a NaN in the unit from the start. A signaling NaN always asks.
+FADD, FSUB, FMUL, FDIV, FCMP and FCMEQ take a NaN in the unit from the start, and FRECPE and FRSQRTE of S take zeros and infinities, but no NaN, off the main way.
+A signaling NaN always asks.
 
 Four starts of macOS 27 up to the desktop with a monitor that counts, on 29 December 2026, had 6,600 to 36,000 such visits, 6 to 34 ms in all: FCVTZU of a D to a general
 register 2,500 to 5,300, a FMAXP of halves 29,800 in one of the four, FMLA with a NaN 1,900 to 3,200, FCVTZS of one D 280 to 1,600. No FCMPE, FMAX of S or D, or FRINTA was among the
