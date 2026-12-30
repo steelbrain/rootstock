@@ -71,6 +71,7 @@ impl Wider {
     }
 
     pub(crate) fn has(&self, cpu: usize) -> bool {
+        step();
         self.0[cpu].load(Ordering::SeqCst) == STILL
     }
 
@@ -85,6 +86,7 @@ impl Wider {
     /// Whether no vCPU goes by such a mapping, or is still in code that it found by one.
     fn have_none(&self, moments: &Moments) -> bool {
         self.0.iter().all(|its| {
+            step();
             let at = its.load(Ordering::SeqCst);
             if at == NEVER {
                 return true;
@@ -224,13 +226,19 @@ impl Parts {
         if !wider.have_none(moments) {
             return false;
         }
-        let counts = (first..=last).map(|part| self.of(part).load(Ordering::SeqCst));
+        let counts = (first..=last).map(|part| {
+            step();
+            self.of(part).load(Ordering::SeqCst)
+        });
         let all = counts.fold(0, |all, count| all | count);
         if all & !LARGER == 0 {
             return true;
         }
         let (start, end) = (va.start() / PAGE, va.end() / PAGE);
-        let is_zero = |count: &AtomicU32| count.load(Ordering::SeqCst) == 0;
+        let is_zero = |count: &AtomicU32| {
+            step();
+            count.load(Ordering::SeqCst) == 0
+        };
         all & LARGER == 0
             && end - start < FEW_PAGES
             && (start..=end).all(|at| self.0.pages.get(page(at * PAGE)).is_none_or(is_zero))

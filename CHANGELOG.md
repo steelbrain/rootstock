@@ -15,6 +15,15 @@ QEMU, must have the same one.
 - On a host that is a virtual machine itself, a program could stand for good at a lock or a list that it takes something from with a pair of exclusives. It has to be alone for
   that for a moment, and gave the other virtual processors 50 us to stop, at each try. Where they always take longer, the next try now waits for twice as long. It was seen on one of GitHub's
   machines (EPYC 9V45), in a test.
+- Under Windows macOS could stand still for minutes while other programs used all of the PC's CPUs: its virtual processors slept in a row for one lock of the
+  kernel's, and each was given a CPU only some 3 ms after it was woken. While wakes are that late, one that waits for a lock stays awake for a while first.
+- On arm64 hosts a program or a kernel could be told that its code is missing, at an address where it never was. That could happen when two virtual processors
+  found at once that the room for the code that replaces single instructions was full. We found it by reading, and have seen it only with a pause made on purpose.
+- On arm64 hosts, as that room was full, a page of code made in that very moment could lead into replacing code that was gone. No run has shown a wrong result
+  from it. Found by [SirBryan](https://github.com/SirBryan) in [#2](https://github.com/steelbrain/rootstock/issues/2).
+- On arm64 hosts a program or a kernel could also be told that its code is missing if the host took a virtual processor's CPU away for a moment just as the
+  system mapped something near that code. This too was seen only with a pause made on purpose. Found and mended by [SirBryan](https://github.com/SirBryan) in
+  [#2](https://github.com/steelbrain/rootstock/issues/2).
 
 ### Faster
 
@@ -25,6 +34,11 @@ QEMU, must have the same one.
 - The monitor's file says where the translated code of the guest's kernel will be, so that a program that starts it can have that code, which runs more than any other, in the host's large
   pages before the guest takes them all: `MONITOR_KERNELS_CODE` in the monitor's header. In 48 MiB of large pages macOS's kernel takes 9 % fewer cycles for the same work, which is 2 % of all
   that macOS's translated code takes, measured on a Zen 4 with windows dragged beside a browser. A program that doesn't look at it goes on as before.
+
+### Changed
+
+- Where the host has to read a kept translation from its disk, a virtual processor no longer waits for it, up to 0.3 ms each time. It translates what it needs by itself, and later finds the
+  rest in the file. With a disk that takes 0.1 ms for a read, the first visit to a page of a program's code takes 51 to 81 microseconds in our test, where it took 245.
 
 ## 0.1.0-beta.6 - 2026-12-30
 

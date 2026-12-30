@@ -37,6 +37,7 @@ them. They say whether a machine treats exceptions, system registers, page table
 | `whole` | Stores of 16 and 32 bytes, which a machine may do by other means to make them one step: what they write, how they fault, in memory of every type and with the MMU off, and between LDXR and STXR |
 | `keys` | A kernel that signs its returns, its pointers and the registers it saves with keys of its own, and seven programs with other keys that sign theirs, on 4 vCPUs: a timer interrupts the programs, and any vCPU goes on with one. A key that isn't changed at an entry or exit ends a program on a CPU that checks |
 | `pieces` | 17,200 functions in 500 MiB of code that lies as macOS's shared library cache does: pieces of 125 MiB, at no multiple of 32 KiB, with 1.1 to 4 MiB between two of them. A machine that puts code of its own within a branch's reach has only these gaps for it. It says how long a call takes, and that with much room between the pieces |
+| `gaps` | 2,640 pages of code full of an instruction that not every CPU has, on 4 vCPUs, with nothing mapped near them. A machine that puts code of its own there runs out of room, and starts anew while others run that code. Then one vCPU writes to page table entries that say that nothing is there, as 3 run code near it |
 | `wide` | A kernel and four programs, by turns on 4 vCPUs, of whom each comes to 10,000 pages that lie 2 MiB apart. A machine that makes page tables for its CPU from these needs one for each page, so each of the five wants more than all that there is room for |
 | `straddle-16k`, `straddle-4k` | Loads and stores of every form over the ends of pages, which go and come back in another frame while a block runs, against a model |
 
@@ -48,7 +49,7 @@ there with a program's number in `x0`. The program writes lines to the serial po
 `BARE_ONLY=NAME cargo xtask vm bare_programs_see` runs one of them. `cargo xtask vm --checks bare_programs_see` has the monitor
 compare what vCPUs may enter with ARM's tables meanwhile: see the monitor's [`checks.rs`](../monitor/src/checks.rs).
 
-Those of `order`, `remap`, `overtaken`, `recode`, `regions`, `hot`, `endings`, `straddle`, `wakes`, `handoff`, `messages`, `keys` and `threads` look for races between vCPUs, and a short run may miss one. `BARE_EFFORT=10 cargo xtask vm
+Those of `order`, `remap`, `overtaken`, `recode`, `regions`, `hot`, `endings`, `straddle`, `wakes`, `handoff`, `messages`, `keys`, `gaps` and `threads` look for races between vCPUs, and a short run may miss one. `BARE_EFFORT=10 cargo xtask vm
 bare_programs_see --profile long` has them do ten times as much. `BARE_CPUS=8` gives the first four 8 vCPUs in place of
 4: two sets of 4 run each litmus test side by side, and in the others 7 use what the first one changes, or all 8 share
 the tables. `BARE_CPUS=3` gives them 3, all but `order`, whose tests need 4, for a machine with 3 CPUs to spare: a race needs vCPUs that run at the same time.
@@ -180,6 +181,7 @@ for it, and for how long how many were at work at once; and then all that the mo
 | `turned` | A loop through 8,192 functions, one of eight in each of 256 pages of a library that has run whole, before 24 other programs have taken the memory for translated code and after that: what its first turn costs then, and each one behind it. With `--file` as in a machine's second start |
 | `large` | 256, 512 and 1,024 functions of 256 instructions, one of eight in a library of 8 MiB that has run whole, after 16 other programs have taken the memory for translated code: what a call costs. With `--small-code` by turns in small and in large pages of the host |
 | `products` | The innermost loop of a product of matrices in single precision, four, six and eight rows of input by eight columns of weights: 14, 20 and 26 vector registers in use, 8 to 16 of them sums. A CPU without AVX-512 has homes for 13 |
+| `sparse` | 24 programs of 200 pages are each opened for the first time, and want 1, 2 or 8 functions of each page. With `--file` they were translated in a start before, and the host reads each piece of that from a disk that takes 0.1 ms: what it costs to go there |
 | `tiny` | Two rows of numbers made into one, by a weight for each, with FPCR.FZ: ordinary numbers, denormal ones, the least normal ones, and NaNs |
 | `stops` | The timer's interrupt somewhere in a long run of the kernel's, at another place each time, with warm and with cold caches. Then a loop over numbers, alone and with a tick each millisecond: what comes after the tick is to be as quick as what was before |
 | `inside` | Three calls, one in the other, and in the last one something that the monitor does: a register read or written, TTBR0 written, a `TLBI` |

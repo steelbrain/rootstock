@@ -1858,6 +1858,7 @@ impl Runs {
             if key.is_some_and(|key| run.pages.get(key).is_none()) || run.pages.all.is_empty() {
                 return Asking::Gone;
             }
+            step();
             let is_noted = may_be_noted && self.noted.load(Ordering::SeqCst) != noted;
             if vcpu.times != times || is_noted {
                 continue;
@@ -3346,6 +3347,7 @@ impl Inner {
             if let Some(its) = run.pages.get_mut(&key) {
                 its.bits = its.bits.max(by.bits);
                 its.global |= by.global;
+                step();
                 runs.noted.fetch_add(1, Ordering::SeqCst);
                 if by.global
                     && let Some(names) = &mut self.runs

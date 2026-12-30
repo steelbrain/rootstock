@@ -159,7 +159,7 @@ pages that run in one piece, and loses nothing by it: a call takes 1.2 µs, as w
 All copies and stubs are thrown away when the copies take half of the monitor's memory, or the stubs an eighth. So for that hour of macOS it needs some 800 MiB. A page whose stubs are in a region that is full by now keeps them.
 
 **When the guest maps something there later**, no `TLBI` tells, as nothing was mapped before. So the entries of its page tables that say so are watched: their pages are mapped read-only, and before a write to one
-of these entries is done the region is given up for that address space. Its mappings go, and every vCPU has to leave guest code once, so that none is in a stub any more. The code there gets another region when
+of these entries is done the region is given up for that address space. Its mappings go, and every vCPU has to leave guest code once, so that none is in a stub any more. One that goes on in its stub after a stop there, as for a page of stubs that it has not mapped yet, has not left. The code there gets another region when
 it next runs. The place is chosen where not even a table is, so this happens when a process ends and seldom before.
 
 **A kernel's registers** are words in memory, in `state::Private`, whose page EL1's stubs reach. Only what traps here is `el1`'s to do.

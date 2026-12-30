@@ -368,6 +368,8 @@ fn try_orders(history: &History, first: u64, count: u64) {
 /// Every order in which the vCPUs take turns as `order` says, from [`Start`] on: one after the other for so many steps, of
 /// `(each, most)` every `each` up to `most`, with 0 as far as it gets, and the last ones too. For what takes several stops at the right
 /// places. What [`Start`] tells is what the others have to wait for.
+///
+/// Each goes on to [`FURTHER`] times as many as `most`, unless it has come to its end by then, or waits.
 #[track_caller]
 fn hold_stops(history: &History, order: &[(usize, usize, usize)], last: &[usize]) {
     if !is_for_this_part() {
@@ -379,6 +381,11 @@ fn hold_stops(history: &History, order: &[(usize, usize, usize)], last: &[usize]
     }
 }
 
+/// `most` was enough when the history was written. Steps come with the code, and a place that takes two stops moved behind that without a word: the
+/// history of 29 December no longer found its fault. 66 plans ended before their vCPUs did by then. All histories with this took 414 s in place of
+/// 383, as a plan stops where there is nothing more.
+const FURTHER: usize = 4;
+
 #[track_caller]
 fn hold_stops_of_this(history: &History, order: &[(usize, usize, usize)], last: &[usize]) {
     // It is this one's turn then, and at the end of its step the first one's.
@@ -388,6 +395,8 @@ fn hold_stops_of_this(history: &History, order: &[(usize, usize, usize)], last: 
     let starts = (starts != order[0].0).then_some((starts, 1));
     let shortest = |&(_, each, _): &(usize, usize, usize)| if each == 0 { usize::MAX } else { 1 };
     let mut lengths: Vec<_> = order.iter().map(shortest).collect();
+    // Whether more steps made another order, since those before in the list began anew.
+    let mut cut = vec![false; order.len()];
     loop {
         let stops = order.iter().zip(&lengths).map(|(of, &steps)| (of.0, steps));
         let last = last.iter().map(|&cpu| (cpu, usize::MAX));
@@ -395,22 +404,26 @@ fn hold_stops_of_this(history: &History, order: &[(usize, usize, usize)], last: 
         for all_are_few in [false, true] {
             match went(history, Choice::Plan(plan.clone()), all_are_few) {
                 // Both ways are the same.
-                Ok(ran) if !ran.few_asked => break,
-                Ok(_) => {}
+                Ok(ran) => {
+                    let its = ran.cut.iter().skip(starts.iter().count());
+                    cut.iter_mut().zip(its).for_each(|(cut, its)| *cut |= its);
+                    if !ran.few_asked {
+                        break;
+                    }
+                }
                 Err(why) => panic!("{why}\n{plan:?}, all few: {all_are_few}, of {history:#x?}"),
             }
         }
-        let more = lengths
-            .iter_mut()
-            .zip(order)
-            .find_map(|(steps, &(_, each, most))| {
-                if each != 0 && *steps + each <= most {
-                    *steps += each;
-                    return Some(());
-                }
-                *steps = if each == 0 { usize::MAX } else { 1 };
-                None
-            });
+        let more = (0..order.len()).find(|&at| {
+            let (_, each, most) = order[at];
+            let cut = core::mem::take(&mut cut[at]) && each != 0;
+            if cut && lengths[at] + each <= most * FURTHER {
+                lengths[at] += each;
+                return true;
+            }
+            lengths[at] = if each == 0 { usize::MAX } else { 1 };
+            false
+        });
         if more.is_none() {
             let mut meets = needs(history)
                 .filter(|event| matches!(event, Event::Waits | Event::Overtaken))
