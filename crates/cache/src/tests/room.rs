@@ -65,10 +65,7 @@ impl Full {
     }
 
     fn waiting(waits: Waits) -> Full {
-        let [user, kernel] = [(); 2].map(|()| Level {
-            code: area(AREA),
-            tables: area(4096),
-        });
+        let [user, kernel] = levels(AREA, 4096);
         let at = At(user.code.run(0));
         let marks = (0..CPUS).map(|_| marks()).collect();
         let cache = Cache::new_for(user, kernel, CPUS, 16, waits).marking(marks);

@@ -34,6 +34,23 @@ pub(crate) fn area(len: usize) -> Area {
     unsafe { Area::new(write, write.as_ptr() as u64, len) }.unwrap()
 }
 
+/// The areas of a cache's two levels, with `code` bytes for units in each and `tables` for tables. All in one piece of memory: a gate of one
+/// level leads to a stub in the other's area, and pieces of their own once in a while are more than 2 GiB from each other.
+pub(crate) fn levels(code: usize, tables: usize) -> [Level; 2] {
+    let (code, tables) = (code.next_multiple_of(64), tables.next_multiple_of(64));
+    let all = memory(2 * (code + tables));
+    let part = |from: usize, len: usize| {
+        // SAFETY: what is asked for below lies in the memory, one part behind the other.
+        let write = unsafe { all.add(from) };
+        // SAFETY: it lives for ever, and nothing else has it.
+        unsafe { Area::new(write, write.as_ptr() as u64, len) }.unwrap()
+    };
+    [0, code + tables].map(|from| Level {
+        code: part(from, code),
+        tables: part(from + code, tables),
+    })
+}
+
 /// So many bytes, all of them 0, that live for ever.
 fn memory(len: usize) -> NonNull<u8> {
     #[repr(C, align(64))]
@@ -166,14 +183,7 @@ pub(crate) fn marking_in(mut b: Bench) -> (Bench, [&'static MarkSet; 3]) {
 
 /// With `code` bytes for the units of each level.
 pub(crate) fn bench_of(code: usize) -> Bench {
-    let user = Level {
-        code: area(code),
-        tables: area(4096),
-    };
-    let kernel = Level {
-        code: area(code),
-        tables: area(4096),
-    };
+    let [user, kernel] = levels(code, 4096);
     let at = At(user.code.run(0));
     Bench {
         // One that runs, and two whose tables stay in use while it does.
@@ -6634,11 +6644,7 @@ fn the_table_asked_for_longest_ago_makes_room_and_waits_for_the_vcpus_in_it() {
 fn a_large_table_is_made_in_parts_with_room_for_others_between_them() {
     // The first table of a context has 256 bytes here, the second one 128 KiB: five parts, and there is room for two of them.
     const SECOND: u32 = 8192;
-    let level = || Level {
-        code: area(CODE),
-        tables: area(260 << 10),
-    };
-    let (user, kernel) = (level(), level());
+    let [user, kernel] = levels(CODE, 260 << 10);
     let at = At(user.code.run(0));
     let cache = Cache::new(user, kernel, 3, 16).backed(SECOND);
     let b = Bench { cache, at };

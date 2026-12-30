@@ -15,7 +15,7 @@ use super::*;
 use crate::area::load_16;
 use crate::chunks::CHUNK;
 use crate::queue::BLOCK;
-use crate::tests::{At, MARKED, area, marks};
+use crate::tests::{At, MARKED, levels, marks};
 use crate::x86::{EXIT_CALL, EXIT_LEN, INT3, REGION_OPCODE};
 
 /// Turns of the vCPUs between two drops of a thread that drops for no reason.
@@ -1329,11 +1329,8 @@ fn assert_all_can_be_had(cache: &Cache, world: &World, addresses: &At) {
 fn round(world: &World, number: u64) -> (Did, [u64; 4]) {
     let is_marking = world.kind != Kind::Bare;
     let seeds = number << 16;
-    let level = || Level {
-        code: area(world.code),
-        tables: area(TABLES * world.entries as usize * size_of::<Entry>()),
-    };
-    let (user, kernel) = (level(), level());
+    let tables = TABLES * world.entries as usize * size_of::<Entry>();
+    let [user, kernel] = levels(world.code, tables);
     let link = user.code.run(0);
     // There may be fewer CPUs than threads. One that only spins keeps the CPU from whoever has the lock.
     let cache = Cache::new_for(
