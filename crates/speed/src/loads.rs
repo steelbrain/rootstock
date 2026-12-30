@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 use std::time::Instant;
 use std::{env, iter, mem, process};
 
-use crate::count::{CYCLES, Counter, INSTRUCTIONS};
+use crate::count::{CYCLES, Counter, INSTRUCTIONS, least, times};
 use crate::hot;
 
 /// Runs of each side.
@@ -65,8 +65,8 @@ impl Took {
         Took {
             nanoseconds: self.nanoseconds.min(other.nanoseconds),
             kernel: self.kernel.min(other.kernel),
-            cycles: self.cycles.min(other.cycles),
-            instructions: self.instructions.min(other.instructions),
+            cycles: least(self.cycles, other.cycles),
+            instructions: least(self.instructions, other.instructions),
         }
     }
 }
@@ -90,14 +90,12 @@ fn timed(mut command: Command, directory: &str, to: &Path) -> Result<Took, Strin
         .envs(environment)
         .stdin(Stdio::null())
         .stdout(File::create(to).map_err(shown)?);
-    let mut counters = [CYCLES, INSTRUCTIONS].map(Counter::of_children);
+    let counters = [CYCLES, INSTRUCTIONS].map(Counter::of_children);
     let kernel = kernel_time();
     let start = Instant::now();
     let status = command.status().map_err(shown)?;
     let nanoseconds = start.elapsed().as_nanos() as u64;
-    let [cycles, instructions] = counters
-        .each_mut()
-        .map(|counter| counter.read().unwrap_or(0));
+    let [cycles, instructions] = counters.map(|counter| counter.read().unwrap_or(0));
     if !status.success() {
         return Err(format!("{status}"));
     }
@@ -226,7 +224,7 @@ pub(crate) fn compare(
         let share = [
             of(native.nanoseconds, cold.nanoseconds),
             of(native.nanoseconds, warm.nanoseconds),
-            of(native.cycles, warm.cycles),
+            times(native.cycles, warm.cycles),
         ];
         for (all, share) in shares.iter_mut().zip(share) {
             all.push(share);
@@ -240,7 +238,7 @@ pub(crate) fn compare(
             100.0 * share[0],
             100.0 * share[1],
             100.0 * share[2],
-            of(warm.instructions, native.instructions),
+            times(warm.instructions, native.instructions),
             load_now(),
         );
     }

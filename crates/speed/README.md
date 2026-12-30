@@ -61,7 +61,8 @@ Each program has a start of the machine of its own. One of `--kernel` runs twice
 kernel's code for it isn't new to the translator then. Before a whole program one that does nothing has run.
 
 Cycles and instructions are the CPU's own counts of this process outside the kernel, by `perf_event_open`. On a machine
-that does other work too, trust them more than the times.
+that does other work too, trust them more than the times. A count that the CPU didn't keep all the time, as its few
+counters had other things to count too, isn't shown.
 
 ## The programs
 

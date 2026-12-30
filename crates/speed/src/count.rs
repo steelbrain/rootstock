@@ -32,6 +32,10 @@ struct Attributes {
 const EXCLUDE_KERNEL: u64 = 1 << 5 | 1 << 6;
 /// The children that this process starts from then on, too.
 const INHERIT: u64 = 1 << 1;
+/// The CPU counts it all the time that the thread runs, or never: an end of the file is read then.
+const PINNED: u64 = 1 << 2;
+/// `PERF_FORMAT_TOTAL_TIME_ENABLED` and `PERF_FORMAT_TOTAL_TIME_RUNNING`.
+const TIMES: u64 = 3;
 /// `PERF_SAMPLE_IP`.
 const SAMPLE_ADDRESS: u64 = 1;
 
@@ -42,6 +46,7 @@ fn open(process: u32, config: u64, period: u64, flags: u64) -> io::Result<File> 
             config,
             period,
             sample: if period == 0 { 0 } else { SAMPLE_ADDRESS },
+            read: TIMES,
             flags: EXCLUDE_KERNEL | flags,
             ..Attributes::default()
         },
@@ -69,23 +74,48 @@ fn open_as(attributes: &Attributes, process: u32) -> io::Result<File> {
     Ok(unsafe { File::from_raw_fd(fd as i32) })
 }
 
-/// Counts from when it was made.
+/// What it has counted, or nothing if the CPU did not count it all the time, as it had other things to count.
+fn whole(mut file: &File) -> io::Result<Option<u64>> {
+    let mut bytes = [[0; 8]; 3];
+    file.read_exact(bytes.as_flattened_mut())?;
+    let [count, enabled, running] = bytes.map(u64::from_ne_bytes);
+    Ok((enabled == running).then_some(count))
+}
+
+/// Counts from when it was made. The least and the shares are [`least`]'s and [`times`]'s, as one of several turns may have no number.
 pub(crate) struct Counter(Option<File>);
 
 impl Counter {
     pub(crate) fn new(what: u64) -> Counter {
-        Counter(open(THIS, what, 0, 0).ok())
+        Counter(open(THIS, what, 0, PINNED).ok())
     }
 
     /// Of this process, which does little meanwhile, and of the children it starts and waits for.
     pub(crate) fn of_children(what: u64) -> Counter {
-        Counter(open(THIS, what, 0, INHERIT).ok())
+        Counter(open(THIS, what, 0, INHERIT | PINNED).ok())
     }
 
-    pub(crate) fn read(&mut self) -> Option<u64> {
-        let mut value = [0; 8];
-        self.0.as_mut()?.read_exact(&mut value).ok()?;
-        Some(u64::from_ne_bytes(value))
+    /// No number if the CPU did not count all the time.
+    pub(crate) fn read(&self) -> Option<u64> {
+        whole(self.0.as_ref()?).ok()?
+    }
+}
+
+/// The less of two counts, of which 0 is none.
+pub(crate) fn least(one: u64, other: u64) -> u64 {
+    if one == 0 || other == 0 {
+        one | other
+    } else {
+        one.min(other)
+    }
+}
+
+/// How many times `other` one count is: no number if one of them is none.
+pub(crate) fn times(one: u64, other: u64) -> f64 {
+    if one == 0 || other == 0 {
+        f64::NAN
+    } else {
+        one as f64 / other as f64
     }
 }
 
@@ -97,8 +127,6 @@ impl Counters {
     pub(crate) fn of_children(events: &[u64]) -> io::Result<Counters> {
         /// `PERF_TYPE_RAW`.
         const RAW: u32 = 4;
-        /// `PERF_FORMAT_TOTAL_TIME_ENABLED` and `PERF_FORMAT_TOTAL_TIME_RUNNING`.
-        const TIMES: u64 = 3;
         // A CPU with two kinds of cores has a kind of counters for each: those of the large ones.
         let large = fs::read_to_string("/sys/bus/event_source/devices/cpu_core/type");
         let kind = large.ok().and_then(|kind| kind.trim().parse().ok());
@@ -122,16 +150,7 @@ impl Counters {
 
     /// No number for one that the CPU did not count all the time, as it had other things to count.
     pub(crate) fn read(&self) -> io::Result<Vec<f64>> {
-        let read = |mut file: &File| {
-            let mut bytes = [[0; 8]; 3];
-            file.read_exact(bytes.as_flattened_mut())?;
-            let [count, enabled, running] = bytes.map(u64::from_ne_bytes);
-            Ok(if enabled == running {
-                count as f64
-            } else {
-                f64::NAN
-            })
-        };
+        let read = |file| Ok(whole(file)?.map_or(f64::NAN, |count| count as f64));
         self.0.iter().map(read).collect()
     }
 }

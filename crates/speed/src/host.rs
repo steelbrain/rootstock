@@ -20,7 +20,7 @@ use state::{Cpu, Plan, Vcpu};
 use unit::{Ctx, Row, Unit};
 
 use crate::cost;
-use crate::count::{CYCLES, Counter, INSTRUCTIONS};
+use crate::count::{CYCLES, Counter, INSTRUCTIONS, least, times};
 use crate::{counted, hot, loads, vm};
 
 /// Runs of each side.
@@ -151,8 +151,8 @@ impl Run {
     fn best(self, other: Run) -> Run {
         Run {
             nanoseconds: self.nanoseconds.min(other.nanoseconds),
-            cycles: self.cycles.min(other.cycles),
-            instructions: self.instructions.min(other.instructions),
+            cycles: least(self.cycles, other.cycles),
+            instructions: least(self.instructions, other.instructions),
             translating: self.translating.min(other.translating),
             ..self
         }
@@ -160,13 +160,11 @@ impl Run {
 }
 
 fn measured<T>(work: impl FnOnce() -> T) -> (Run, T) {
-    let mut counters = [CYCLES, INSTRUCTIONS].map(Counter::new);
+    let counters = [CYCLES, INSTRUCTIONS].map(Counter::new);
     let start = Instant::now();
     let result = work();
     let nanoseconds = start.elapsed().as_nanos() as u64;
-    let [cycles, instructions] = counters
-        .each_mut()
-        .map(|counter| counter.read().unwrap_or(0));
+    let [cycles, instructions] = counters.map(|counter| counter.read().unwrap_or(0));
     (
         Run {
             nanoseconds,
@@ -442,7 +440,7 @@ fn compare(file: &str, names: &[&str]) -> Result<(), String> {
             }
         };
         let share = native.nanoseconds as f64 / ours.nanoseconds as f64;
-        let by_cycles = native.cycles as f64 / ours.cycles as f64;
+        let by_cycles = times(native.cycles, ours.cycles);
         shares.push(share);
         cycles.push(by_cycles);
         println!(
@@ -451,7 +449,7 @@ fn compare(file: &str, names: &[&str]) -> Result<(), String> {
             ours.nanoseconds as f64 / 1e6,
             share * 100.0,
             by_cycles * 100.0,
-            ours.instructions as f64 / native.instructions as f64,
+            times(ours.instructions, native.instructions),
         );
         all.translating += ours.translating;
         all.words += ours.words;

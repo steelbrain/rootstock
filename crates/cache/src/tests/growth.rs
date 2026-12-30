@@ -33,19 +33,35 @@ impl Steps {
         Steps(kinds.into_iter().map(count).collect())
     }
 
-    fn now(&self) -> u64 {
+    /// The counts and the times that they ran for, together, and the time that this thread did.
+    fn now(&self) -> [u64; 3] {
         let one = |mut file: &File| {
-            let mut count = [0; 8];
-            file.read_exact(&mut count).unwrap();
-            u64::from_ne_bytes(count)
+            let mut bytes = [[0; 8]; 3];
+            // Nothing is there to read where the CPU has no counter free: see `PINNED`.
+            let whole = file.read_exact(bytes.as_flattened_mut());
+            whole.expect("a counter of the CPU for this test alone");
+            bytes.map(u64::from_ne_bytes)
         };
-        self.0.iter().map(one).sum()
+        let all: Vec<_> = self.0.iter().map(one).collect();
+        let sum = |at: usize| all.iter().map(|one| one[at]).sum();
+        [
+            sum(0),
+            sum(2),
+            all.iter().map(|one| one[1]).max().unwrap_or(0),
+        ]
     }
 
     fn of(&self, work: impl FnOnce()) -> u64 {
         let before = self.now();
         work();
-        self.now() - before
+        let after = self.now();
+        let [count, ran, all] = [0, 1, 2].map(|at| after[at] - before[at]);
+        // By a thousandth, as each kind of core is read by itself.
+        assert!(
+            all - all.min(ran) <= all / 1000 + 1000,
+            "the CPU counted for {ran} ns of {all}"
+        );
+        count
     }
 }
 
@@ -61,13 +77,18 @@ fn count(cores: u64) -> File {
         flags: u64,
         last: [u64; 2],
     }
+    /// Counted all the time that the thread runs, or never.
+    const PINNED: u64 = 1 << 2;
+    /// Neither the kernel's nor a hypervisor's.
+    const OURS: u64 = 1 << 5 | 1 << 6;
+    /// `PERF_FORMAT_TOTAL_TIME_ENABLED` and `PERF_FORMAT_TOTAL_TIME_RUNNING`.
+    const TIMES: u64 = 3;
     let attributes = Attributes {
         kind: 0,
         size: size_of::<Attributes>() as u32,
         config: cores << 32 | 1,
-        rest: [0; 3],
-        // Neither the kernel's nor a hypervisor's.
-        flags: 1 << 5 | 1 << 6,
+        rest: [0, 0, TIMES],
+        flags: OURS | PINNED,
         last: [0; 2],
     };
     let at = core::ptr::from_ref(&attributes);
