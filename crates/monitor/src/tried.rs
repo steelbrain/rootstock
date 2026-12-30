@@ -1,7 +1,7 @@
 //! Whether a vCPU gets on: whether it comes back from an access that faulted to the same one, again and again.
 //!
 //! What a fault finds out may be right and yet change nothing, and then the vCPU does the same access for ever, takes its interrupts, and nobody hears of
-//! it. So that is counted, and the log has a line of it. The monitor does nothing else about it.
+//! it. So that is counted, and the log has a line of it. The monitor does nothing else about it, but that one with checks ends the machine.
 
 /// So often in a row it is the same access before its registers are looked at, and again so often with all of them the same. A loop that goes over
 /// pages which somebody takes away behind it changes some.

@@ -571,7 +571,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs /dev/kvm and the monitor: cargo xtask vm; in QEMU too"]
+    #[ignore = "needs /dev/kvm and the monitor: cargo xtask vm; not in QEMU: newer ones have a wide machine for such a kernel"]
     fn a_kernel_with_more_bits_of_address_than_there_are_is_refused_in_one_sentence() {
         let mut machine = Machine::new(monitor());
         // On Windows none is wide.
@@ -579,8 +579,6 @@ mod tests {
         {
             machine.wide = Wide::Never;
         }
-        // QEMU has its device tree in the first MiB.
-        machine.arm_entry = machine.ram.at + (2 << 20);
         let code = bare::TOO_WIDE.iter().flat_map(|word| word.to_le_bytes());
         machine.load.push((machine.arm_entry, code.collect()));
         let outcome = machine.run().unwrap();

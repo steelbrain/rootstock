@@ -1,17 +1,18 @@
 # Windows
 
-**Rootstock runs on Windows 11, but no release has it yet.** On our test PC macOS 27.3 comes to its desktop under it, and Linux to a shell. The monitor, which holds the translator, is the same file as on Linux. The other half is QEMU's accelerator for Windows:
-it is written, and macOS and Linux ran with it, but it isn't public yet. So nothing that you can download or build today starts macOS or Linux with Rootstock on Windows.
-[Reims vGPU](https://github.com/steelbrain/reims-vgpu) doesn't include it there yet either: on Windows its arm64 machines run on QEMU's own translator, TCG, which is much slower.
+**Rootstock runs on Windows 11 as a trial, on PCs with an Intel CPU.** On our test PC macOS 27.3 comes to its desktop under it, and Linux to a shell. The monitor, which holds the translator, is the same file as on Linux. The other half is QEMU's accelerator for Windows,
+which is part of [reims-vgpu's QEMU](https://github.com/steelbrain/qemu-reims-vgpu), branch `steelbrain/reims-vgpu-v11.2.0`, in `accel/rootstock`.
+[Reims vGPU](https://github.com/steelbrain/reims-vgpu) has both in its nightly builds for Windows from that of 31 December 2026 on, and uses them for arm64 machines by itself where the CPU is Intel's. On a CPU of AMD's its arm64 machines run on QEMU's own translator, TCG, which is much slower.
 
-| On Windows 11 | State on 29 December 2026 |
+| On Windows 11 | State on 30 December 2026 |
 |---|---|
 | The monitor and the translator | Work. No change was needed for Windows |
 | macOS 27.3 under QEMU | Works on our PC: ten starts to the desktop, with programs opened and an orderly end. Two more had no desktop after 10 minutes, as other work kept the PC's disk busy |
 | Linux under QEMU | Works on our PC, to a shell |
-| QEMU's accelerator for Windows | Written and in use here. Not public yet |
+| QEMU's accelerator for Windows | Public, in reims-vgpu's QEMU |
 | Translated code kept for the next start | Works here, with the accelerator |
-| Suspending a machine and going on later | Not written. While a machine is paused, its clock goes on |
+| Pausing a machine | Works. Its clocks stand meanwhile |
+| Suspending a machine and going on later | Not written |
 | PCs with a CPU of AMD's | The monitor's own tests and the ARM programs pass on one, an EPYC 7763. macOS and Linux were not tried there. [What is different](#amds-cpus) |
 | Other PCs | Not tried: no graphics card of AMD's or NVIDIA's, nothing older than Windows 11 |
 
@@ -22,7 +23,7 @@ The accelerator uses the Windows Hypervisor Platform, in KVM's place. That is a 
 The monitor's own tests and small ARM programs run on Windows without QEMU, from this repository alone: [crates/run-vm](../crates/run-vm/README.md#on-windows) has the commands. They have run on one PC. **What helps most is a run on another one**, above all with a CPU of AMD's or a newer one of
 Intel's: open an issue with the CPU, the build of Windows, and the output, whether it passed or not.
 
-The rest waits for the accelerator to be public. After that, suspending is a part that somebody can take whole: see [the table at the end](#what-differs-from-linux).
+macOS itself you can try with [Reims vGPU](https://github.com/steelbrain/reims-vgpu/blob/master/docs/install.md), and `reims-ctl report` puts together what a report needs. Whoever wants to write a part can take suspending whole: see [the table at the end](#what-differs-from-linux).
 
 ## What runs
 

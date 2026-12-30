@@ -24,7 +24,7 @@ For example:
 |---|---|---|
 | Programs for Linux | In a process, on Linux and macOS | In a process, on Linux |
 | Linux | With KVM | With KVM and QEMU |
-| macOS for Apple silicon | With KVM and reims-vgpu's QEMU ([below](#macos)) | Not tried |
+| macOS for Apple silicon | With KVM and reims-vgpu's QEMU ([below](#macos)). On Windows 11 as a trial, on Intel CPUs | Not tried |
 
 Other systems for arm64 may run or not: nobody has tried.
 
@@ -69,7 +69,7 @@ that CPU. Programs that mostly make system calls or start others run at 30 % to 
   monitor's log says so unless the CPU reports that it is free of it.
 - On x86-64 a guest whose kernel uses 48 bits of address runs slower than one with 47 or fewer: 17 programs took 5.0 % more in the middle and
   19 % at most. Many distributions build their standard arm64 kernel so. `run-vm` starts them ([which ones](crates/run-vm/README.md#linux-from-a-distribution));
-  reims-vgpu's QEMU still refuses them, as it doesn't know the call yet that this needs.
+  reims-vgpu's QEMU starts them too, in its version of 30 December 2026 or a later one.
 - When other programs keep the PC busy, the guest waits noticeably for its turn.
 - On Windows, while other programs use every core of the PC, macOS can stand still. It goes on once they leave a core free. We have seen this only while macOS
   starts. Giving the machine fewer virtual processors helps, about a third of the PC's threads.
@@ -81,8 +81,8 @@ that CPU. Programs that mostly make system calls or start others run at 30 % to 
 - In macOS, programs for Intel Macs don't run, as they need Rosetta.
 - The host's time-stamp counter has to be steady. Where Linux keeps time by something else, as on some laptops, the
   monitor refuses to start and says so.
-- With what is public today, virtual machines need Linux on the host. Rootstock runs on Windows 11 too, and starts macOS 27.3 and Linux on our test PC there, which has an Intel CPU, but the part of
-  QEMU that it needs isn't public yet: [docs/windows.md](docs/windows.md).
+- On Windows 11 it is a trial: macOS 27.3 and Linux were started there on one PC, which has an Intel CPU. A virtual machine can't be suspended to disk there yet, and macOS wasn't tried on a CPU of
+  AMD's: [docs/windows.md](docs/windows.md).
 
 [docs/plan.md](docs/plan.md#6-known-differences-from-an-arm-cpu) lists all that differs from an ARM CPU.
 
@@ -142,7 +142,8 @@ start. On an arm64 host it goes by QEMU: [crates/monitor-arm64](crates/monitor-a
 macOS from Apple, makes the virtual machine and starts it, with the desktop drawn by the PC's graphics card. `reims-ctl doctor` says whether your
 PC and your version of it can use Rootstock. Where they can't, QEMU emulates the CPU by itself, which is much slower.
 
-Of reims-vgpu's own [releases](https://github.com/steelbrain/reims-vgpu/releases) the nightly builds for Linux on x86-64 have Rootstock in them, since that of 30 December 2026. Building it
+Of reims-vgpu's own [releases](https://github.com/steelbrain/reims-vgpu/releases) the nightly builds for Linux on x86-64 have Rootstock in them, since that of 30 December 2026. Those for Windows have
+it from that of 31 December on, and use it on Intel CPUs. Building it
 [from source](https://github.com/steelbrain/reims-vgpu/blob/master/docs/install-from-source.md) brings Rootstock along too. Its
 [install page](https://github.com/steelbrain/reims-vgpu/blob/master/docs/install.md) says what else it needs, Linux 7.2 or later among it.
 

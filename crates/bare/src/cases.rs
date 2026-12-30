@@ -58,6 +58,7 @@ mod retain;
 mod send;
 mod slept;
 mod slide;
+mod sparse;
 mod stops;
 mod switch;
 mod timer;
@@ -117,6 +118,7 @@ pub(crate) fn run(number: usize, name: &str) {
         "drag" => click::drag(),
         "slept" => slept::run(),
         "slide" => slide::run(),
+        "sparse" => sparse::run(),
         "begins" => begins::run(),
         "alive" => alive::run(),
         "stops" => stops::run(),

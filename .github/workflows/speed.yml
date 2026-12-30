@@ -77,17 +77,17 @@ jobs:
       - name: The cases
         shell: bash
         env:
-          CASES: ${{ inputs.cases || 'begin starts click range events kernel-calls retain turned' }}
+          CASES: ${{ inputs.cases || 'begin starts click range events kernel-calls retain turned sparse' }}
           ROUNDS: ${{ inputs.rounds || 15 }}
         run: |
           read -r first < others.list
           before=(--before "others/$first")
           while read -r other; do before+=(--before "others/$other"); done < others.list
           read -ra cases <<< "$CASES"
-          # What this one asks about needs a translation file that a start before has filled. A start takes 15 s, and its times differ little.
+          # What these ask about needs a translation file that a start before has filled. A start of `turned` takes 15 s, and its times differ little.
           plain=() filed=() fell=0
           for case in "${cases[@]}"; do
-            if [ "$case" = turned ]; then filed+=("$case"); else plain+=("$case"); fi
+            if [ "$case" = turned ] || [ "$case" = sparse ]; then filed+=("$case"); else plain+=("$case"); fi
           done
           if [ ${#filed[@]} != 0 ]; then
             cargo xtask case --rounds "$((ROUNDS < 7 ? ROUNDS : 7))" --file "${before[@]}" "${filed[@]}" || fell=1
