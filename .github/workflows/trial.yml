@@ -1,0 +1,70 @@
+# On this branch alone, never to land.
+name: Trial
+on:
+  push:
+    branches: [public/steps-everywhere]
+permissions:
+  contents: read
+jobs:
+  slips:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - run: cargo xtask slips monitor cache
+      - run: |
+          cat > ../slip.py <<'E'
+          import sys
+          R="crates/cache/src/runs.rs"; L="crates/cache/src/lib.rs"
+          S={
+          "none":[],
+          "ask-page":[(R,"""            let is_its = |run: Guard<'_, Run>| key.is_none_or(|key| run.pages.get(key).is_some());""","""            let is_its = |_: Guard<'_, Run>| true;""")],
+          "large-end":[(R,"Some(run) if run.end() == end => all(&run),","Some(run) => all(&run),")],
+          "walk-end":[(R,"            if run.end() == end {\n                let looked","            if run.end() == end || true {\n                let looked")],
+          "walk-times":[(R,"if vcpu.times != times || is_noted {","if is_noted {")],
+          "walk-noted":[(R,"if vcpu.times != times || is_noted {","if vcpu.times != times {")],
+          "walk-page":[(R,"""            if key.is_some_and(|key| run.pages.get(key).is_none()) || run.pages.all.is_empty() {
+                          return Asking::Gone;
+                      }
+                      let is_noted""","""            let is_noted""")],
+          "before-times":[(R,"if vcpu.times != times || run.end() != end || run.pages.all.is_empty() {","if run.end() != end || run.pages.all.is_empty() {")],
+          "before-end":[(R,"if vcpu.times != times || run.end() != end || run.pages.all.is_empty() {","if vcpu.times != times || run.pages.all.is_empty() {")],
+          "before-empty":[(R,"if vcpu.times != times || run.end() != end || run.pages.all.is_empty() {","if vcpu.times != times || run.end() != end {")],
+          "before-whose":[(R,"if (vcpu.space(run.whose), run.whose.1) != (space, its.0) {","if false {")],
+          "back-times":[(R,"let (who, says) = ((cpu, times, begun), &look.says);","let (who, says) = ((cpu, self.vcpu(cpu).times, begun), &look.says);")],
+          "again-times":[(R,"self.has_as_before((cpu, times, begun), (space, its, chances), (run, end), says)","{ let times = self.vcpu(cpu).times; self.has_as_before((cpu, times, begun), (space, its, chances), (run, end), says) }")],
+          "leave-nothing":[(R,"        self.runs.leave(number, run.whose);\n","")],
+          "number-at-once":[(L,"                inner.retired.push_back((moment, Retired::Number(number)));\n            }\n            if let Some(page) = inner.pages.get_mut(&key) {","                _ = moment;\n                if let Some(runs) = &mut inner.runs { runs.give_back(number); }\n            }\n            if let Some(page) = inner.pages.get_mut(&key) {")],
+          "join-times":[(R,"let stands = vcpu.times == times;","let stands = true;"),(R,"if vcpu.times == times && (has || is_first) {","if has || is_first {")],
+          "join-first":[(R,"if vcpu.times == times && (has || is_first) {","if has || is_first {")],
+          "join-run-early":[(R,"        inner.wake(key);\n        let (Some(mut run)","        inner.wake(key);\n        if let Some(code) = inner.code_at(key) {\n            code.set_run(number);\n        }\n        step();\n        let (Some(mut run)")],
+          "join-late-units":[(R,"        for slot in slots {\n            inner.placed.renumber(slot, number);\n            if idle {","        if let Some(code) = inner.code_at(key) {\n            code.set_run(number);\n        }\n        for slot in slots {\n            inner.placed.renumber(slot, number);\n            if idle {")],
+          "part-late-gates":[(R,"        inner.renumber(&key, from, into);\n        self.retire_regions(inner);\n        inner.check_leaves(from, &key, &[], false);\n        let left = {\n            let (mut run, mut to) = (runs.run(from)?, runs.run(into)?);\n            run.pages.take(&key);","        runs.run(from)?.pages.take(&key);\n        inner.renumber(&key, from, into);\n        self.retire_regions(inner);\n        inner.check_leaves(from, &key, &[], false);\n        let left = {\n            let (mut run, mut to) = (runs.run(from)?, runs.run(into)?);")],
+          "part-left":[(R,"            to.left = to.left.max(run.left).max(lost);\n            if has_lost || !late.is_empty() {\n                to.left = self.moments.next();\n            }\n            for cpu in late {\n                self.moments.lose(cpu, to.left);\n            }","            _ = (has_lost, late, lost);")],
+          "slept-unsaid":[(L,"            let slept = Retired::Units(key, NONE, wide);\n            inner.retired.push_back((moment, slept));","            _ = wide;")],
+          "leaves-unsaid":[(R,"            run.leaves = Some(key);\n","")],
+          "sender-noted":[(R,"found.map(|found| !is_noted && found.iter().all(stays))","found.map(|found| (is_noted || true) && found.iter().all(stays))")],
+          "sender-stays":[(R,"found.map(|found| !is_noted && found.iter().all(stays))","found.map(|found| (!is_noted && found.iter().all(stays)) || true)")],
+          "marked-any":[(R,"                runs.unmark(number, &mut run, pages, spaces, stays, &self.moments);\n","                let had = run.held.len();\n                runs.unmark(number, &mut run, pages, spaces, stays, &self.moments);\n                if run.held.len() == had {\n                    continue;\n                }\n")],
+          "known-again":[("crates/cache/src/placed.rs","(known.get(ctx, pc) == entry).then_some","(entry == entry).then_some")],
+          "join-left":[(R,"        if any || !self.moments.passed(run.left) {\n            run.left = self.moments.next();\n        }\n        {","        _ = any;\n        {")],
+          "wider-unsaid":[(R,"            if !wider.is_empty() {\n                return Asking::Wider(wider);\n            }\n","            _ = &wider;\n")],
+          "forget-times":[(R,"        let is_range = *va != (0..=u64::MAX);\n        vcpu.times += 1;","        let is_range = *va != (0..=u64::MAX);")],
+          "keeps-times":[(R,"        if vcpu.times == finder.times {\n            let keys","        if true {\n            let keys")],
+          "fast-may":[(L,"                                && now == run\n                                && self.may(cpu)(run)","                                && now == run")],
+          "address-may":[(L,"                    self.entries((code, life), |entries| self.entry(key, entries, word))\n                && self.may(cpu)(run)","                    self.entries((code, life), |entries| self.entry(key, entries, word))\n                && (run.is_none() || true)")],
+          "again-may":[(L,"let may = matches!(stands, Some((run, true)) if self.may(cpu)(run));","let may = matches!(stands, Some((_, true))) && cpu < usize::MAX;")],
+          "again-may-first":[(L,"let stands = self.records.code(number).and_then(|code| {\n            self.entries","let had = self.records.code(number).is_some_and(|code| self.may(cpu)(Some(code.run()).filter(|&run| run != Code::OPEN)));\n        crate::orders::step();\n        let stands = self.records.code(number).and_then(|code| {\n            self.entries"),(L,"Some((run, true)) if self.may(cpu)(run));","Some((_, true)) if had);")],
+          "entries-stays":[(L,"let stays = code.run() == run && code.life() == life;","let stays = code.life() == life;")],
+          "entries-life":[(L,"let stays = code.run() == run && code.life() == life;","let stays = code.run() == run && (life == life);")],
+          }
+          if __name__=="__main__":
+              for f,a,b in S[sys.argv[1]]:
+                  t=open(f).read(); assert t.count(a)==1,(sys.argv[1],f,t.count(a)); open(f,"w").write(t.replace(a,b))
+          E
+          python3 ../slip.py marked-any; git diff --stat
+          ORDERS=1 cargo test --release -p monitor orders:: > ../log 2>&1 || true
+          grep -E "^error|^  *-->|FAILED|goes wrong|^test result" ../log | cut -c1-200 | head -60
