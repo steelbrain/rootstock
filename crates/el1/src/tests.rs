@@ -29,6 +29,7 @@ const IDENTITY: Identity = Identity {
         uao: false,
         lse2: false,
         cryptography: false,
+        intel: false,
     },
     numbering: Numbering::By16,
     before: None,
@@ -361,6 +362,49 @@ fn the_register_for_intel_programs_keeps_what_each_thread_had_and_is_for_the_ker
     assert_eq!(fixture.write(INTEL_FLAGS, 1).err(), Some(Why::Level));
 }
 
+/// PF and AF are bits 26 and 27 of a program's NZCV, and bits 1 and 2 of the register. SPSR_EL1 has none of them.
+#[test]
+fn intels_flags_go_through_an_exception_where_the_kernel_asks_for_them() {
+    const FLAGS: u64 = 1 << 4;
+    let mut fixture = Fixture::new();
+    for (turn, flags) in (0..4).cycle().take(9).enumerate() {
+        fixture.set(SysReg::ACTLR_EL1, FLAGS);
+        assert!(!fixture.vcpu.private.ctx.has(Ctx::INTEL_FLAGS));
+        fixture.set(INTEL_FLAGS, flags << 1);
+        fixture.drop_to_el0(0x1000, psr::NZCV);
+        assert!(fixture.vcpu.private.ctx.has(Ctx::INTEL_FLAGS));
+        assert_eq!(fixture.get(SysReg::NZCV), psr::NZCV | flags << 26);
+        assert_eq!(whole_pstate(&fixture.vcpu), psr::NZCV | flags << 26);
+        let other = flags ^ 1 << (turn % 2);
+        fixture.set(SysReg::NZCV, other << 26 | 1 << 29);
+        fixture.raise(Trap::Svc(0));
+        assert_eq!(fixture.get(INTEL_FLAGS), other << 1);
+        assert_eq!(fixture.get(SysReg::SPSR_EL1), 1 << 29);
+        assert_eq!(fixture.get(SysReg::NZCV) & 3 << 26, 0);
+
+        // A program without them: they are 0 whatever it writes, and the register stays.
+        fixture.set(SysReg::ACTLR_EL1, 0);
+        fixture.set(INTEL_FLAGS, 6);
+        fixture.drop_to_el0(0x1000, psr::NZCV);
+        assert_eq!(fixture.get(SysReg::NZCV), psr::NZCV);
+        fixture.set(SysReg::NZCV, u64::MAX);
+        assert_eq!(fixture.get(SysReg::NZCV), psr::NZCV);
+        fixture.raise(Trap::Svc(0));
+        assert_eq!(fixture.get(INTEL_FLAGS), 6);
+    }
+}
+
+#[test]
+fn a_state_with_intels_flags_is_only_for_a_program_that_can_have_them() {
+    let state = 1 << 27;
+    let mut fixture = Fixture::new();
+    assert_eq!(set_state(&mut fixture.vcpu, state, [0; 2]), None);
+    fixture.set(SysReg::ACTLR_EL1, 1 << 4);
+    assert_eq!(set_state(&mut fixture.vcpu, state | 5, [0; 2]), None);
+    assert_eq!(set_state(&mut fixture.vcpu, state, [0; 2]), Some(()));
+    assert_eq!(whole_pstate(&fixture.vcpu), state);
+}
+
 #[test]
 fn a_register_without_a_name_is_refused_by_its_numbers() {
     let mut fixture = Fixture::new();
@@ -467,9 +511,9 @@ fn what_is_written_is_read_back_but_for_bits_the_cpu_does_not_have() {
         (SysReg::UAO, all, 1 << 23),
         (SysReg::DIT, all, 1 << 24),
         (SysReg::SSBS, all, 1 << 12),
-        (SysReg::FPCR, all, 0x07ff_0000),
+        (SysReg::FPCR, all, state::Cpu::FPCR_BITS.into()),
         (SysReg::FPSR, all, 0x0800_009f),
-        (SysReg::ACTLR_EL1, all, 0),
+        (SysReg::ACTLR_EL1, all, 1 << 1 | 1 << 4),
         (SysReg::SCTLR_EL1, 0, SCTLR_RESET & !(1 << 23)),
         // No CnP.
         (SysReg::TTBR0_EL1, all, !1),
@@ -619,7 +663,7 @@ fn a_write_that_asks_for_what_nobody_does_is_told_of() {
     }
     // A single step; the debugger's own channel is nothing to tell of.
     assert_eq!(unmet(SysReg::MDSCR_EL1, 1 << 13 | 1), 1);
-    assert_eq!(unmet(SysReg::ACTLR_EL1, 2), 2);
+    assert_eq!(unmet(SysReg::ACTLR_EL1, 1 << 1 | 1 << 4 | 1 << 5), 1 << 5);
     assert_eq!(unmet(SysReg::MDCCSR_EL0, 0), 0);
     assert_eq!(unmet(SysReg::DBGDTRTX_EL0, 65), 0);
     assert_eq!(unmet(SysReg::UAO, 1 << 23), 1 << 23);
@@ -2052,6 +2096,7 @@ fn a_feature_that_the_host_cannot_give_is_nowhere() {
         uao: true,
         lse2: true,
         cryptography: false,
+        intel: true,
     };
     let (vcpu, machine) = fixture.parts();
     let machine = Machine {
@@ -2067,6 +2112,8 @@ fn a_feature_that_the_host_cannot_give_is_nowhere() {
     for (op1, op2) in [PAN, UAO] {
         assert_eq!(fixture.immediate(op1, op2, 1), Err(Why::Missing));
     }
+    fixture.set(SysReg::ACTLR_EL1, u64::MAX);
+    assert_eq!(fixture.get(SysReg::ACTLR_EL1), 0);
     assert!(!allows(&fixture.vcpu, AT_S1E1RP));
     assert!(allows(&fixture.vcpu, AT_S1E1R));
     // SPAN 0 asks for PAN in every exception.

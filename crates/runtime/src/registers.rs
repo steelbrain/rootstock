@@ -110,7 +110,7 @@ impl Moves {
         }
         store_flags(cpu, flags, frame.eflags);
         // One that is not masked did not happen to an instruction that was done.
-        cpu.fpsr |= fpsr(frame.mxcsr & frame.mxcsr >> MXCSR_MASKS);
+        cpu.fpsr |= fpsr(cpu.fpcr, frame.mxcsr & frame.mxcsr >> MXCSR_MASKS);
         frame.mxcsr &= !MXCSR_FLAGS;
     }
 
@@ -155,7 +155,7 @@ pub(crate) fn make(region: &InRegion, cpu: &mut Cpu, frame: &Frame, flags: Flags
 
 fn store_flags(cpu: &mut Cpu, flags: FlagsAt, eflags: u64) {
     if flags != FlagsAt::Saved {
-        cpu.flags = Flags::from_arm(to_arm(flags, cpu.flags, eflags));
+        cpu.flags = Flags::at(flags, cpu.flags, eflags);
     }
 }
 
@@ -331,7 +331,10 @@ pub(crate) fn load_flags(frame: &mut Frame, cpu: &Cpu, flags: FlagsAt) -> bool {
 fn eflags(before: u64, cpu: &Cpu, flags: FlagsAt) -> u64 {
     match flags {
         FlagsAt::Saved | FlagsAt::SavedAnd(_) => before,
-        _ => before & !ARITHMETIC | to_eflags(flags, to_arm(FlagsAt::Saved, cpu.flags, 0)),
+        _ => {
+            let nzcv = to_arm(FlagsAt::Saved, cpu.flags, 0) | cpu.flags.intel();
+            before & !ARITHMETIC | to_eflags(flags, nzcv)
+        }
     }
 }
 
@@ -342,6 +345,8 @@ pub(crate) fn has_flags(cpu: &Cpu, flags: FlagsAt) -> bool {
     match flags {
         FlagsAt::Saved => true,
         FlagsAt::SavedAnd(_) | FlagsAt::Of { .. } | FlagsAt::Chain { .. } | FlagsAt::Word => false,
+        // It clears Intel's.
+        FlagsAt::FpCompare { .. } if cpu.flags.intel() != 0 => false,
         _ => to_arm(flags, cpu.flags, to_eflags(flags, nzcv)) == nzcv,
     }
 }
@@ -408,6 +413,9 @@ const MXCSR_MASKS: u32 = 7;
 const MXCSR_ZERO_OPERANDS: u64 = 1 << 6;
 const MXCSR_ZERO_RESULTS: u64 = 1 << 15;
 
+/// FPCR.AH: numbers are as x86 has them.
+const FPCR_AH: u32 = 1 << 1;
+
 /// MXCSR for an FPCR and an FPSR: the rounding, no exception noted, and all masked but those after which x86's
 /// answer is not ARM's. These lead to [`crate::Left::Float`].
 ///
@@ -425,7 +433,10 @@ const MXCSR_ZERO_RESULTS: u64 = 1 << 15;
 /// does, and a unit's own write of FPSR leaves the unit if a mode is on.
 ///
 /// x86 rounds a result before it looks whether it is denormal, in its mode too. Translated code looks for that.
+///
+/// With FPCR.AH numbers are as x86 has them. Then all is masked, and FIZ and FZ are x86's two modes, whatever FPSR has.
 fn mxcsr(fpcr: u32, fpsr: u32) -> u64 {
+    const FIZ: u32 = 1 << 0;
     const FLUSHES: u32 = 1 << 24;
     const INEXACT: u32 = 1 << 4;
     const MET_DENORMAL: u32 = 1 << 7 | INEXACT;
@@ -439,7 +450,15 @@ fn mxcsr(fpcr: u32, fpsr: u32) -> u64 {
     };
     // Invalid, denormal operand, division by zero, overflow, underflow, inexact.
     let (mut masked, mut modes) = (0b11_1110, 0);
-    if fpcr & FLUSHES != 0 {
+    if fpcr & FPCR_AH != 0 {
+        masked = MXCSR_FLAGS;
+        if fpcr & FIZ != 0 {
+            modes |= MXCSR_ZERO_OPERANDS;
+        }
+        if fpcr & FLUSHES != 0 {
+            modes |= MXCSR_ZERO_RESULTS;
+        }
+    } else if fpcr & FLUSHES != 0 {
         if fpsr & MET_DENORMAL == MET_DENORMAL {
             modes |= MXCSR_ZERO_OPERANDS;
         } else {
@@ -457,10 +476,15 @@ fn mxcsr(fpcr: u32, fpsr: u32) -> u64 {
 /// FPSR's cumulative bits for the exceptions in MXCSR.
 ///
 /// "Denormal operand" has none: ARM's Input Denormal says that such an operand was taken for zero,
-/// which is when x86 does not report it.
-fn fpsr(mxcsr: u64) -> u32 {
+/// which is when x86 does not report it. With FPCR.AH it is for one that was not, as on x86.
+fn fpsr(fpcr: u32, mxcsr: u64) -> u32 {
     // Invalid is bit 0 in both. Division by zero, overflow, underflow and inexact are one bit lower.
-    (mxcsr & 1 | mxcsr >> 1 & 0x1e) as u32
+    let denormal = if fpcr & FPCR_AH != 0 {
+        mxcsr >> 1 & 1
+    } else {
+        0
+    };
+    (mxcsr & 1 | mxcsr >> 1 & 0x1e | denormal << 7) as u32
 }
 
 #[cfg(test)]
@@ -753,7 +777,24 @@ mod tests {
         // Invalid, denormal operand, division by zero, overflow, underflow, inexact.
         let bits = [1, 0, 1 << 1, 1 << 2, 1 << 3, 1 << 4];
         for (at, bit) in (0..).zip(bits) {
-            assert_eq!(fpsr(0x1f80 | 1 << at), bit, "MXCSR's bit {at}");
+            assert_eq!(fpsr(0, 0x1f80 | 1 << at), bit, "MXCSR's bit {at}");
+        }
+        assert_eq!(fpsr(FPCR_AH, 1 << 1), 1 << 7, "but as x86 has them");
+    }
+
+    #[test]
+    fn nothing_traps_where_numbers_are_as_x86_has_them() {
+        const FZ: u32 = 1 << 24;
+        let modes = [
+            (0, 0),
+            (1, MXCSR_ZERO_OPERANDS),
+            (FZ, MXCSR_ZERO_RESULTS),
+            (FZ | 1, MXCSR_ZERO_OPERANDS | MXCSR_ZERO_RESULTS),
+        ];
+        for (fpcr, modes) in modes {
+            for told in [0, !0] {
+                assert_eq!(mxcsr(FPCR_AH | fpcr, told), 0x1f80 | modes, "{fpcr:#x}");
+            }
         }
     }
 

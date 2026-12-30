@@ -17,7 +17,7 @@ saved.gic(&gic, &mut room)?;
 It is pure logic without unsafe code. A register goes in as the ARM system would write it, by `el1::write`, and has to read as it was. So a state is
 taken as it is or refused by name, and nobody has to say what each register may hold.
 
-**A change of what is written, or of the order, is a new `FORM`.** The form before it has to be read as well, and all others are refused. A register that `el1` gets anew has to go
+**A change of what is written, or of the order, is a new `FORM`.** Those before it have to be read as well. A register that `el1` gets anew has to go
 into `src/registers.rs`: the test `what_goes_out_comes_in_whole` writes all registers that there are, and fails until it is there.
 
 - `src/lib.rs`: the form, out and in. `src/registers.rs`: a vCPU's registers that are only words. `src/promises.rs`: what the guest was told

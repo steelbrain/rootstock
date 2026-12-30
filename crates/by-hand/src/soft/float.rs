@@ -4,8 +4,8 @@
 //! sign of the NaN an invalid operation makes, underflow told from the value before rounding, and
 //! conversions to integers that saturate.
 //!
-//! It follows the pseudocode of the Arm Architecture Reference Manual, with FPCR.AH, FIZ and NEP zero,
-//! as the guest is not told of FEAT_AFP.
+//! It follows the pseudocode of the Arm Architecture Reference Manual. FPCR.AH has most of these as x86 does them, and FIZ is MXCSR's
+//! DAZ (FEAT_AFP).
 
 use core::cmp::Ordering;
 
@@ -20,7 +20,14 @@ pub(crate) mod fpsr {
 }
 
 pub(crate) mod fpcr {
-    //! The bits of FPCR that this module follows, beside RMode at 22.
+    //! The bits of FPCR that this module follows, beside RMode.
+    /// Denormal numbers are taken for zero, but for halves, and nothing tells of it.
+    pub(crate) const FIZ: u32 = 1 << 0;
+    /// NaNs, underflow and what is told of denormal numbers are otherwise; FZ is for results alone.
+    pub(crate) const AH: u32 = 1 << 1;
+    /// A scalar result keeps the rest of a register: [`super::Env::keeps_the_rest`].
+    pub(crate) const NEP: u32 = 1 << 2;
+    pub(crate) const RMODE: u32 = 3 << 22;
     /// Denormal half-precision numbers are zero.
     pub(crate) const FZ16: u32 = 1 << 19;
     /// The others are.
@@ -104,6 +111,10 @@ impl Format {
 
     const fn default_nan(self) -> u64 {
         self.infinity(false) | self.quiet()
+    }
+
+    const fn is_nan(self, bits: u64) -> bool {
+        bits & !self.sign(true) > self.infinity(false)
     }
 
     const fn two(self) -> u64 {
@@ -292,6 +303,65 @@ impl Env {
         self.fpcr & bits != 0
     }
 
+    /// Whether a scalar result has above it what one of the operands' registers has there, and not zeros.
+    pub(crate) const fn keeps_the_rest(&self) -> bool {
+        self.has(fpcr::NEP)
+    }
+
+    /// Whether a denormal operand is zero.
+    const fn flushes(&self, f: Format) -> bool {
+        match f.flushed_by {
+            fpcr::FZ => self.has(fpcr::FIZ) || self.has(fpcr::FZ) && !self.has(fpcr::AH),
+            by => self.has(by),
+        }
+    }
+
+    /// What estimates and the steps from one to the next do under FPCR.AH: they round to the nearest, take what is denormal for zero, and
+    /// tell nothing.
+    fn estimating<T>(&mut self, operation: impl FnOnce(&mut Env) -> T) -> T {
+        if !self.has(fpcr::AH) {
+            return operation(self);
+        }
+        operation(&mut Env::new(
+            self.fpcr & !fpcr::RMODE | fpcr::FIZ | fpcr::FZ,
+        ))
+    }
+
+    /// FPCR.AH: tells of an operand that is a denormal number and was taken for what it is. For operations that have come to a result.
+    fn tell_of_denormals(&mut self, f: Format, operands: &[u64]) {
+        let is_denormal = |bits: &u64| {
+            let size = bits & !f.sign(true);
+            size != 0 && size < 1 << f.fraction
+        };
+        if self.has(fpcr::AH)
+            && f.bits != HALF.bits
+            && !self.has(fpcr::FIZ)
+            && operands.iter().any(is_denormal)
+        {
+            self.raised |= fpsr::INPUT_DENORMAL;
+        }
+    }
+
+    /// The operand, or its negative. FPCR.AH leaves NaNs as they are.
+    pub(crate) const fn negated(&self, f: Format, bits: u64, minus: bool) -> u64 {
+        if self.has(fpcr::AH) && f.is_nan(bits) {
+            return bits;
+        }
+        bits ^ f.sign(minus)
+    }
+
+    /// Without its sign. FPCR.AH leaves NaNs as they are.
+    pub(crate) const fn absolute(&self, f: Format, bits: u64) -> u64 {
+        if self.has(fpcr::AH) && f.is_nan(bits) {
+            return bits;
+        }
+        bits & !f.sign(true)
+    }
+
+    const fn default_nan(&self, f: Format) -> u64 {
+        f.default_nan() | f.sign(self.has(fpcr::AH))
+    }
+
     // ------------------------------------------------------------------ in and out
 
     fn unpack(&mut self, f: Format, bits: u64) -> Value {
@@ -300,8 +370,14 @@ impl Env {
         let fraction = bits & ((1 << f.fraction) - 1);
         let lowest = 1 - f.bias() - f.fraction as i32;
         let size = if exponent == 0 {
-            let flushed = self.has(f.flushed_by);
-            if flushed && fraction != 0 && f.flushed_by == fpcr::FZ {
+            let flushed = self.flushes(f);
+            // FIZ alone tells nothing.
+            if flushed
+                && fraction != 0
+                && f.flushed_by == fpcr::FZ
+                && self.has(fpcr::FZ)
+                && !self.has(fpcr::AH)
+            {
                 self.raised |= fpsr::INPUT_DENORMAL;
             }
             if flushed || fraction == 0 {
@@ -325,32 +401,46 @@ impl Env {
     }
 
     /// The operands as numbers, or the NaN that is the result: the first signalling one, or else the
-    /// first.
+    /// first. With FPCR.AH it is the first of either kind, and an addend's, which is the first of three, comes last.
     fn numbers<const N: usize>(
         &mut self,
         f: Format,
         operands: [Value; N],
     ) -> Result<[Number; N], u64> {
         let mut numbers = [infinite(false); N];
+        let alternate = self.has(fpcr::AH);
         let mut nan: Option<Nan> = None;
-        for (to, operand) in numbers.iter_mut().zip(operands) {
+        let mut signals = false;
+        for (at, (to, operand)) in numbers.iter_mut().zip(operands).enumerate() {
             match operand {
                 Ok(number) => *to = number,
                 Err(new) => {
-                    if nan.is_none_or(|old| old.quiet && !new.quiet) {
+                    signals |= !new.quiet;
+                    let rather = |old: Nan| {
+                        if alternate {
+                            N == 3 && at == 1
+                        } else {
+                            old.quiet && !new.quiet
+                        }
+                    };
+                    if nan.is_none_or(rather) {
                         nan = Some(new);
                     }
                 }
             }
         }
+        // Of an addend and the second factor.
+        if alternate && let [Err(_), Ok(_), Err(second)] = operands[..] {
+            nan = Some(second);
+        }
         let Some(nan) = nan else {
             return Ok(numbers);
         };
-        if !nan.quiet {
+        if signals {
             self.raised |= fpsr::INVALID;
         }
         Err(if self.has(fpcr::DN) {
-            f.default_nan()
+            self.default_nan(f)
         } else {
             nan.bits | f.quiet()
         })
@@ -358,7 +448,7 @@ impl Env {
 
     fn invalid(&mut self, f: Format) -> u64 {
         self.raised |= fpsr::INVALID;
-        f.default_nan()
+        self.default_nan(f)
     }
 
     /// A number in the format, rounded as FPCR says.
@@ -375,10 +465,24 @@ impl Env {
         };
         let exponent = e + 127 - m.leading_zeros() as i32;
         let least = 1 - f.bias();
-        // ARM looks at the value before it is rounded, and so does flushing.
-        let tiny = exponent < least;
+        // ARM looks at the value before it is rounded, and so does flushing. With FPCR.AH both look at what it is rounded to where the
+        // exponent has no end.
+        let alternate = self.has(fpcr::AH);
+        let tiny = exponent < least
+            && !(alternate && exponent == least - 1 && {
+                let last = exponent - f.fraction as i32;
+                let (kept, half, more) = if last < e {
+                    (m << (e - last), false, false)
+                } else {
+                    cut(m, (last - e) as u32)
+                };
+                kept + 1 == 2 << f.fraction && by.goes_up(negative, kept & 1 != 0, half, more)
+            });
         if tiny && self.has(f.flushed_by) {
             self.raised |= fpsr::UNDERFLOW;
+            if alternate {
+                self.raised |= fpsr::INEXACT;
+            }
             return f.sign(negative);
         }
         let last = exponent.max(least) - f.fraction as i32;
@@ -420,7 +524,10 @@ impl Env {
     pub(crate) fn add(&mut self, f: Format, n: u64, m: u64) -> u64 {
         let operands = [self.unpack(f, n), self.unpack(f, m)];
         match self.numbers(f, operands) {
-            Ok([n, m]) => self.sum(f, n, m),
+            Ok([x, y]) => {
+                self.tell_of_denormals(f, &[n, m]);
+                self.sum(f, x, y)
+            }
             Err(nan) => nan,
         }
     }
@@ -428,9 +535,10 @@ impl Env {
     pub(crate) fn sub(&mut self, f: Format, n: u64, m: u64) -> u64 {
         let operands = [self.unpack(f, n), self.unpack(f, m)];
         match self.numbers(f, operands) {
-            Ok([n, m]) => {
-                let negative = !m.negative;
-                self.sum(f, n, Number { negative, ..m })
+            Ok([x, y]) => {
+                self.tell_of_denormals(f, &[n, m]);
+                let negative = !y.negative;
+                self.sum(f, x, Number { negative, ..y })
             }
             Err(nan) => nan,
         }
@@ -494,8 +602,11 @@ impl Env {
     pub(crate) fn mul(&mut self, f: Format, n: u64, m: u64) -> u64 {
         let operands = [self.unpack(f, n), self.unpack(f, m)];
         match self.numbers(f, operands) {
-            Ok([n, m]) => match product(n, m) {
-                Some(product) => self.pack(f, product),
+            Ok([x, y]) => match product(x, y) {
+                Some(product) => {
+                    self.tell_of_denormals(f, &[n, m]);
+                    self.pack(f, product)
+                }
                 None => self.invalid(f),
             },
             Err(nan) => nan,
@@ -505,21 +616,29 @@ impl Env {
     /// `a + n * m`, rounded once.
     pub(crate) fn mul_add(&mut self, f: Format, a: u64, n: u64, m: u64) -> u64 {
         let operands = [self.unpack(f, a), self.unpack(f, n), self.unpack(f, m)];
-        self.add_product(f, operands)
+        self.add_product(f, operands, &[a, n, m])
     }
 
-    fn add_product(&mut self, f: Format, operands: [Value; 3]) -> u64 {
+    /// `told` are those of the operands that count for what is told of denormal numbers.
+    fn add_product(&mut self, f: Format, operands: [Value; 3], told: &[u64]) -> u64 {
         if let [Err(Nan { quiet: true, .. }), Ok(n), Ok(m)] = operands
             && product(n, m).is_none()
+            && !self.has(fpcr::AH)
         {
             // The one place where an invalid operation wins over a NaN.
             return self.invalid(f);
         }
         match self.numbers(f, operands) {
-            Ok([a, n, m]) => match product(n, m) {
-                Some(product) => self.sum(f, a, product),
-                None => self.invalid(f),
-            },
+            Ok([a, n, m]) => {
+                let sum = product(n, m).and_then(|product| self.exact_sum(a, product));
+                match sum {
+                    Some(sum) => {
+                        self.tell_of_denormals(f, told);
+                        self.pack(f, sum)
+                    }
+                    None => self.invalid(f),
+                }
+            }
             Err(nan) => nan,
         }
     }
@@ -553,7 +672,7 @@ impl Env {
             wide(self.unpack(HALF, n)),
             wide(self.unpack(HALF, m)),
         ];
-        self.add_product(f, operands)
+        self.add_product(f, operands, &[a])
     }
 
     /// FRECPS: `2 - n * m`, rounded once; zero times infinity counts as 0.
@@ -567,7 +686,12 @@ impl Env {
     }
 
     fn step(&mut self, f: Format, n: u64, m: u64, from: Magnitude, scale: i32) -> u64 {
-        let operands = [self.unpack(f, n ^ f.sign(true)), self.unpack(f, m)];
+        self.estimating(|env| env.step_from(f, n, m, from, scale))
+    }
+
+    fn step_from(&mut self, f: Format, n: u64, m: u64, from: Magnitude, scale: i32) -> u64 {
+        let n = self.negated(f, n, true);
+        let operands = [self.unpack(f, n), self.unpack(f, m)];
         let [n, m] = match self.numbers(f, operands) {
             Ok(numbers) => numbers,
             Err(nan) => return nan,
@@ -580,7 +704,7 @@ impl Env {
             Some(product) => match self.exact_sum(from, product) {
                 Some(sum) => sum,
                 // Only infinities of two signs have none, and `from` is none.
-                None => return f.default_nan(),
+                None => return self.default_nan(f),
             },
             None => from,
         };
@@ -593,10 +717,14 @@ impl Env {
 
     pub(crate) fn div(&mut self, f: Format, n: u64, m: u64) -> u64 {
         let operands = [self.unpack(f, n), self.unpack(f, m)];
+        let told = [n, m];
         let [n, m] = match self.numbers(f, operands) {
             Ok(numbers) => numbers,
             Err(nan) => return nan,
         };
+        if m.size != Magnitude::Zero {
+            self.tell_of_denormals(f, &told);
+        }
         let size = match (n.size, m.size) {
             (Magnitude::Infinite, Magnitude::Infinite) | (Magnitude::Zero, Magnitude::Zero) => {
                 return self.invalid(f);
@@ -619,7 +747,7 @@ impl Env {
     }
 
     pub(crate) fn sqrt(&mut self, f: Format, n: u64) -> u64 {
-        let operand = self.unpack(f, n);
+        let (operand, told) = (self.unpack(f, n), n);
         let [n] = match self.numbers(f, [operand]) {
             Ok(numbers) => numbers,
             Err(nan) => return nan,
@@ -629,6 +757,7 @@ impl Env {
             _ if n.negative => return self.invalid(f),
             Magnitude::Infinite => Magnitude::Infinite,
             Magnitude::Finite(m, e) => {
+                self.tell_of_denormals(f, &[told]);
                 // An operand has 53 bits, so those that are shifted out are zeros.
                 let (m, e) = normal(m, e);
                 let odd = e & 1;
@@ -644,16 +773,23 @@ impl Env {
     /// The larger or the smaller of two. `number`: a quiet NaN gives way to a number.
     pub(crate) fn extreme(&mut self, f: Format, n: u64, m: u64, max: bool, number: bool) -> u64 {
         let mut operands = [self.unpack(f, n), self.unpack(f, m)];
-        if number {
+        let alternate = self.has(fpcr::AH);
+        if alternate && !number {
+            return self.alternate_extreme(f, [n, m], operands, max);
+        }
+        // With FPCR.AH one of two NaNs is no number.
+        if number && !(alternate && operands.iter().all(Result::is_err)) {
             let quiet = operands.map(|operand| matches!(operand, Err(Nan { quiet: true, .. })));
             if quiet[0] != quiet[1] {
                 operands[usize::from(quiet[1])] = Ok(infinite(max));
             }
         }
+        let told = [n, m];
         let [n, m] = match self.numbers(f, operands) {
             Ok(numbers) => numbers,
             Err(nan) => return nan,
         };
+        self.tell_of_denormals(f, &told);
         let first = match order(n, m) {
             // The zeros differ in their signs.
             Ordering::Equal => n.negative != max,
@@ -663,11 +799,46 @@ impl Env {
         self.pack(f, if first { n } else { m })
     }
 
+    /// FMAX and FMIN under FPCR.AH, as x86 has them: the second one unless the first is beyond it, so where one is a NaN and of two zeros.
+    /// Nothing is made quiet, nor zero because the result is denormal.
+    fn alternate_extreme(
+        &mut self,
+        f: Format,
+        [n, m]: [u64; 2],
+        operands: [Value; 2],
+        max: bool,
+    ) -> u64 {
+        let zero_if_flushed = |operand: Value, bits: u64| match operand {
+            Ok(Number {
+                negative,
+                size: Magnitude::Zero,
+            }) => f.sign(negative),
+            _ => bits,
+        };
+        let second = zero_if_flushed(operands[1], m);
+        let [Ok(x), Ok(y)] = operands else {
+            self.raised |= fpsr::INVALID;
+            return second;
+        };
+        self.tell_of_denormals(f, &[n, m]);
+        let beyond = if max {
+            Ordering::Greater
+        } else {
+            Ordering::Less
+        };
+        if order(x, y) == beyond {
+            zero_if_flushed(operands[0], n)
+        } else {
+            second
+        }
+    }
+
     /// `None`: they are unordered. `signal`: a quiet NaN is invalid too.
     pub(crate) fn compare(&mut self, f: Format, n: u64, m: u64, signal: bool) -> Option<Ordering> {
         let operands = [self.unpack(f, n), self.unpack(f, m)];
-        if let [Ok(n), Ok(m)] = operands {
-            return Some(order(n, m));
+        if let [Ok(x), Ok(y)] = operands {
+            self.tell_of_denormals(f, &[n, m]);
+            return Some(order(x, y));
         }
         let signals = |operand| matches!(operand, Err(Nan { quiet: false, .. }));
         if signal || operands.into_iter().any(signals) {
@@ -847,7 +1018,7 @@ impl Env {
                     return to.sign(negative);
                 }
                 if self.has(fpcr::DN) {
-                    return to.default_nan();
+                    return self.default_nan(to);
                 }
                 // The highest bits stay the highest.
                 let fraction = bits << (64 - from.fraction) >> (64 - to.fraction);
@@ -860,7 +1031,10 @@ impl Env {
                 self.raised |= fpsr::INVALID;
                 to.sign(negative) | to.mask() >> 1
             }
-            Ok(number) => self.pack_by(to, number, by),
+            Ok(number) => {
+                self.tell_of_denormals(from, &[bits]);
+                self.pack_by(to, number, by)
+            }
         }
     }
 
@@ -868,6 +1042,10 @@ impl Env {
 
     /// FRECPE: the reciprocal to 8 bits.
     pub(crate) fn estimate_reciprocal(&mut self, f: Format, n: u64) -> u64 {
+        self.estimating(|env| env.reciprocal_estimate(f, n))
+    }
+
+    fn reciprocal_estimate(&mut self, f: Format, n: u64) -> u64 {
         let operand = self.unpack(f, n);
         let number = match self.numbers(f, [operand]) {
             Ok([number]) => number,
@@ -901,6 +1079,10 @@ impl Env {
 
     /// FRSQRTE: the reciprocal of the square root to 8 bits.
     pub(crate) fn estimate_root(&mut self, f: Format, n: u64) -> u64 {
+        self.estimating(|env| env.root_estimate(f, n))
+    }
+
+    fn root_estimate(&mut self, f: Format, n: u64) -> u64 {
         let operand = self.unpack(f, n);
         let number = match self.numbers(f, [operand]) {
             Ok([number]) => number,
@@ -934,6 +1116,10 @@ impl Env {
 
     /// FRECPX: 2 to the power of minus the exponent, roughly.
     pub(crate) fn reciprocal_exponent(&mut self, f: Format, n: u64) -> u64 {
+        self.estimating(|env| env.inverse_exponent(f, n))
+    }
+
+    fn inverse_exponent(&mut self, f: Format, n: u64) -> u64 {
         let operand = self.unpack(f, n);
         if let Err(nan) = self.numbers(f, [operand]) {
             return nan;
@@ -959,11 +1145,11 @@ impl Env {
 
     /// BFMLAL.
     pub(crate) fn brain_mul_add(&mut self, a: u64, [n, m]: [u64; 2]) -> u64 {
-        self.mul_add(SINGLE, a, n << 16, m << 16)
+        self.estimating(|env| env.mul_add(SINGLE, a, n << 16, m << 16))
     }
 
     /// BFDOT, and half of BFMMLA.
-    pub(crate) fn brain_dot(&mut self, a: u64, pairs: [[u64; 2]; 2]) -> u64 {
+    pub(crate) fn brain_dot(&self, a: u64, pairs: [[u64; 2]; 2]) -> u64 {
         // These have a mode of their own and tell nothing.
         let mut env = Env::new(fpcr::FZ | fpcr::DN);
         let mut by_odd = |f: &dyn Fn(&mut Env) -> Result<Number, u64>| match f(&mut env) {
@@ -990,7 +1176,13 @@ impl Env {
             })
         });
         let sum = by_odd(&add(first, second));
-        by_odd(&add(a, sum))
+        let result = by_odd(&add(a, sum));
+        // Every NaN in there is the default one.
+        if SINGLE.is_nan(result) {
+            self.default_nan(SINGLE)
+        } else {
+            result
+        }
     }
 
     /// The format as conversions between formats see it: half precision is never flushed, and may be

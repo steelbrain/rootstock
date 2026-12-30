@@ -6,15 +6,22 @@
 
 use unit::{Compared, FlagsAt, How, RegisterMap};
 
-/// NZCV as `MRS x, NZCV` gives it: bits 31 to 28.
+/// NZCV as `MRS x, NZCV` gives it: bits 31 to 28. On Apple's CPUs a program can have two more behind them: [`INTEL`].
 pub type Nzcv = u32;
+
+/// PF and AF, Intel's flags for an even number of ones in the lowest byte of a result and for a carry out of its lowest four bits,
+/// where a program finds them in NZCV that has [`unit::Ctx::INTEL_FLAGS`].
+pub const INTEL: Nzcv = PARITY | HALF_CARRY;
+const PARITY: Nzcv = 1 << 26;
+const HALF_CARRY: Nzcv = 1 << 27;
 
 const N: Nzcv = 1 << 31;
 const Z: Nzcv = 1 << 30;
 const C: Nzcv = 1 << 29;
 const V: Nzcv = 1 << 28;
 
-/// The saved form. Only four of its bits mean anything; the others are whatever `lahf` left.
+/// The saved form. Four of its bits mean something, and in a program with [`unit::Ctx::INTEL_FLAGS`] two more, which are where `lahf`
+/// has them. The others are whatever that left.
 #[derive(Clone, Copy, Debug)]
 #[repr(transparent)]
 pub struct Flags(pub u32);
@@ -27,11 +34,13 @@ impl Flags {
     /// x86's carry after a subtraction: the inverse of C.
     const BORROW: u32 = 1 << 8;
     const OVERFLOW: u32 = 1 << 0;
+    const PARITY: u32 = 1 << 10;
+    const HALF_CARRY: u32 = 1 << 12;
 
     /// NZCV = 0000.
     pub const CLEAR: Flags = Flags::from_arm(0);
 
-    /// The saved form of ARM's flags.
+    /// The saved form of ARM's flags, and of those of [`INTEL`].
     #[must_use]
     pub const fn from_arm(nzcv: Nzcv) -> Flags {
         let mut saved = Flags::ONE;
@@ -47,7 +56,43 @@ impl Flags {
         if nzcv & V != 0 {
             saved |= Flags::OVERFLOW;
         }
+        if nzcv & PARITY != 0 {
+            saved |= Flags::PARITY;
+        }
+        if nzcv & HALF_CARRY != 0 {
+            saved |= Flags::HALF_CARRY;
+        }
         Flags(saved)
+    }
+
+    /// The saved form of the flags at a point of a unit, as [`to_arm`] has them, and PF and AF with them. Those mean something only in a
+    /// program that has [`unit::Ctx::INTEL_FLAGS`].
+    #[must_use]
+    pub const fn at(at: FlagsAt, saved: Flags, eflags: u64) -> Flags {
+        let intel = match at {
+            FlagsAt::Borrow | FlagsAt::Carry | FlagsAt::Logic => {
+                (if eflags & 1 << 2 != 0 { PARITY } else { 0 })
+                    | (if eflags & 1 << 4 != 0 { HALF_CARRY } else { 0 })
+            }
+            // A comparison of floating-point numbers clears both.
+            FlagsAt::FpCompare { .. } => 0,
+            _ => return saved,
+        };
+        Flags::from_arm(to_arm(at, saved, eflags) | intel)
+    }
+
+    /// Those of [`INTEL`].
+    #[must_use]
+    pub const fn intel(self) -> Nzcv {
+        (if self.0 & Flags::PARITY != 0 {
+            PARITY
+        } else {
+            0
+        }) | (if self.0 & Flags::HALF_CARRY != 0 {
+            HALF_CARRY
+        } else {
+            0
+        })
     }
 
     const fn to_arm(self) -> Nzcv {
@@ -164,26 +209,29 @@ pub fn of_values(at: FlagsAt, operands: &[u64; RegisterMap::OPERANDS]) -> Option
 pub const ARITHMETIC: u64 = 1 << 0 | 1 << 2 | 1 << 4 | 1 << 6 | 1 << 7 | 1 << 11;
 
 /// [`to_arm`]'s inverse: those of [`ARITHMETIC`] that stand for `nzcv`, which the form `at` must be able
-/// to hold. Nothing is set where the flags are not in EFLAGS.
+/// to hold. Those of [`INTEL`] come along where an instruction of integers has made them. Nothing is set where the flags are not in EFLAGS.
 #[must_use]
 pub const fn to_eflags(at: FlagsAt, nzcv: Nzcv) -> u64 {
     let (n, z) = (nzcv & N != 0, nzcv & Z != 0);
     let (c, v) = (nzcv & C != 0, nzcv & V != 0);
-    let (carry, unordered, zero, sign, overflow) = match at {
+    let (parity, half_carry) = (nzcv & PARITY != 0, nzcv & HALF_CARRY != 0);
+    let (carry, parity, half_carry, zero, sign, overflow) = match at {
         FlagsAt::Saved
         | FlagsAt::SavedAnd(_)
         | FlagsAt::Of { .. }
         | FlagsAt::Chain { .. }
         | FlagsAt::Word => return 0,
-        FlagsAt::Borrow => (!c, false, z, n, v),
-        FlagsAt::Carry => (c, false, z, n, v),
-        FlagsAt::Logic => (false, false, z, n, false),
-        FlagsAt::FpCompare { .. } if v => (true, true, true, false, false),
-        FlagsAt::FpCompare { .. } if z => (false, false, true, false, false),
-        FlagsAt::FpCompare { swapped } => (n != swapped, false, false, false, false),
+        FlagsAt::Borrow => (!c, parity, half_carry, z, n, v),
+        FlagsAt::Carry => (c, parity, half_carry, z, n, v),
+        FlagsAt::Logic => (false, parity, half_carry, z, n, false),
+        // Unordered.
+        FlagsAt::FpCompare { .. } if v => (true, true, false, true, false, false),
+        FlagsAt::FpCompare { .. } if z => (false, false, false, true, false, false),
+        FlagsAt::FpCompare { swapped } => (n != swapped, false, false, false, false, false),
     };
     carry as u64
-        | (unordered as u64) << 2
+        | (parity as u64) << 2
+        | (half_carry as u64) << 4
         | (zero as u64) << 6
         | (sign as u64) << 7
         | (overflow as u64) << 11
@@ -280,11 +328,30 @@ mod tests {
 
     /// `lahf` also stores the parity and the auxiliary carry.
     #[test]
-    fn the_other_bits_of_the_saved_form_mean_nothing() {
+    fn nzcv_has_no_part_of_intels_flags() {
         for flags in 0..16 {
             let arm = flags << 28;
             let saved = Flags(Flags::from_arm(arm).0 | 1 << 12 | 1 << 10);
             assert_eq!(to_arm(FlagsAt::Saved, saved, 0), arm);
+        }
+    }
+
+    #[test]
+    fn intels_flags_go_with_the_others_from_one_form_to_another() {
+        for flags in 0..64 {
+            let nzcv = flags >> 2 << 28 | (flags & 3) << 26;
+            let saved = Flags::from_arm(nzcv);
+            assert_eq!(saved.intel(), nzcv & INTEL);
+            for at in [FlagsAt::Borrow, FlagsAt::Carry] {
+                let eflags = to_eflags(at, nzcv);
+                assert_eq!(eflags & !ARITHMETIC, 0);
+                let back = Flags::at(at, Flags::CLEAR, eflags);
+                assert_eq!(back.0, saved.0, "{at:?} {nzcv:#x}");
+            }
+            assert_eq!(Flags::at(FlagsAt::Saved, saved, !0).0, saved.0);
+            // PF says that a number is none there.
+            let compared = FlagsAt::FpCompare { swapped: false };
+            assert_eq!(Flags::at(compared, saved, !0).intel(), 0);
         }
     }
 

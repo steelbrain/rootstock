@@ -26,6 +26,7 @@
 #[cfg(all(test, target_arch = "x86_64"))]
 mod tests;
 
+mod alternate;
 mod estimates;
 mod halves;
 mod lanes;
@@ -296,6 +297,11 @@ impl Emitter<'_> {
                 vd,
                 rn,
             } => self.convert_integer(sf, signed, size, fbits, vd, rn),
+            // What it does to Intel's flags is not known. `soft` clears them, as a comparison of floating-point numbers does.
+            Inst::Fjcvtzs { .. } if self.has_intels_flags() => {
+                self.operate();
+                self.flags_are_saved();
+            }
             Inst::Fjcvtzs { rd, vn } => self.convert_to_low_integer(rd, vn),
             _ => return Err(Uncovered),
         }
@@ -919,7 +925,7 @@ impl Emitter<'_> {
             | 1 << Cond::Pl as u16
             | 1 << Cond::Hi as u16
             | 1 << Cond::Ls as u16;
-        if !signal && self.compare_and_choose(size, vn, vm) {
+        if !signal && !self.is_alternate() && self.compare_and_choose(size, vn, vm) {
             return;
         }
         let read = self.next().map_or(0, |next| next.conditions());

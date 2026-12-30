@@ -130,6 +130,7 @@ pub(crate) fn make() {
                 uao: start::boot().pan == 0,
                 lse2: start::boot().lse2 == 0,
                 cryptography: true,
+                intel: true,
             },
             numbering: Numbering::By16,
             before: None,

@@ -10,6 +10,7 @@ them. They say whether a machine treats exceptions, system registers, page table
 | `psci` | vCPUs switched on and off |
 | `floating` | Floating point switched off and on, and at its first use, as kernels do |
 | `signed` | Signed returns, calls and loads, and the checks behind them, at both levels, many times over; constants among such code, read by loads of all kinds |
+| `intel` | The two flags of Intel's that Apple's CPUs have for Rosetta's programs: all pairs of lowest bytes in each instruction that sets them, exceptions, and a program with them that takes turns with one without. The program knows the rules, as no chip shows them to a virtual machine: there it sees that nobody has them |
 | `paging-16k`, `paging-4k` | Page tables with either granule: rights, sizes, faults, memory types, TLBI, address spaces, AT |
 | `timers` | Both timers, their interrupts, and loops that are interrupted |
 | `interrupts`, `interrupts-smp` | The GICv3: priorities, preemption, both ways to end an interrupt, groups, SGIs between vCPUs |
@@ -204,7 +205,7 @@ says both times, with it and without. A difference stands only beside them and i
 
 ## Recordings
 
-`answers/NAME.txt` is what a program of `src/programs/` wrote on an M3 under Apple's hypervisor, with nothing of macOS in the machine. On an ARM Mac:
+`answers/NAME.txt` is what a program of `src/programs/` wrote on an M3 under Apple's hypervisor, with nothing of macOS in the machine. That of `intel` is none: it begins with `# By the rules`, and `--record` leaves it alone. On an ARM Mac:
 
 ```sh
 cargo xtask referee                     # run all and compare

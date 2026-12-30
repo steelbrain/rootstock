@@ -2614,6 +2614,14 @@ mod tests {
                 outcome.console,
                 outcome.log
             );
+            // The kernel says for how many it has made room: no more than it was built for.
+            let room = outcome.console.split_once(", CPUs=");
+            let room = room.and_then(|(_, rest)| rest.split(',').next()?.parse().ok());
+            let room: u32 = room.unwrap_or(cpus);
+            assert!(
+                room >= cpus,
+                "{name}: this kernel is built for {room} CPUs. Make it anew by scripts/linux/build.sh, or take it out of ROOTSTOCK_LINUX"
+            );
             assert_eq!(ran, Some(cpus), "{name}\n{}", outcome.console);
             // Whoever sends them all may get none itself.
             assert!(

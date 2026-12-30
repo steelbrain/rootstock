@@ -4,7 +4,7 @@
 //! source has zeros there needs no other to clear it: [the module for numbers](crate::fp). For a sum that goes round in a loop that
 //! source comes from the turn before, and the instruction to clear it would be in the chain that the loop waits for.
 //!
-//! That holds as FEAT_AFP is not offered: with it a program could have such results keep the rest (FPCR.NEP).
+//! With FPCR.NEP (FEAT_AFP) such results keep the rest, so nothing here is asked then.
 //!
 //! A register has zeros where a step begins if every way there comes from an instruction that left them, with no other that wrote it
 //! in between. Where the unit is entered anything may be. A vCPU that comes back to the middle of the unit has gone none of these

@@ -91,9 +91,14 @@ impl Operation<'_> {
         self.cpu.v[usize::from(register.0)][0] & f.mask()
     }
 
-    /// The register's other bits become zero.
-    fn write(&mut self, register: V, value: u64) {
-        self.cpu.v[usize::from(register.0)] = [value, 0];
+    /// The register's other bits become zero, or with FPCR.NEP those of `rest`.
+    fn write(&mut self, f: Format, register: V, value: u64, rest: V) {
+        let above = if self.env.keeps_the_rest() {
+            self.cpu.v[usize::from(rest.0)]
+        } else {
+            [0; 2]
+        };
+        self.cpu.v[usize::from(register.0)] = [above[0] & !f.mask() | value, above[1]];
     }
 
     fn general(&self, register: Reg) -> u64 {
@@ -126,7 +131,12 @@ impl Operation<'_> {
                 let f = format(size)?;
                 let n = self.read(f, vn);
                 let value = self.one(op, f, n);
-                self.write(vd, value);
+                if op == Fp1Op::Mov {
+                    // A move is no operation on numbers: it always clears the rest.
+                    self.cpu.v[usize::from(vd.0)] = [value, 0];
+                } else {
+                    self.write(f, vd, value, vd);
+                }
             }
             Inst::Fp2 {
                 op,
@@ -138,7 +148,7 @@ impl Operation<'_> {
                 let f = format(size)?;
                 let (n, m) = (self.read(f, vn), self.read(f, vm));
                 let value = self.two(op, f, n, m);
-                self.write(vd, value);
+                self.write(f, vd, value, vn);
             }
             Inst::Fp3 {
                 op,
@@ -150,27 +160,27 @@ impl Operation<'_> {
             } => {
                 let f = format(size)?;
                 let (n, m, a) = (self.read(f, vn), self.read(f, vm), self.read(f, va));
-                // Operands are negated before anything looks at them, NaNs too.
+                // Operands are negated before anything looks at them, NaNs too but for FPCR.AH.
                 let (less, minus) = match op {
                     Fp3Op::Madd => (false, false),
                     Fp3Op::Msub => (true, false),
                     Fp3Op::Nmadd => (true, true),
                     Fp3Op::Nmsub => (false, true),
                 };
-                let (n, a) = (n ^ f.sign(less), a ^ f.sign(minus));
+                let (n, a) = (self.env.negated(f, n, less), self.env.negated(f, a, minus));
                 let value = self.env.mul_add(f, a, n, m);
-                self.write(vd, value);
+                self.write(f, vd, value, va);
             }
             Inst::Fcvt { from, to, vd, vn } => {
                 let (from, to) = (format(from)?, format(to)?);
                 let n = self.read(from, vn);
                 let value = self.env.convert(from, to, n);
-                self.write(vd, value);
+                self.write(to, vd, value, vd);
             }
             Inst::Bfcvt { vd, vn } => {
                 let n = self.read(SINGLE, vn);
                 let value = self.env.convert(SINGLE, BFLOAT16, n);
-                self.write(vd, value);
+                self.write(BFLOAT16, vd, value, vd);
             }
             Inst::Fcmp {
                 signal,
@@ -229,7 +239,7 @@ impl Operation<'_> {
                 let (f, x) = (format(size)?, self.general(rn));
                 let from = integer(sf, signed);
                 let value = self.env.float_of(f, x, from, fbits.into());
-                self.write(vd, value);
+                self.write(f, vd, value, vd);
             }
             Inst::Fjcvtzs { rd, vn } => {
                 let n = self.read(DOUBLE, vn);
@@ -248,8 +258,8 @@ impl Operation<'_> {
         let current = env.rounding();
         match op {
             Fp1Op::Mov => n,
-            Fp1Op::Abs => n & !f.sign(true),
-            Fp1Op::Neg => n ^ f.sign(true),
+            Fp1Op::Abs => env.absolute(f, n),
+            Fp1Op::Neg => env.negated(f, n, true),
             Fp1Op::Sqrt => env.sqrt(f, n),
             Fp1Op::RintN => env.round(f, n, Rounding::Even, false),
             Fp1Op::RintP => env.round(f, n, Rounding::Up, false),
@@ -276,7 +286,10 @@ impl Operation<'_> {
             Fp2Op::Min => env.extreme(f, n, m, false, false),
             Fp2Op::MaxNm => env.extreme(f, n, m, true, true),
             Fp2Op::MinNm => env.extreme(f, n, m, false, true),
-            Fp2Op::Nmul => env.mul(f, n, m) ^ f.sign(true),
+            Fp2Op::Nmul => {
+                let product = env.mul(f, n, m);
+                env.negated(f, product, true)
+            }
         }
     }
 }

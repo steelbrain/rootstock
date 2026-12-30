@@ -251,7 +251,7 @@ pub trait Peek {                                                      // guest m
 pub fn translate(r: &Request, peek: &mut dyn Peek, out: &mut Unit);   // an unknown word becomes Stub::Undefined
 
 /// What a translation depends on beyond the bytes. A new dependency is a new bit here, never an assumption.
-#[repr(transparent)] pub struct Ctx(pub u32);  // el1, fp_trapped, tbi (TCR_EL1.TBI0: data addresses of the low half have a tag), single_step, three of FPCR, wxn (SCTLR_EL1.WXN: which code may run), page size, the guest's feature set number
+#[repr(transparent)] pub struct Ctx(pub u32);  // el1, fp_trapped, tbi (TCR_EL1.TBI0: data addresses of the low half have a tag), single_step, three of FPCR, two for its AH, NEP and FIZ (below), wxn (SCTLR_EL1.WXN: which code may run), intel_flags (ACTLR_EL1 bit 4, for EL0 alone: section 9, rule 14), page size, the guest's feature set number
 
 pub struct Unit {
     pub code: Vec<u8>,
@@ -459,7 +459,7 @@ pub struct CodePage { pub words: usize, pub frame: u64 }                        
   or a mode that there is no way to, ends `enter`. SPSR.SS does nothing by any way, as nothing here steps. The level is `ready`, with its return stack, or `enter` ends with `Left::Back` as above.
   What else the kernel may have changed without a drop is in the context, so the addresses do not fit then: CPACR_EL1.FPEN, and of FPCR all but what MXCSR has, which follows each write of FPCR and FPSR.
   Interrupts are off from the question to the way in. One that asks for the vCPU in between stops it at the first instruction there, as behind a gate.
-- **FPCR and FPSR are the units' and the runtime's**, as `Cpu` and MXCSR hold them: a host is not asked. xlate's units read both and write FPSR; a write that changes FPCR is the runtime's. FPCR.FZ, FPCR.DN and "FZ16 or AHP" are bits of `Ctx`, which the runtime adds to `Private::ctx`; the
+- **FPCR and FPSR are the units' and the runtime's**, as `Cpu` and MXCSR hold them: a host is not asked. xlate's units read both and write FPSR; a write that changes FPCR is the runtime's. FPCR.FZ, FPCR.DN and "FZ16 or AHP" are bits of `Ctx`, and so are "AH and NEP without DN" and "any other of AH, NEP and FIZ", beside which none of the first three is set. The runtime adds them to `Private::ctx`; the
   rounding is in MXCSR alone. After a write that changes one of them the vCPU goes on in another unit, with an empty return stack.
 - **Accesses by hand.** Some must not be done by the unit: those to a device, and those of EL1 to a page of the low half with AP[1] = 0 once units do `LDTR` there (section 8). Neither is in the CPU's tables then, so both
   arrive as `data_fault`, and the host answers `ByHand`. The runtime then has `Translate::access(0, ...)` do the whole ARM instruction of that row, and goes on at the next row, with the flags
@@ -536,7 +536,8 @@ pub struct CodePage { pub words: usize, pub frame: u64 }                        
   what is not masked, and goes on at the next row, with the flags where that one expects them. So ordinary numbers cost no check, and EFLAGS stay.
   Once FPSR has told of a denormal operand and of an inexact result (IDC and IXC), there is nothing more to tell until a program clears those bits, and x86's mode for operands (DAZ) is on; the same
   with an underflow and an inexact result (UFC and IXC) and the mode for results (FTZ). Either takes IXC, as x86 notes that before it traps for an underflow. So MXCSR goes by FPCR and FPSR: the runtime makes it anew whenever it loads the registers, also behind its own write of FPSR, and
-  a unit's `MSR FPSR` goes to the runtime if a mode is on. x86 rounds before it looks whether a result is denormal, in its mode too, so with FZ units test for the least normal number either way.
+  a unit's `MSR FPSR` goes to the runtime if a mode is on. With FPCR.AH (FEAT_AFP) numbers are as x86 has them: then everything is masked, FIZ is DAZ and FZ is FTZ, whatever FPSR has,
+  and x86's flag for a denormal operand is IDC. x86 rounds before it looks whether a result is denormal, in its mode too, so with FZ units test for the least normal number either way.
   **What this asks of a host**: CR4.OSXMMEXCPT set, or `SIGFPE` taken; nothing else, as the frame has `mxcsr`. Ring 0 code raises #XM as well as ring 3's.
   **What it asks of a unit**: an instruction that may raise one is not in code that lies apart from its row, and comes before any change of an ARM register.
   `Runtime::float_traps` counts them, each a few hundred nanoseconds. One kind is common enough to be tested for instead: a number that no integer of the size is near enough to, which
@@ -1292,6 +1293,13 @@ CPU thread runs an x86 vCPU instead. It owns the KVM (later Hyper-V) calls, the 
     stacks lie between unmapped pages in the random slot, and a fault with an address in the slot stops the VM with a message. Test builds also check a sum of the monitor's text and a mark
     at both ends of each data block at every exit.
 13. **What we do not know is an error, loudly.** An unknown word, system register or context bit ends in `Undefined` with a log line. Never a guess.
+14. **Intel's flags.** Where a kernel sets bit 4 of ACTLR_EL1 for a program, as macOS does for Rosetta's, that program has PF and AF beside NZCV, in bits 26 and 27 of what `MRS` and `MSR` of NZCV move. This is by published measurements on an M2 Pro, as nobody documents it.
+   - ADDS, SUBS, ADCS, SBCS and a CCMP or CCMN whose condition holds set PF, which says that the lowest byte of the result has an even number of ones, and AF, the carry or borrow out of its lowest four bits. ANDS and BICS set PF, and clear AF.
+   - A CCMP or CCMN whose condition doesn't hold, RMIF and CFINV leave both. FCMP, AXFLAG and XAFLAG clear both.
+   - Of SETF8, SETF16, FJCVTZS and an FCCMP whose condition doesn't hold nothing is published. Here the first two leave both, and the others clear both.
+   - An exception puts them into S3_6_C15_C8_3, bits 1 and 2, and an `ERET` to such a program takes them from there. SPSR_EL1 never has them.
+   In the units they are where x86 has them: in EFLAGS, and in bits 10 and 12 of `Cpu.flags`. Without the bit in `Ctx` those two mean nothing. Code with it is made by the quick translator alone.
+   Two instructions are done otherwise there: an addition of a constant is no subtraction of its negative, which has the inverse of AF, and behind an AND comes a comparison with 0, as x86 leaves AF undefined after AND.
 
 ## 10. How a change is checked
 

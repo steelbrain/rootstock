@@ -80,7 +80,9 @@ mod tests;
 pub mod timer;
 
 pub use access::{Access, Attributes, Fault, Leaf, Level, Reason, Registers};
-pub use exception::{Trap, allows, at, eret, pstate, raise, reset, returns, set_par, set_state};
+pub use exception::{
+    Trap, allows, at, eret, pstate, raise, reset, returns, set_par, set_state, whole_pstate,
+};
 pub use identity::{Absent, Identity};
 pub use interrupt::{LOOK, due, interrupt, is_quick, masks_all, quick, wakes};
 pub use place::{Place, stack_pointers};

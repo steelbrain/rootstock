@@ -355,11 +355,19 @@ impl Loop {
         let any = |random: &mut Random| u128::from(random.bits()) << 64 | u128::from(random.bits());
         let modes = [(); 3].map(|()| {
             // Half of the time as programs mostly have it.
-            if random.below(2) == 0 {
+            let modes = if random.below(2) == 0 {
                 0
             } else {
                 fpcr(random)
-            }
+            };
+            // Or with numbers as x86 has them, and now and then by any other mixture of those bits.
+            modes
+                | match random.below(16) {
+                    0 | 1 => 6,
+                    2 => 7,
+                    3 => random.below(8) as u32,
+                    _ => 0,
+                }
         });
         let mut before = State {
             x: core::array::from_fn(|_| random.bits()),

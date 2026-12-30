@@ -1,6 +1,6 @@
 //! The registers of a vCPU that are only words, in the order in which they are written.
 use a64::SysReg;
-use el1::Place;
+use el1::{INTEL_FLAGS, Place};
 
 /// The register that the ARM system writes, and where `el1` has what is kept of it.
 pub(crate) const REGISTERS: [(SysReg, Place); 40] = [
@@ -44,4 +44,10 @@ pub(crate) const REGISTERS: [(SysReg, Place); 40] = [
     (SysReg::DBGWCR0_EL1, Place::Dbgwcr0),
     (SysReg::DBGWVR1_EL1, Place::Dbgwvr1),
     (SysReg::DBGWCR1_EL1, Place::Dbgwcr1),
+];
+
+/// Those that came later, in the order in which they did: each has made a new form, and has a word for each vCPU at its end.
+pub(crate) const LATER: [(SysReg, Place); 2] = [
+    (INTEL_FLAGS, Place::IntelFlags),
+    (SysReg::ACTLR_EL1, Place::Actlr),
 ];

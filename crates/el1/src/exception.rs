@@ -2,13 +2,13 @@
 
 use a64::{HintOp, Inst, SysOp, decode};
 use gic::Kicks;
-use state::{Cpu, Flags, Vcpu, to_arm};
+use state::{Cpu, Flags, INTEL, Vcpu, to_arm};
 use unit::{Ctx, FlagsAt};
 
 use crate::access::{Access, Fault, Leaf};
 use crate::identity::Absent;
 use crate::interrupt::{LOOK, kicked};
-use crate::place::{self, Place, at_el1, go, psr, sctlr, set_pstate, tcr};
+use crate::place::{self, Place, at_el1, go, has_intels_flags, psr, sctlr, set_pstate, tcr};
 use crate::registers::{self, Why, check, check_field};
 use crate::{Machine, timer};
 
@@ -141,6 +141,11 @@ pub(crate) fn enter(vcpu: &mut Vcpu, kind: u64, from: u64) -> u64 {
     };
     Place::Spsr.set(vcpu, spsr);
     Place::Elr.set(vcpu, from);
+    if vcpu.private.ctx.has(Ctx::INTEL_FLAGS) {
+        // SPSR_EL1 has no place for them.
+        let flags = u64::from(vcpu.cpu.flags.intel() >> INTEL_AT);
+        Place::IntelFlags.set(vcpu, flags);
+    }
     go(vcpu, true, true);
     let control = Place::Sctlr.get(vcpu);
     let mut pstate = Place::Pstate.get(vcpu);
@@ -156,6 +161,24 @@ pub(crate) fn enter(vcpu: &mut Vcpu, kind: u64, from: u64) -> u64 {
     vcpu.cpu.pc
 }
 
+/// How far apart [`INTEL`]'s two flags are in NZCV and in [`crate::INTEL_FLAGS`], where PF is bit 1 and AF bit 2.
+const INTEL_AT: u32 = 25;
+
+/// PF and AF where a program has them in NZCV, and else none.
+pub(crate) fn intel(vcpu: &Vcpu) -> u64 {
+    if vcpu.private.ctx.has(Ctx::INTEL_FLAGS) {
+        vcpu.cpu.flags.intel().into()
+    } else {
+        0
+    }
+}
+
+/// PSTATE of a vCPU between two instructions, for [`set_state`]: as [`pstate`] has it, with what SPSR_EL1 has no place for.
+#[must_use]
+pub fn whole_pstate(vcpu: &Vcpu) -> u64 {
+    pstate(vcpu) | intel(vcpu)
+}
+
 /// PSTATE as an exception saves it in SPSR_EL1.
 #[must_use]
 pub fn pstate(vcpu: &Vcpu) -> u64 {
@@ -165,7 +188,7 @@ pub fn pstate(vcpu: &Vcpu) -> u64 {
     place::pstate(vcpu) | level | nzcv | pan
 }
 
-/// Gives a vCPU that is as [`reset`] leaves it, but for its control registers, PSTATE as [`pstate`] tells it of another, and SP_EL0 and SP_EL1.
+/// Gives a vCPU that is as [`reset`] leaves it, but for its control registers, PSTATE as [`whole_pstate`] tells it of another, and SP_EL0 and SP_EL1.
 /// `None`: no vCPU can have it between two instructions, so far as is known here. Then nothing has changed.
 pub fn set_state(vcpu: &mut Vcpu, state: u64, [sp_el0, sp_el1]: [u64; 2]) -> Option<()> {
     // Where IL is set, its exception comes before the next instruction.
@@ -178,7 +201,9 @@ pub fn set_state(vcpu: &mut Vcpu, state: u64, [sp_el0, sp_el1]: [u64; 2]) -> Opt
     };
     let absent = Absent::of(vcpu);
     let lacks = absent.pan && state & psr::PAN != 0 || absent.uao && state & psr::UAO != 0;
-    if lacks || state & !(psr::MODE | psr::NZCV | psr::PAN | KEPT) != 0 {
+    let flags = psr::NZCV | u64::from(INTEL);
+    let lacks = lacks || state & u64::from(INTEL) != 0 && !has_intels_flags(vcpu, el1);
+    if lacks || state & !(psr::MODE | flags | psr::PAN | KEPT) != 0 {
         return None;
     }
     go(vcpu, el1, own);
@@ -187,7 +212,7 @@ pub fn set_state(vcpu: &mut Vcpu, state: u64, [sp_el0, sp_el1]: [u64; 2]) -> Opt
     vcpu.cpu.sp = if el1 && own { sp_el1 } else { sp_el0 };
     set_pstate(vcpu, state & (KEPT | psr::SP));
     vcpu.private.pan = u64::from(state & psr::PAN != 0);
-    vcpu.cpu.flags = Flags::from_arm((state & psr::NZCV) as u32);
+    vcpu.cpu.flags = Flags::from_arm((state & flags) as u32);
     Some(())
 }
 
@@ -232,7 +257,12 @@ pub fn eret(vcpu: &mut Vcpu, fetch: impl FnOnce(&Vcpu, u64) -> Result<(), u8>) -
     }
     set_pstate(vcpu, pstate);
     vcpu.private.pan = u64::from(spsr & psr::PAN != 0 && !absent.pan);
-    vcpu.cpu.flags = Flags::from_arm((spsr & psr::NZCV) as u32);
+    let intel = if vcpu.private.ctx.has(Ctx::INTEL_FLAGS) {
+        (Place::IntelFlags.get(vcpu) as u32) << INTEL_AT & INTEL
+    } else {
+        0
+    };
+    vcpu.cpu.flags = Flags::from_arm((spsr & psr::NZCV) as u32 | intel);
     vcpu.cpu.excl_addr = Cpu::RESET.excl_addr;
     vcpu.cpu.pc = untagged(vcpu, Place::Elr.get(vcpu));
     let pc = vcpu.cpu.pc;

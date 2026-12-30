@@ -16,5 +16,8 @@ el1.workspace = true
 gic.workspace = true
 state.workspace = true
 
+[dev-dependencies]
+unit.workspace = true
+
 [lints]
 workspace = true

@@ -38,6 +38,20 @@ impl Ctx {
     /// SCTLR_EL1.WXN: a page that can be written is not executed. No unit differs by it, but which ones may
     /// be entered does.
     pub const WXN: Ctx = Ctx(1 << 7);
+    /// ACTLR_EL1 bit 4, for programs alone: arithmetic sets PF and AF too, as Apple's CPUs do for Intel programs (docs/interfaces.md,
+    /// section 9).
+    pub const INTEL_FLAGS: Ctx = Ctx(1 << 8);
+    /// FPCR.AH and NEP: numbers are as x86 has them (FEAT_AFP). None of FPCR's three above is set beside it, as MXCSR has FZ and FIZ
+    /// then.
+    pub const FP_AS_X86: Ctx = Ctx(1 << 9);
+    /// FPCR.AH, NEP and FIZ in any other mixture, or with DN: the runtime does all that calculates. Nor is any of the three set beside it.
+    pub const FP_BY_HAND: Ctx = Ctx(1 << 10);
+
+    /// Whether FPCR has any of AH, NEP and FIZ.
+    #[must_use]
+    pub const fn is_alternate(self) -> bool {
+        self.0 & (Ctx::FP_AS_X86.0 | Ctx::FP_BY_HAND.0) != 0
+    }
 
     /// Whether every bit of `bits` is set.
     #[must_use]

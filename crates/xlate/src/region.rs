@@ -427,6 +427,8 @@ pub(crate) struct After {
 
 /// All flags.
 pub(crate) const ALL: u8 = 15;
+/// Intel's flags in such a mask, both of them, where a program has them: [`Ctx::INTEL_FLAGS`].
+pub(crate) const INTEL: u8 = 1 << 4;
 
 /// What happens after `inst`, at `word`, with this flow. An instruction whose stub never comes back has no
 /// successor: the vCPU goes on through a lookup.
@@ -791,6 +793,7 @@ fn steps(from: Start<'_>, reached: Reached, leaves: bool, buffers: &mut Buffers)
         pointers,
         rounds,
     } = reached;
+    let intels = ctx.has(Ctx::INTEL_FLAGS);
     for (_, targets) in &mut branches {
         // Some may have been too many for the limit.
         targets.retain(|&to| places.of(to.into()).is_some() && !(leaves && to == entry));
@@ -823,6 +826,10 @@ fn steps(from: Start<'_>, reached: Reached, leaves: bool, buffers: &mut Buffers)
         has_pairs |= begins_pair(&inst);
         // A call has its function's number in X0, and its answer.
         let mut own = Mask::default();
+        if ctx.is_alternate() {
+            // With FPCR.NEP a scalar result may leave what is above it.
+            own.v = inst.defs().v;
+        }
         let (after, kind) = if is_plain(raw) && !is_none {
             let next = After {
                 next: true,
@@ -850,8 +857,11 @@ fn steps(from: Start<'_>, reached: Reached, leaves: bool, buffers: &mut Buffers)
             leader: leaders.has(word),
             live: ALL,
             needs: 0,
-            uses: inst.uses() | own,
-            defs: inst.defs() | own,
+            uses: with_intel(
+                inst.uses() | own,
+                intels && matches!(inst, Inst::Mrs { .. }),
+            ),
+            defs: with_intel(inst.defs() | own, intels && !keeps_intel(&inst)),
             next: after.next,
             kind,
             jump: match after.jump {
@@ -875,7 +885,7 @@ fn steps(from: Start<'_>, reached: Reached, leaves: bool, buffers: &mut Buffers)
         buffers.take_back_places(places);
         return None;
     }
-    let goes_back = flags(&mut steps);
+    let goes_back = flags(&mut steps, if intels { ALL | INTEL } else { ALL });
     let place = |to: u32| places.of(to.into()).unwrap_or_default() as u32;
     let switches = branches.into_iter().map(|(_, mut targets)| {
         targets.iter_mut().for_each(|to| *to = place(*to));
@@ -1099,8 +1109,25 @@ fn leads_to_store(steps: &[Step], from: usize) -> bool {
     false
 }
 
-/// Fills in [`Step::live`] and [`Step::needs`], and says whether a branch goes back. Whoever comes after the region may read every flag.
-fn flags(steps: &mut [Step]) -> bool {
+/// The mask with Intel's flags too, if it has all of ARM's and `has`.
+fn with_intel(mask: Mask, has: bool) -> Mask {
+    let intel = if has && mask.nzcv == ALL { INTEL } else { 0 };
+    Mask {
+        nzcv: mask.nzcv | intel,
+        ..mask
+    }
+}
+
+/// Whether an instruction that may set all of ARM's flags can leave Intel's as they are.
+fn keeps_intel(inst: &Inst) -> bool {
+    matches!(
+        inst,
+        Inst::CondCmpReg { .. } | Inst::CondCmpImm { .. } | Inst::Rmif { .. }
+    )
+}
+
+/// Fills in [`Step::live`] and [`Step::needs`], and says whether a branch goes back. Whoever comes after the region may read `all` flags.
+fn flags(steps: &mut [Step], all: u8) -> bool {
     let mut end = steps.len();
     let mut loops = false;
     while end != 0 {
@@ -1108,12 +1135,12 @@ fn flags(steps: &mut [Step]) -> bool {
             let step = &steps[at];
             let next = match step.kind {
                 // What a called function does with them is not known.
-                Kind::Call => ALL,
+                Kind::Call => all,
                 _ if step.next => match steps.get(at + 1) {
                     Some(next) if next.word == step.word + 1 => next.needs,
-                    _ => ALL,
+                    _ => all,
                 },
-                _ if !step.jumps() => ALL,
+                _ if !step.jumps() => all,
                 _ => 0,
             };
             let jump = match step.jump {
@@ -1121,7 +1148,7 @@ fn flags(steps: &mut [Step]) -> bool {
                     loops |= to as usize <= at;
                     steps[to as usize].needs
                 }
-                Jump::Out => ALL,
+                Jump::Out => all,
                 Jump::Never => 0,
             };
             let live = next | jump;

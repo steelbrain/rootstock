@@ -6,14 +6,15 @@ use core::mem::offset_of;
 
 use a64::{Inst, PstateField, SysReg, decode};
 use gic::Kicks;
-use state::{Flags, Private, Shown, Vcpu, to_arm};
+use state::{Flags, INTEL, Private, Shown, Vcpu, to_arm};
 use unit::{Ctx, FlagsAt};
 
 use crate::access::Registers;
+use crate::exception::intel;
 use crate::identity::Absent;
 use crate::identity::{self, Identity};
 use crate::interrupt::{LOOK, acknowledge, kicked};
-use crate::place::{Place, at_el1, go, psr, pstate, sctlr, set_context, set_pstate};
+use crate::place::{Place, actlr, at_el1, go, psr, pstate, sctlr, set_context, set_pstate};
 use crate::{Machine, timer};
 
 /// What a write leaves for the caller to do. Each vCPU does its own.
@@ -252,8 +253,9 @@ const EL0VTEN: u64 = 1 << 8;
 const EL0PTEN: u64 = 1 << 9;
 
 /// S3_6_C15_C8_3, which is Apple's own. The kernel of macOS reads and writes it for each thread of an Intel program as it goes from one to
-/// another, and doesn't ask whether it is there. By measurement it holds two of Intel's flags, PF and AF, which ARM has no place for. Here it
-/// keeps what is written, all 64 bits of it, and nothing else reads or changes it: no instruction sets the two flags yet.
+/// another, and doesn't ask whether it is there. By measurement it holds two of Intel's flags, PF and AF, which ARM has no place for: an
+/// exception from a program that has them ([`Ctx::INTEL_FLAGS`]) puts them there, in bits 1 and 2, and a return to one takes them from
+/// there. It keeps what is written, all 64 bits of it.
 pub const INTEL_FLAGS: SysReg = SysReg::new(3, 6, 15, 8, 3);
 
 /// Sorted by encoding. The range that Arm keeps for identification is not in it: [`Identity::read`].
@@ -293,7 +295,8 @@ static ROWS: &[Row] = &[
         .reset(sctlr::ONES | sctlr::SPAN)
         .idle(sctlr::A)
         .after(After::Paging(sctlr::M | sctlr::WXN)),
-    fixed(SysReg::ACTLR_EL1, 0),
+    // The context is another one only at EL0, and a return makes it anew.
+    word(SysReg::ACTLR_EL1, Place::Actlr, actlr::ORDER | actlr::FLAGS),
     word(SysReg::CPACR_EL1, Place::Cpacr, 3 << 20).after(After::Context),
     word(SysReg::TTBR0_EL1, Place::Ttbr0, !1).after(After::Paging(u64::MAX)),
     word(SysReg::TTBR1_EL1, Place::Ttbr1, !1).after(After::Paging(u64::MAX)),
@@ -488,6 +491,7 @@ pub fn write(
     let row = checked(vcpu, register, true).map_err(refused)?;
     let missing = refused(Why::Missing);
     let changed = match row.kept {
+        Kept::Word(Place::Actlr) if Absent::of(vcpu).intel => 0,
         Kept::Word(place) => {
             let new = value & row.writable | row.ones;
             let changed = place.get(vcpu) ^ new;
@@ -630,7 +634,7 @@ fn place(vcpu: &mut Vcpu, field: Field) -> &mut u64 {
 fn made_value(vcpu: &mut Vcpu, machine: &Machine<'_>, register: SysReg) -> Option<u64> {
     let pstate = pstate(vcpu);
     Some(match register {
-        SysReg::NZCV => to_arm(FlagsAt::Saved, vcpu.cpu.flags, 0).into(),
+        SysReg::NZCV => u64::from(to_arm(FlagsAt::Saved, vcpu.cpu.flags, 0)) | intel(vcpu),
         SysReg::DAIF => pstate & psr::DAIF,
         SysReg::DIT => pstate & psr::DIT,
         SysReg::SSBS => pstate & psr::SSBS,
@@ -673,7 +677,13 @@ fn change(vcpu: &mut Vcpu, machine: &Machine<'_>, register: SysReg, value: u64) 
     };
     match register {
         SysReg::NZCV => {
-            vcpu.cpu.flags = Flags::from_arm((value & psr::NZCV) as u32);
+            let intel = if vcpu.private.ctx.has(Ctx::INTEL_FLAGS) {
+                INTEL
+            } else {
+                0
+            };
+            let flags = psr::NZCV | u64::from(intel);
+            vcpu.cpu.flags = Flags::from_arm((value & flags) as u32);
             return Some(Effect::Reenter);
         }
         SysReg::DAIF => set_bits(vcpu, psr::DAIF),

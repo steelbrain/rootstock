@@ -98,26 +98,36 @@ pub struct Absent {
     /// without them is far faster. Some look for them by trying one, so they are undefined as well. Those of FEAT_SHA3
     /// are only not told of: compilers write EOR3 by themselves in code for Apple's CPUs, which doesn't ask.
     pub cryptography: bool,
+    /// What Apple's CPUs have for Intel programs: x86's order of memory and two more flags. It is no claim yet: AIDR_EL1, where macOS
+    /// looks for it, says that there is none. But ACTLR_EL1 keeps the bits that switch it on, and they do what they say.
+    pub intel: bool,
 }
 
 impl Absent {
-    /// The bits of [`Absent::pan`] and [`Absent::uao`] in `Place::Absent`.
+    /// The bits of [`Absent::pan`], [`Absent::uao`] and [`Absent::intel`] in `Place::Absent`.
     pub const PAN: u32 = 1 << 0;
     pub const UAO: u32 = 1 << 1;
+    const INTEL: u32 = 1 << 2;
 
     /// What a vCPU keeps of it, in `Place::Absent`. FEAT_LSE2 has no instruction or register.
     pub(crate) fn word(self) -> u64 {
-        let [pan, uao] = [(self.pan, Absent::PAN), (self.uao, Absent::UAO)]
-            .map(|(absent, bit)| if absent { u64::from(bit) } else { 0 });
-        pan | uao
+        let [pan, uao, intel] = [
+            (self.pan, Absent::PAN),
+            (self.uao, Absent::UAO),
+            (self.intel, Absent::INTEL),
+        ]
+        .map(|(absent, bit)| if absent { u64::from(bit) } else { 0 });
+        pan | uao | intel
     }
 
     pub(crate) fn of(vcpu: &Vcpu) -> Absent {
         let word = Place::Absent.get(vcpu);
-        let [pan, uao] = [Absent::PAN, Absent::UAO].map(|bit| word & u64::from(bit) != 0);
+        let [pan, uao, intel] =
+            [Absent::PAN, Absent::UAO, Absent::INTEL].map(|bit| word & u64::from(bit) != 0);
         Absent {
             pan,
             uao,
+            intel,
             ..Absent::default()
         }
     }
@@ -326,6 +336,7 @@ mod tests {
             uao: false,
             lse2: false,
             cryptography: false,
+            intel: false,
         },
         numbering: Numbering::By16,
         before: None,
@@ -460,6 +471,7 @@ mod tests {
                 uao,
                 lse2,
                 cryptography: false,
+                intel: false,
             },
             ..IDENTITY
         };

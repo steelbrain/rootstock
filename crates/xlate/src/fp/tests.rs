@@ -23,6 +23,8 @@ use crate::Request;
 
 mod learnt;
 
+/// FIZ, AH and NEP.
+const ALTERNATE: u32 = 7;
 const FZ16: u32 = 1 << 19;
 const FZ: u32 = 1 << 24;
 const DN: u32 = 1 << 25;
@@ -221,6 +223,9 @@ fn step(cpu: &mut Cpu, word: u32) -> u32 {
             cpu.v[usize::from(vd.0)] = [low(cpu, from, size), 0];
         }
         _ => assert!(operate(cpu, 0, word), "{inst}"),
+    }
+    if cpu.fpcr & ALTERNATE != 0 {
+        return 0;
     }
     let flushed = if cpu.fpcr & FZ != 0 {
         INEXACT | INPUT_DENORMAL
@@ -634,6 +639,102 @@ fn programs_that_flush_denormal_numbers_give_the_same_once_fpsr_has_told_of_them
     }
 }
 
+/// FEAT_AFP: with AH and NEP set, FIZ and FZ as they come, x86's instructions do it. Any other mixture is the runtime's.
+#[test]
+fn programs_with_numbers_as_x86_has_them_give_what_the_manual_says() {
+    let (scalar, vector) = (forms(), vector_forms());
+    let all: Vec<&Vec<u32>> = scalar.values().chain(vector.values()).collect();
+    for features in [Features::default(), Features::AVX512] {
+        if features == Features::AVX512
+            && !(is_x86_feature_detected!("avx512vbmi2") && is_x86_feature_detected!("avx512vl"))
+        {
+            continue;
+        }
+        let mut tester = tester(features).unwrap();
+        for (bits, programs) in [(6, 60_000), (7, 60_000), (1, 5_000), (2, 5_000), (4, 5_000)] {
+            run_with(&mut tester, &all, programs * more(), 3, [bits, 0]);
+        }
+    }
+}
+
+/// FPCR and FPSR written and read in between, as a translator of x86 code does it for each thread of its program: what was told under the
+/// one FPCR is still told under the next.
+#[test]
+fn numbers_become_those_of_x86_and_are_arms_again_in_the_middle_of_a_program() {
+    const FADD: u32 = 0x1e62_2820;
+    const FMAX: u32 = 0x1e62_4820;
+    const FMUL: u32 = 0x1e62_0820;
+    const FSQRT: u32 = 0x1e61_c020;
+    let mut tester = tester(Features::default()).unwrap();
+    let mut random = Random(5);
+    let mut window = Box::new([0; WINDOW_BYTES]);
+    let mut written = 0;
+    for _ in 0..5_000 {
+        let mut before = start(
+            &mut random,
+            &Program {
+                words: vec![],
+                vectors: [0, 1, 2, 3],
+                generals: [0, 1, 2],
+                size: Size::D,
+                packed: false,
+                integers: false,
+                brain: false,
+                shortened: false,
+            },
+        );
+        before.fpcr = 0;
+        // X10 to X17: values for FPCR and FPSR. X20 to X27 take what FPSR says.
+        let mut cpu = Cpu::RESET;
+        cpu.v = before.v.map(|v| [v as u64, (v >> 64) as u64]);
+        cpu.set_fpsr(before.fpsr);
+        let mut words = vec![];
+        for at in 0..8_u32 {
+            let bits = random.below(8) as u32 | (random.below(4) as u32) << 24;
+            before.x[10 + at as usize] = bits.into();
+            // MSR FPCR, X10 + at.
+            words.push(0xd51b_4400 | (10 + at));
+            cpu.set_fpcr(bits);
+            written |= 1 << (bits & 7);
+            for _ in 0..random.below(3) {
+                let word = [FADD, FMAX, FMUL, FSQRT][random.below(4) as usize];
+                words.push(word);
+                assert!(operate(&mut cpu, 0, word));
+            }
+            if random.below(3) == 0 {
+                // MSR FPSR, XZR.
+                words.push(0xd51b_443f);
+                cpu.set_fpsr(0);
+            }
+            // MRS X20 + at, FPSR.
+            words.push(0xd53b_4420 | (20 + at));
+            cpu.x[20 + at as usize] = cpu.fpsr().into();
+        }
+        let mut now = before;
+        let mut memory = Window {
+            at: WINDOW_AT,
+            bytes: &mut window,
+        };
+        assert_eq!(tester.run(&words, &mut now, &mut memory), Outcome::Done);
+        // With FZ and without AH some of that is told too often: the module's docs.
+        let is_exact = (10..18).all(|at| before.x[at] & 2 != 0 || before.x[at] & 1 << 24 == 0);
+        if is_exact {
+            assert_eq!(now.x[20..28], cpu.x[20..28], "{:x?}", &before.x[10..18]);
+        }
+        assert_eq!(now.fpcr, cpu.fpcr);
+        for n in 0..4 {
+            let [low, high] = cpu.v[n];
+            assert_eq!(
+                now.v[n],
+                u128::from(high) << 64 | u128::from(low),
+                "V{n}, {:x?}",
+                &before.x[10..18]
+            );
+        }
+    }
+    assert_eq!(written, 0xff, "each mixture of the three bits");
+}
+
 /// x86 tells nothing of a denormal operand beside a NaN, nor of a half that it rounds up to the least normal one. Where another lane has
 /// something that traps, the runtime tells of these too. It must not be missing once a mode of x86's has taken that trap away.
 #[test]
@@ -978,7 +1079,14 @@ fn every_form_has_code_for_every_register_and_mode() {
                 let word = fields
                     .iter()
                     .fold(*word, |word, field| word | field.with(register));
-                for ctx in [Ctx(0), Ctx::FP_FLUSH, Ctx::FP_ONE_NAN, Ctx::FP_HALF] {
+                for ctx in [
+                    Ctx(0),
+                    Ctx::FP_FLUSH,
+                    Ctx::FP_ONE_NAN,
+                    Ctx::FP_HALF,
+                    Ctx::FP_AS_X86,
+                    Ctx::FP_BY_HAND,
+                ] {
                     let unit = alone(word, ctx, &plan);
                     let undefined = |reloc: &unit::Reloc| {
                         matches!(

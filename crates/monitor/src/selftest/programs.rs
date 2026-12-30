@@ -296,6 +296,10 @@ fn kernel_registers(b: &mut Bench) {
         mrs(25, INTEL_FLAGS),
         msr(INTEL_FLAGS, SP),
         mrs(26, INTEL_FLAGS),
+        msr(SysReg::ACTLR_EL1, 10),
+        mrs(27, SysReg::ACTLR_EL1),
+        msr(SysReg::ACTLR_EL1, SP),
+        mrs(28, SysReg::ACTLR_EL1),
         svc(WELL),
     ];
     load(at, &program);
@@ -308,6 +312,7 @@ fn kernel_registers(b: &mut Bench) {
     assert_eq!([x[20], x[21], x[22]], [NUMBER & 0x3c0, 0, NUMBER]);
     assert_eq!([x[23], x[24]], [1 << 24, 0]);
     assert_eq!([x[25], x[26]], [NUMBER, 0]);
+    assert_eq!([x[27], x[28]], [NUMBER & 0x12, 0]);
     let program = [
         mrs(1, SysReg::SPSEL),
         msr_spsel(0),

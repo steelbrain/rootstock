@@ -350,8 +350,13 @@ impl Cpu {
     pub const QC: u32 = 1 << 27;
     /// All that FPSR has.
     pub const FPSR_BITS: u32 = Cpu::QC | 0x9f;
-    /// All but those that trap exceptions, which read as 0, as the architecture allows.
-    pub const FPCR_BITS: u32 = 0x07ff_0000;
+    /// All but those that trap exceptions, which read as 0, as the architecture allows. The lowest three are FEAT_AFP's, and an arm64
+    /// host's CPU, which works with the guest's own FPCR, may not have them.
+    pub const FPCR_BITS: u32 = if cfg!(target_arch = "aarch64") {
+        0x07ff_0000
+    } else {
+        0x07ff_0007
+    };
 
     /// FPSR, as an ARM program reads it.
     #[must_use]
@@ -380,10 +385,21 @@ impl Cpu {
     /// What translated code depends on in FPCR. Its rounding is no part of that: MXCSR has it.
     #[must_use]
     pub const fn float_ctx(&self) -> Ctx {
+        const FIZ: u32 = 1 << 0;
+        const AH: u32 = 1 << 1;
+        const NEP: u32 = 1 << 2;
         const FZ16: u32 = 1 << 19;
         const FZ: u32 = 1 << 24;
         const DN: u32 = 1 << 25;
         const AHP: u32 = 1 << 26;
+        if self.fpcr & (FIZ | AH | NEP) != 0 {
+            let is_x86s = self.fpcr & (AH | NEP | DN) == AH | NEP;
+            return if is_x86s {
+                Ctx::FP_AS_X86
+            } else {
+                Ctx::FP_BY_HAND
+            };
+        }
         let mut ctx = Ctx(0);
         if self.fpcr & FZ != 0 {
             ctx = ctx.with(Ctx::FP_FLUSH);
@@ -469,7 +485,8 @@ mod tests {
         cpu.set_fpsr(u32::MAX);
         assert_eq!(cpu.fpsr(), 0x0800_009f);
         cpu.set_fpcr(u32::MAX);
-        assert_eq!(cpu.fpcr, 0x07ff_0000);
+        assert_eq!(cpu.fpcr, Cpu::FPCR_BITS);
+        assert_eq!(cpu.fpcr >> 3, 0x07ff_0000 >> 3);
     }
 
     #[test]
@@ -485,6 +502,24 @@ mod tests {
         ] {
             cpu.set_fpcr(1 << bit);
             assert_eq!(cpu.float_ctx(), ctx, "bit {bit}");
+        }
+    }
+
+    #[test]
+    fn code_for_numbers_as_x86_has_them_is_the_same_however_denormal_ones_are_taken() {
+        const DN: u32 = 1 << 25;
+        let mut cpu = Cpu::RESET;
+        for bits in 1..8 {
+            for others in [0, 1 << 19, 1 << 22, 1 << 24, 1 << 26, DN] {
+                cpu.fpcr = bits | others;
+                let is_x86s = bits & 6 == 6 && others != DN;
+                let expected = if is_x86s {
+                    Ctx::FP_AS_X86
+                } else {
+                    Ctx::FP_BY_HAND
+                };
+                assert_eq!(cpu.float_ctx(), expected, "{:#x}", cpu.fpcr);
+            }
         }
     }
 

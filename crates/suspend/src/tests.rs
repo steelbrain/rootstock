@@ -4,6 +4,7 @@ extern crate std;
 use core::mem::discriminant;
 use std::boxed::Box;
 use std::collections::HashSet;
+use std::format;
 use std::string::ToString;
 use std::vec::Vec;
 
@@ -139,8 +140,11 @@ impl Whole {
             let level = [0, 4, 5][random.below(3) as usize];
             let bits = random.next() & 0xf1c0_13c0 & !(1 << 20);
             let stacks = [random.next(), random.next()];
-            el1::set_state(vcpu, level | bits, stacks).unwrap();
+            let has_intels = level == 0 && Place::Actlr.get(vcpu) & 1 << 4 != 0;
+            let intels = if has_intels { bits >> 5 & 3 << 26 } else { 0 };
+            el1::set_state(vcpu, level | bits | intels, stacks).unwrap();
             assert_eq!(el1::pstate(vcpu), level | bits);
+            assert_eq!(el1::whole_pstate(vcpu), level | bits | intels);
             assert_eq!(el1::stack_pointers(vcpu), stacks);
         }
         for _ in 0..4000 {
@@ -297,7 +301,7 @@ fn what_goes_out_comes_in_whole() {
                 // As it is and not as `save` tells it, which could leave out the same twice.
                 assert_eq!((a.cpu.pc, a.cpu.x), (b.cpu.pc, b.cpu.x));
                 assert_eq!(a.cpu.v, b.cpu.v);
-                assert_eq!(el1::pstate(a), el1::pstate(b));
+                assert_eq!(el1::whole_pstate(a), el1::whole_pstate(b));
                 let floats = |vcpu: &Vcpu| (vcpu.cpu.fpcr, vcpu.cpu.fpsr());
                 assert_eq!(floats(a), floats(b));
                 let threads = |vcpu: &Vcpu| {
@@ -418,6 +422,10 @@ fn what_is_cut_short_or_of_another_machine_is_refused_by_name() {
     let mut form = words.clone();
     form[1] += 1;
     assert_eq!(Whole::load(&form).err(), Some(Refusal::Form(FORM + 1)));
+    assert_eq!(
+        Refusal::Form(FORM + 1).to_string(),
+        "it has form 4, and this monitor knows 1 to 3"
+    );
 
     let refusal = |boot: &Boot, identity: &Identity| {
         let promises = Promises::new(boot, SPIS_HERE, identity);
@@ -456,23 +464,43 @@ fn what_is_cut_short_or_of_another_machine_is_refused_by_name() {
     );
 }
 
-/// What a monitor wrote that didn't have the register for Intel programs.
+/// The last word, which no form had before this one, is the last vCPU's ACTLR_EL1. A later monitor may keep more bits of it.
 #[test]
-fn a_state_of_the_form_before_goes_on() {
-    let mut before = Whole::random(&mut Random(5));
-    for vcpu in &mut before.vcpus {
-        vcpu.private.regs[Place::IntelFlags as usize] = 0;
+fn a_bit_that_this_monitor_has_not_is_refused_by_name() {
+    let mut random = Random(17);
+    let machines = core::iter::repeat_with(|| Whole::random(&mut random));
+    let mut runs = machines.filter(|whole| whole.power[CPUS_HERE - 1].get() == Switch::On);
+    let mut words = runs.next().unwrap().save();
+    *words.last_mut().unwrap() = 1 << 5;
+    assert_eq!(Whole::load(&words).err(), Some(Refusal::Sum));
+    let refusal = Whole::load(&sealed(words)).err().unwrap().to_string();
+    let expected = format!("vCPU {} can't have 0x20 in ACTLR_EL1", CPUS_HERE - 1);
+    assert_eq!(refusal, expected);
+}
+
+/// What a monitor wrote that didn't have all registers for Intel programs.
+#[test]
+fn a_state_of_a_form_before_goes_on() {
+    for form in 1..FORM {
+        let mut before = Whole::random(&mut Random(5));
+        for vcpu in &mut before.vcpus {
+            for (_, place) in &LATER[form as usize - 1..] {
+                vcpu.private.regs[*place as usize] = 0;
+            }
+            // Without them no program has these flags.
+            vcpu.private.ctx.0 &= !unit::Ctx::INTEL_FLAGS.0;
+        }
+        let words = before.save();
+        let mut old = words.clone();
+        old.truncate(words.len() - CPUS_HERE * (FORM - form) as usize);
+        old[1] = u64::from(form) | (CPUS_HERE as u64) << 32;
+        old[2] = old.len() as u64;
+        let mut old = sealed(old);
+        assert_eq!(Whole::load(&old).unwrap().save(), words, "form {form}");
+        // Each form has its own length.
+        old[1] += 1;
+        assert_eq!(Whole::load(&old).err(), Some(Refusal::NoState));
     }
-    let words = before.save();
-    let mut old = words.clone();
-    old.truncate(words.len() - CPUS_HERE);
-    old[1] = u64::from(BEFORE) | (CPUS_HERE as u64) << 32;
-    old[2] = old.len() as u64;
-    let mut old = sealed(old);
-    assert_eq!(Whole::load(&old).unwrap().save(), words);
-    // Each form has its own length.
-    old[1] += 1;
-    assert_eq!(Whole::load(&old).err(), Some(Refusal::NoState));
 }
 
 #[test]

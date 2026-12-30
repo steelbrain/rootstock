@@ -174,6 +174,9 @@ fn emit(emitter: &mut Emitter<'_>, inst: &Inst) -> Done {
         emitter.stub(Stub::FloatTrapped);
         return Ok(());
     }
+    if emitter.alternate(inst).is_ok() {
+        return Ok(());
+    }
     if let Some(all) = emitter.begins_rounds() {
         emitter.all_rounds(all);
         return Ok(());

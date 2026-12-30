@@ -373,7 +373,7 @@ monitor. The monitor's log has a line for each register, word and call that noth
 | CNTKCTL_EL1 | The clock for programs; an event for `wfe` every microsecond or so | Kept. `wfe` ends after a microsecond by itself, so no event is needed |
 | ISR_EL1, `wfi` | Idle with interrupts masked, woken by one that waits | Done |
 | SPSel, SP_EL0, SP_EL1 | The kernel runs on SP_EL0; SP_EL1 is for exceptions, whose vectors are then the first four | Done |
-| ACTLR_EL1 | Read, changed and written back for each thread: x86's memory order, Apple's floating point | Reads 0, writes are dropped. AIDR_EL1 is 0, which says that there is none of it |
+| ACTLR_EL1 | Read, changed and written back for each thread: x86's memory order, Apple's floating point | Keeps bit 1, x86's order of memory, which our loads and stores always have, and bit 4, two flags more ([interfaces.md](interfaces.md), section 9, rule 14). The others read 0. AIDR_EL1 is 0, which says that there is none of it, so the kernel sets neither yet |
 | S3_3_C15_\*, S3_4_C15_\*, S3_5_C15_\*, S3_6_C15_\* | Apple's own, 13 of them, each for a feature that an identification register would tell of | Undefined. macOS 26 to its desktop, under a CPU without them, touched none |
 | S3_6_C15_C1_5, S3_4_C15_C2_7, TINDEX_EL0, TPIDR2_EL0, CNTVCTSS_EL0 | The same in the system's libraries, among them the way to write JIT code and a clock read that needs no barrier. They ask the kernel's page of features first | Undefined, as above |
 | SVCR, SMCR_EL1, SMPRI_EL1, SVE and AMX instructions | Only if offered | Undefined. ID_AA64PFR0_EL1, PFR1 and SMFR0 say so |

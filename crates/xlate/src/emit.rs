@@ -375,6 +375,11 @@ pub(crate) fn saved(nzcv: u8) -> u32 {
     state::Flags::from_arm(u32::from(nzcv) << 28).0
 }
 
+/// The bits that Intel's flags have in the saved form.
+fn saved_intels() -> i32 {
+    (state::Flags::from_arm(state::INTEL).0 & !state::Flags::CLEAR.0).cast_signed()
+}
+
 impl<'a> Emitter<'a> {
     /// `out` is empty, and has the vectors to use.
     pub(crate) fn new(
@@ -420,7 +425,12 @@ impl<'a> Emitter<'a> {
             flags: Flags::SAVED,
             open: false,
             zeros: Zeros::default(),
-            lows: lone::lows(region),
+            // With FPCR.NEP a result keeps what is above it.
+            lows: if ctx.is_alternate() {
+                Vec::new()
+            } else {
+                lone::lows(region)
+            },
             low: Cell::new([0; 2]),
             cleared: core::array::from_fn(|_| Cleared::default()),
             next_qc: 0,
@@ -1317,9 +1327,11 @@ impl<'a> Emitter<'a> {
                 Away::Flags(nzcv, back) => {
                     // With the feature `count` there is a row before this one.
                     let start = self.asm.position();
-                    // This leaves the flags alone, and the addition does not.
-                    self.asm.mov_imm(RAX, saved(nzcv).into());
+                    // This leaves the flags alone, and what follows does not.
+                    let keeps = self.keeps_intels();
+                    self.constant_to_ax(nzcv, keeps);
                     let lost = (self.asm.position() - start) as u16;
+                    self.constant_with_intels(nzcv, keeps);
                     self.asm.ax_to_flags();
                     let jump = self.asm.jump();
                     self.asm.aim(jump, back);
@@ -1684,6 +1696,49 @@ impl<'a> Emitter<'a> {
             host: Some(form),
             saved: false,
         };
+    }
+
+    /// Whether arithmetic sets PF and AF too, for whoever reads NZCV: [`Ctx::INTEL_FLAGS`]. In EFLAGS and in the saved form they are where
+    /// the host has them. So each form of these flags has them right but [`Form::Logic`], as Intel leaves AF undefined after AND, and
+    /// [`Form::Compare`], where PF means something else and both are 0.
+    pub(crate) fn has_intels_flags(&self) -> bool {
+        self.ctx.has(Ctx::INTEL_FLAGS)
+    }
+
+    /// NZCV of an AND or a comparison with 0 that EFLAGS has by now, of this result, which is in the register if somebody needs PF and AF:
+    /// AF is 0. A comparison leaves CF and OF clear, as an addition of 0 does.
+    pub(crate) fn set_logic_flags(&mut self, width: Width, result: Gpr) {
+        if self.has_intels_flags() {
+            self.asm.alu_imm(width, Alu::Cmp, result, 0);
+            self.set_flags(Form::Carry);
+        } else {
+            self.set_flags(Form::Logic);
+        }
+    }
+
+    /// Whether a CCMP whose condition doesn't hold finds PF and AF in EFLAGS behind the test of that, and has to leave them as they are.
+    pub(crate) fn keeps_intels(&self) -> bool {
+        self.has_intels_flags() && !matches!(self.flags.host, Some(Form::Compare { .. }))
+    }
+
+    /// `ax` = the saved form of these flags, for a CCMP whose condition doesn't hold. If it [`keeps`](Emitter::keeps_intels) Intel's,
+    /// only those are there, and [`Emitter::constant_with_intels`] has to follow. EFLAGS stays.
+    pub(crate) fn constant_to_ax(&mut self, nzcv: u8, keeps: bool) {
+        if keeps {
+            self.asm.flags_to_ax();
+        } else {
+            self.asm.mov_imm(RAX, saved(nzcv).into());
+        }
+    }
+
+    /// The rest of it, which loses EFLAGS.
+    pub(crate) fn constant_with_intels(&mut self, nzcv: u8, keeps: bool) {
+        if keeps {
+            let intels = saved_intels();
+            self.asm.alu_imm(Width::B32, Alu::And, RAX, intels);
+            let constant = saved(nzcv).cast_signed();
+            self.asm.alu_imm(Width::B32, Alu::Or, RAX, constant);
+        }
     }
 
     /// This instruction's NZCV is in `Cpu.flags`, in the saved form.

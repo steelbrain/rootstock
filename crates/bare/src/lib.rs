@@ -9,7 +9,8 @@
 //!
 //! What it writes is to be the same on every correct machine. Where the architecture leaves a
 //! choice, the program hides it or says so in a line with a `#` in front, and [`differences`] skips
-//! those. `Program::answer` is what an M3 gave under Apple's hypervisor (`cargo xtask referee`).
+//! those. `Program::answer` is what an M3 gave under Apple's hypervisor (`cargo xtask referee`), but for a program whose
+//! rules no chip shows to a guest: see [`BY_RULES`].
 #![no_std]
 
 #[cfg(test)]
@@ -85,11 +86,14 @@ pub const RACERS: usize = match option_env!("BARE_CPUS") {
 /// The same for `order`, which has tests of 4.
 pub const ORDERED: usize = if RACERS < 4 { 4 } else { RACERS };
 
+/// How an answer begins that is no recording: it is what the program's own rules give, and is written by hand.
+pub const BY_RULES: &str = "# By the rules";
+
 pub struct Program {
     pub name: &'static str,
     /// How many vCPUs it needs.
     pub cpus: u32,
-    /// What the chip answered, or nothing yet.
+    /// What the chip answered, or nothing yet, or [`BY_RULES`].
     pub answer: &'static str,
 }
 
@@ -130,6 +134,7 @@ pub const PROGRAMS: &[Program] = programs! {
     "straddle-16k" 4
     "straddle-4k" 4
     "signed" 1
+    "intel" 1
     "again" 1
     "again-smp" 2
     "endings" RACERS

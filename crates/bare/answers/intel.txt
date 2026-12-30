@@ -1,0 +1,5 @@
+# By the rules in src/programs/intel.rs. No recording: Apple's chips keep these flags from guests.
+asked for 0x0: 0 pairs of bytes with other flags than the rules'
+asked for 0x10: 0 pairs of bytes with other flags than the rules'
+a program that asks for 0x0, among interrupts: right
+a program that asks for 0x10, among interrupts: right

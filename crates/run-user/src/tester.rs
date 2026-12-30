@@ -47,6 +47,7 @@ pub struct Tester<T> {
     vcpu: Box<Vcpu>,
     window: Guest,
     by_hand: bool,
+    ctx: Ctx,
     limit: Limit,
     /// What the units in the cache were made from: the address, the words, and whether by [`Closed`].
     made_from: (u64, Vec<u32>, bool),
@@ -125,9 +126,18 @@ impl<T: Translate> Tester<T> {
             vcpu: Box::new(Vcpu::RESET),
             window,
             by_hand: false,
+            // As macOS has it for its programs.
+            ctx: Ctx::TBI,
             made_from: (0, Vec::new(), false),
             interrupted: false,
         })
+    }
+
+    /// The same machine where arithmetic sets Intel's flags too, which [`State::nzcv`] has then in bits 26 and 27.
+    #[must_use]
+    pub fn with_intels_flags(mut self) -> Tester<T> {
+        self.ctx = self.ctx.with(Ctx::INTEL_FLAGS);
+        self
     }
 
     /// Interrupts the next run after this many host instructions, if it gets that far.
@@ -207,7 +217,7 @@ impl<T: Translate> Tester<T> {
             let copied = self.window.write(memory.at, memory.bytes);
             assert_eq!(copied, Ok(()), "the window went away");
         }
-        load(&mut self.vcpu, state);
+        load(&mut self.vcpu, self.ctx, state);
         let mut case = Case {
             thread: &mut self.thread,
             window: &mut self.window,
@@ -303,10 +313,9 @@ fn untagged(va: u64) -> u64 {
     }
 }
 
-fn load(vcpu: &mut Vcpu, state: &State) {
+fn load(vcpu: &mut Vcpu, ctx: Ctx, state: &State) {
     *vcpu = Vcpu::RESET;
-    // As macOS has it for its programs.
-    vcpu.private.ctx = Ctx::TBI;
+    vcpu.private.ctx = ctx;
     set(&mut vcpu.cpu, state);
 }
 
@@ -321,11 +330,16 @@ fn set(cpu: &mut Cpu, state: &State) {
 /// The ARM CPU's registers.
 fn arm(vcpu: &Vcpu) -> State {
     let cpu = &vcpu.cpu;
+    let intels = if vcpu.private.ctx.has(Ctx::INTEL_FLAGS) {
+        cpu.flags.intel()
+    } else {
+        0
+    };
     State {
         x: cpu.x,
         sp: cpu.sp,
         pc: cpu.pc,
-        nzcv: to_arm(FlagsAt::Saved, cpu.flags, 0),
+        nzcv: to_arm(FlagsAt::Saved, cpu.flags, 0) | intels,
         v: cpu
             .v
             .map(|[low, high]| u128::from(high) << 64 | u128::from(low)),

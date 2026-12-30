@@ -34,11 +34,11 @@ pub(super) struct Factor {
 impl Emitter<'_> {
     /// Whether this instruction gets the code here. If FPCR isn't in its default state the runtime does each NaN as before.
     pub(super) fn meets_nans(&self) -> bool {
-        self.has_met(self.word()) && !self.is_checked()
+        self.has_met(self.word()) && !self.is_checked() && !self.is_alternate()
     }
 
     /// The register, or a copy in `scratch` if it is one that comparisons don't know: they know 16.
-    fn known(&mut self, from: Xmm, scratch: Xmm) -> Xmm {
+    pub(super) fn known(&mut self, from: Xmm, scratch: Xmm) -> Xmm {
         if from.0 < 16 {
             return from;
         }

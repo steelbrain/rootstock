@@ -226,6 +226,8 @@ pub fn improve(asked: &Improve<'_>, out: &mut Unit) -> Result<(), No> {
     // It gives registers away that a wide machine needs.
     if asked.plan.wide
         || asked.ctx.has(Ctx::SINGLE_STEP)
+        // Nor does it follow Intel's flags.
+        || asked.ctx.has(Ctx::INTEL_FLAGS)
         || asked.entry as usize >= asked.words.len()
     {
         return Err(No::Context);

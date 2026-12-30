@@ -82,6 +82,16 @@ impl Operation<'_> {
         self.cpu.v[usize::from(register.0)] = [value as u64, (value >> 64) as u64];
     }
 
+    /// The same, but for one lane with FPCR.NEP above it is what `rest` has.
+    fn write_above(&mut self, register: V, size: Size, lanes: Lanes, mut value: Vector, rest: V) {
+        if lanes == Lanes::One && self.env.keeps_the_rest() {
+            let lowest = value.get(size, 0);
+            value = self.read(rest);
+            value.set(size, 0, lowest);
+        }
+        self.write(register, value);
+    }
+
     /// The register = `f` of each lane, and zeros above them.
     fn each(
         &mut self,
@@ -109,7 +119,12 @@ impl Operation<'_> {
                 vm,
             } => {
                 let (n, m) = (self.read(vn), self.read(vm));
-                self.three(op, esz, lanes, vd, n, m)?;
+                let compares = matches!(
+                    op,
+                    V3Op::Fcmeq | V3Op::Fcmge | V3Op::Fcmgt | V3Op::Facge | V3Op::Facgt
+                );
+                let rest = if compares { vm } else { vn };
+                self.three(op, esz, lanes, vd, [n, m], rest)?;
             }
             Inst::VElem {
                 op,
@@ -137,7 +152,12 @@ impl Operation<'_> {
                 for lane in 0..count(group, Lanes::Full) {
                     all.set(group, lane, element);
                 }
-                self.three(op, esz, lanes, vd, n, all)?;
+                let rest = if matches!(op, V3Op::Fmla | V3Op::Fmls) {
+                    vd
+                } else {
+                    vn
+                };
+                self.three(op, esz, lanes, vd, [n, all], rest)?;
             }
             Inst::V2 {
                 op,
@@ -176,14 +196,17 @@ impl Operation<'_> {
                     signed,
                     bits: esz.bits(),
                 };
-                self.each(vd, esz, lanes, |env, lane| {
-                    let n = n.get(esz, lane);
-                    if to_int {
+                let mut result = Vector::default();
+                for lane in 0..count(esz, lanes) {
+                    let (env, n) = (&mut self.env, n.get(esz, lane));
+                    let value = if to_int {
                         env.integer_of(f, n, Rounding::Zero, integer, fbits.into())
                     } else {
                         env.float_of(f, n, integer, fbits.into())
-                    }
-                })?;
+                    };
+                    result.set(esz, lane, value);
+                }
+                self.write_above(vd, esz, lanes, result, vd);
             }
             Inst::VAcross { op, esz, q, vd, vn } => {
                 let (max, number) = match op {
@@ -234,7 +257,8 @@ impl Operation<'_> {
                     // Plus `m` times i, or times -i.
                     let other = m.get(esz, lane ^ 1);
                     let minus = (lane & 1 == 0) == (rot == 1);
-                    env.add(f, n.get(esz, lane), other ^ f.sign(minus))
+                    let other = env.negated(f, other, minus);
+                    env.add(f, n.get(esz, lane), other)
                 })?;
             }
             Inst::Fcmla {
@@ -292,7 +316,8 @@ impl Operation<'_> {
                 2 => true,
                 _ => lane & 1 == 1,
             };
-            env.mul_add(f, a.get(esz, lane), part, factor ^ f.sign(minus))
+            let factor = env.negated(f, factor, minus);
+            env.mul_add(f, a.get(esz, lane), part, factor)
         })
     }
 
@@ -302,8 +327,8 @@ impl Operation<'_> {
         esz: Size,
         lanes: Lanes,
         vd: V,
-        n: Vector,
-        m: Vector,
+        [n, m]: [Vector; 2],
+        rest: V,
     ) -> Option<()> {
         let sources = [n, m, self.read(vd)];
         let mut result = Vector::default();
@@ -311,7 +336,7 @@ impl Operation<'_> {
             let value = self.lane_of_three(op, esz, lanes, lane, sources)?;
             result.set(esz, lane, value);
         }
-        self.write(vd, result);
+        self.write_above(vd, esz, lanes, result, rest);
         Some(())
     }
 
@@ -326,7 +351,6 @@ impl Operation<'_> {
         let f = format(esz)?;
         let env = &mut self.env;
         let [n, m, d] = [first, second, old].map(|v| v.get(esz, lane));
-        let abs = |value: u64| value & !f.sign(true);
         let all = |holds: bool| if holds { f.mask() } else { 0 };
         let extreme = |env: &mut Env, [n, m]: [u64; 2], max| env.extreme(f, n, m, max, false);
         let number = |env: &mut Env, [n, m]: [u64; 2], max| env.extreme(f, n, m, max, true);
@@ -347,9 +371,15 @@ impl Operation<'_> {
             V3Op::Fmul => env.mul(f, n, m),
             V3Op::Fdiv => env.div(f, n, m),
             V3Op::Fmulx => env.mul_extended(f, n, m),
-            V3Op::Fabd => abs(env.sub(f, n, m)),
+            V3Op::Fabd => {
+                let difference = env.sub(f, n, m);
+                env.absolute(f, difference)
+            }
             V3Op::Fmla => env.mul_add(f, d, n, m),
-            V3Op::Fmls => env.mul_add(f, d, n ^ f.sign(true), m),
+            V3Op::Fmls => {
+                let n = env.negated(f, n, true);
+                env.mul_add(f, d, n, m)
+            }
             V3Op::Frecps => env.reciprocal_step(f, n, m),
             V3Op::Frsqrts => env.root_step(f, n, m),
             V3Op::Fmax => extreme(env, [n, m], true),
@@ -360,11 +390,13 @@ impl Operation<'_> {
             V3Op::Fcmge => all(env.compare(f, n, m, true).is_some_and(Ordering::is_ge)),
             V3Op::Fcmgt => all(env.compare(f, n, m, true).is_some_and(Ordering::is_gt)),
             V3Op::Facge => {
-                let order = env.compare(f, abs(n), abs(m), true);
+                let (n, m) = (env.absolute(f, n), env.absolute(f, m));
+                let order = env.compare(f, n, m, true);
                 all(order.is_some_and(Ordering::is_ge))
             }
             V3Op::Facgt => {
-                let order = env.compare(f, abs(n), abs(m), true);
+                let (n, m) = (env.absolute(f, n), env.absolute(f, m));
+                let order = env.compare(f, n, m, true);
                 all(order.is_some_and(Ordering::is_gt))
             }
             V3Op::Faddp => env.add(f, pair[0], pair[1]),
@@ -376,7 +408,8 @@ impl Operation<'_> {
                 let high = matches!(op, V3Op::Fmlal2 | V3Op::Fmlsl2);
                 let [n, m] = long(if high { upper } else { 0 });
                 let minus = matches!(op, V3Op::Fmlsl | V3Op::Fmlsl2);
-                env.mul_add_long(d, n ^ HALF.sign(minus), m)
+                let n = env.negated(HALF, n, minus);
+                env.mul_add_long(d, n, m)
             }
             V3Op::Bfmlalb => env.brain_mul_add(d, inside(0)),
             V3Op::Bfmlalt => env.brain_mul_add(d, inside(1)),
@@ -399,7 +432,16 @@ impl Operation<'_> {
             let value = lane_of_two(&mut self.env, op, esz, n.get(esz, lane))?;
             result.set(esz, lane, value);
         }
-        self.write(vd, result);
+        let compares = matches!(
+            op,
+            V2Op::Fcmeq | V2Op::Fcmgt | V2Op::Fcmge | V2Op::Fcmle | V2Op::Fcmlt
+        );
+        if compares {
+            // With zero, which has no register to keep anything of.
+            self.write(vd, result);
+        } else {
+            self.write_above(vd, esz, lanes, result, vd);
+        }
         Some(())
     }
 
@@ -431,7 +473,7 @@ impl Operation<'_> {
             };
             result.set(esz, first + lane, value);
         }
-        self.write(vd, result);
+        self.write_above(vd, esz, lanes, result, vd);
         Some(())
     }
 }
@@ -463,8 +505,8 @@ fn lane_of_two(env: &mut Env, op: V2Op, esz: Size, n: u64) -> Option<u64> {
         V2Op::Fcvtau => integer(Rounding::Away, false),
         V2Op::Scvtf => env.float_of(f, n, to(true), 0),
         V2Op::Ucvtf => env.float_of(f, n, to(false), 0),
-        V2Op::Fabs => n & !f.sign(true),
-        V2Op::Fneg => n ^ f.sign(true),
+        V2Op::Fabs => env.absolute(f, n),
+        V2Op::Fneg => env.negated(f, n, true),
         V2Op::Fsqrt => env.sqrt(f, n),
         V2Op::Fcmeq => all(env.compare(f, n, 0, false) == Some(Ordering::Equal)),
         V2Op::Fcmgt => all(env.compare(f, n, 0, true).is_some_and(Ordering::is_gt)),

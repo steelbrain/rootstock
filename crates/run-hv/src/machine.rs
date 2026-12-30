@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::{Barrier, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use bare::{CASES, GICD, GICR, LOAD, PROGRAMS, Program, RAM, RAM_LEN, SERIAL};
+use bare::{BY_RULES, CASES, GICD, GICR, LOAD, PROGRAMS, Program, RAM, RAM_LEN, SERIAL};
 
 use crate::hv::{self, CANCELED, CPSR, EXCEPTION, Error, Exit, PC, Vcpu, Vm};
 
@@ -44,7 +44,7 @@ pub(crate) fn referee(
         if end != End::Off {
             good = false;
             println!("{name}: ended by {end:?}\n{text}");
-        } else if record {
+        } else if record && !answer.starts_with(BY_RULES) {
             let path = answers.join(format!("{name}.txt"));
             std::fs::File::create(path)?.write_all(text.as_bytes())?;
             println!("{name}: recorded {} lines", text.lines().count());

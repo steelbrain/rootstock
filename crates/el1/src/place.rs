@@ -65,10 +65,11 @@ pub enum Place {
     Dbgwcr1,
     /// [`crate::INTEL_FLAGS`].
     IntelFlags,
+    Actlr,
 }
 
 const _: () = {
-    let count = Place::IntelFlags as usize + 1;
+    let count = Place::Actlr as usize + 1;
     assert!(count <= HOST_REGS);
     // Units use many of them, and must find them away from all places in `Cpu` that kernels use as often.
     let regs = offset_of!(Private, regs) % Vcpu::SAME;
@@ -135,6 +136,14 @@ pub(crate) mod sctlr {
         M | A | UMA | DZE | UCT | NTWI | NTWE | WXN | SPAN | UCI | DSSBS | OTHERS;
 }
 
+/// The bits of ACTLR_EL1, which are Apple's own: what the kernel of macOS sets for a thread of an Intel program.
+pub(crate) mod actlr {
+    /// Memory has x86's order. Here it always has (docs/interfaces.md, section 9, rule 9), so the bit is only kept.
+    pub(crate) const ORDER: u64 = 1 << 1;
+    /// Arithmetic sets PF and AF too: [`unit::Ctx::INTEL_FLAGS`].
+    pub(crate) const FLAGS: u64 = 1 << 4;
+}
+
 /// The bits of TCR_EL1 that something here looks at: whether the top byte is no part of an address
 /// in the low and the high half (TBI), and whether that holds for data alone (TBID).
 pub(crate) mod tcr {
@@ -145,6 +154,11 @@ pub(crate) mod tcr {
 /// Whether the vCPU is at EL1.
 pub(crate) fn at_el1(vcpu: &Vcpu) -> bool {
     vcpu.private.ctx.has(Ctx::EL1)
+}
+
+/// Whether arithmetic sets Intel's flags at EL1 or EL0. Nobody at EL1 looks for them.
+pub(crate) fn has_intels_flags(vcpu: &Vcpu, el1: bool) -> bool {
+    !el1 && Place::Actlr.get(vcpu) & actlr::FLAGS != 0
 }
 
 /// Makes `private.ctx` what the registers say, for `el1` or EL0. Bits that are not of here stay.
@@ -160,12 +174,14 @@ pub(crate) fn set_context(vcpu: &mut Vcpu, el1: bool) {
     // is done by hand.
     let tagged = tcr & tcr::TBI[0] != 0;
     let wxn = Place::Sctlr.get(vcpu) & sctlr::WXN != 0;
+    let intel = has_intels_flags(vcpu, el1);
     let ctx = &mut vcpu.private.ctx;
     for (bit, on) in [
         (Ctx::EL1, el1),
         (Ctx::FP_TRAPPED, fp_trapped),
         (Ctx::TBI, tagged),
         (Ctx::WXN, wxn),
+        (Ctx::INTEL_FLAGS, intel),
     ] {
         ctx.0 = if on { ctx.0 | bit.0 } else { ctx.0 & !bit.0 };
     }
