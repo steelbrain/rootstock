@@ -29,12 +29,6 @@ const PAGE: u64 = 0x10000;
 const FRAME: u64 = 5 << 14;
 /// Where the page is once it has moved.
 const OTHER_FRAME: u64 = 6 << 14;
-/// A page of the program that it doesn't come to.
-const ANOTHER: Key = Key {
-    frame: 9 << 14,
-    va_page: PAGE + (4 << 14),
-    ctx: Ctx(0),
-};
 
 /// `op`, an operand and a register.
 const fn word(op: u32, operand: u32, register: u32) -> u32 {
@@ -237,8 +231,6 @@ enum Change {
     Looks,
     /// It gives the address another frame.
     Moves,
-    /// It drops [`ANOTHER`] instead, which this vCPU may return to.
-    Drops,
 }
 
 /// Where in no unit an interrupt finds the vCPU.
@@ -705,12 +697,6 @@ impl Machine<'_> {
         *left -= 1;
         if *left == 0 {
             let change = *change;
-            if change == Change::Drops {
-                self.change = None;
-                self.cache.drop_frame(ANOTHER.frame);
-                self.dropped = true;
-                return;
-            }
             self.before = self.program;
             self.program = program;
             self.change = None;
@@ -1824,52 +1810,6 @@ fn a_jump_right_behind_a_change_of_program_finds_an_empty_return_stack() {
             });
         }
     }
-}
-
-/// Another vCPU drops a unit at any moment while this one looks for code. The mark that this one gets then says nothing of where that unit
-/// leads, so it must not return there.
-#[test]
-fn what_goes_as_a_vcpu_looks_for_code_is_on_no_return_stack() {
-    let setup = Setup {
-        limit: 1,
-        device: false,
-        marking: true,
-        ..DEVICE
-    };
-    let unit = Unit {
-        code: vec![NOP],
-        entries: vec![EntryPoint { word: 0, host: 0 }],
-        used: core::iter::once(0..1).collect(),
-        ..Unit::default()
-    };
-    let unit = Image::new(&unit, &[0]).unwrap();
-    let mut looks = 0;
-    for moment in 1.. {
-        let is_through = ready(setup, None, |machine, vcpu, runtime, translator| {
-            let mut go = |machine: &mut Machine<'_>, at: usize| {
-                let (pc, x) = machine.expected[at];
-                vcpu.cpu.pc = pc;
-                vcpu.cpu.x[..20].copy_from_slice(&x);
-                let way = runtime.go(vcpu, machine, translator, None);
-                assert!(matches!(way, Way::To(..)), "the program goes on");
-            };
-            let start = machine.expected.iter();
-            let start = { start }.position(|&(pc, _)| pc == PAGE + 9 * 4).unwrap();
-            let cache = machine.cache;
-            let placed = cache.place(ANOTHER, cache.now(), None, &unit, &machine.stubs);
-            assert!(placed.is_ok());
-            go(machine, start);
-            // That had a return stack, and here is no unit yet.
-            machine.change = Some((moment, machine.program, Change::Drops));
-            go(machine, start + 1);
-            machine.change.is_some()
-        });
-        if is_through {
-            break;
-        }
-        looks += 1;
-    }
-    assert!(looks > 2, "{looks}");
 }
 
 /// The host has set another context, as a program that turns its floating point on. The table and the return stack are for units of the

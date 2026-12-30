@@ -1,0 +1,46 @@
+{
+ "name": "Try",
+ "on": {
+  "push": {
+   "branches": [
+    "public/try/**"
+   ]
+  }
+ },
+ "permissions": {
+  "contents": "read"
+ },
+ "env": {
+  "CARGO_TERM_COLOR": "never"
+ },
+ "jobs": {
+  "try": {
+   "runs-on": "ubuntu-26.04",
+   "timeout-minutes": 72,
+   "steps": [
+    {
+     "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+     "with": {
+      "persist-credentials": false
+     }
+    },
+    {
+     "run": "rustup toolchain install"
+    },
+    {
+     "uses": "taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a",
+     "with": {
+      "tool": "cargo-nextest@0.9.151"
+     }
+    },
+    {
+     "shell": "bash",
+     "env": {
+      "RUN": "bash -c 'P=\"$1/$2\"; F=$3; cargo nextest run --locked -p monitor --no-run >/dev/null 2>&1 || { echo NOT BUILT; exit 9; }; e=$((SECONDS + $4 * 60)); k=0\nwhile [ $SECONDS -lt $e ]; do b=$SECONDS; ORDERS_FIRST=$((F + k)) ORDERS=1000 cargo nextest run --locked --no-fail-fast -p monitor --partition=hash:$P orders:: > pass.log 2>&1; r=$?\n  s=$(grep -aoE '\"'\"'[0-9]+ passed'\"'\"' pass.log | tail -1); if [ $r != 0 ]; then grep -aE '\"'\"'^ +(FAIL|TIMEOUT|SIG[A-Z]+|ABORT) |goes wrong|    order '\"'\"' pass.log | sort -u | cut -c1-300 | head -40; echo \"PASS $k from $((F + k)) FELL: $s\"; exit 1; fi\n  k=$((k + 1)); echo \"PASS $k: $s in $((SECONDS - b)) s\"; done' - 2 4 3862774600 35"
+     },
+     "run": "echo \"FAR BEGINS\"; r=0; timeout 60m bash -c \"$RUN\" 2>&1 || r=$?; echo; echo \"FAR ENDS $r on $(sed -n \"s/^model name.*: //p;T;q\" /proc/cpuinfo)\"; exit $r"
+    }
+   ]
+  }
+ }
+}
