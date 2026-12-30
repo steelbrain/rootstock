@@ -30,6 +30,12 @@ QEMU, must have the same one.
 
 - In the log's line of each minute on waits for the monitor's own locks, the place in the source is the one that waited longest. It was the one that had the lock.
 
+### New
+
+- On Windows, reims-vgpu's nightly builds use Rootstock on CPUs of AMD's too, from that of 2 January 2027 on. The monitor could do without the timer that Windows lacks there since
+  0.1.0-beta.6; QEMU tells it now what it needs for that. Made by
+  [tungdo8842](https://github.com/tungdo8842), who had macOS 27.3.1 on a Ryzen 5 7600 with it, in [qemu-reims-vgpu#38](https://github.com/steelbrain/qemu-reims-vgpu/pull/38).
+
 ## 0.1.0-beta.7 - 2026-12-30
 
 Monitor ABI 8, as in 0.1.0-beta.6. A machine that was suspended under beta.3 or a later one can go on with this one. But reims-vgpu's `reims-ctl` resumes it with the

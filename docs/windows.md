@@ -1,8 +1,8 @@
 # Windows
 
-**Rootstock runs on Windows 11 as a trial, on PCs with an Intel CPU.** On our test PC macOS 27.3 comes to its desktop under it, and Linux to a shell. The monitor, which holds the translator, is the same file as on Linux. The other half is QEMU's accelerator for Windows,
+**Rootstock runs on Windows 11 as a trial, on PCs with a CPU of Intel's or AMD's.** On our test PC, which has one of Intel's, macOS 27.3 comes to its desktop under it, and Linux to a shell. On a PC with a CPU of AMD's [a contributor](https://github.com/steelbrain/qemu-reims-vgpu/pull/38) had macOS 27.3.1 on its desktop. The monitor, which holds the translator, is the same file as on Linux. The other half is QEMU's accelerator for Windows,
 which is part of [reims-vgpu's QEMU](https://github.com/steelbrain/qemu-reims-vgpu), branch `steelbrain/reims-vgpu-v11.2.0`, in `accel/rootstock`.
-[Reims vGPU](https://github.com/steelbrain/reims-vgpu) has both in its nightly builds for Windows from that of 31 December 2026 on, and uses them for arm64 machines by itself where the CPU is Intel's. On a CPU of AMD's its arm64 machines run on QEMU's own translator, TCG, which is much slower.
+[Reims vGPU](https://github.com/steelbrain/reims-vgpu) has both in its nightly builds for Windows from that of 2 January 2027 on, and uses them for arm64 machines by itself, on a CPU of AMD's too.
 
 | On Windows 11 | State on 30 December 2026 |
 |---|---|
@@ -13,7 +13,7 @@ which is part of [reims-vgpu's QEMU](https://github.com/steelbrain/qemu-reims-vg
 | Translated code kept for the next start | Works here, with the accelerator |
 | Pausing a machine | Works. Its clocks stand meanwhile |
 | Suspending a machine and going on later | Not written |
-| PCs with a CPU of AMD's | The monitor's own tests and the ARM programs pass on one, an EPYC 7763. macOS and Linux were not tried there. [What is different](#amds-cpus) |
+| PCs with a CPU of AMD's | macOS 27.3.1 on one, a Ryzen 5 7600, by a contributor's report. The monitor's own tests and the ARM programs pass on another, an EPYC 7763. [What is different](#amds-cpus) |
 | Other PCs | Not tried: no graphics card of AMD's or NVIDIA's, nothing older than Windows 11 |
 
 The accelerator uses the Windows Hypervisor Platform, in KVM's place. That is a feature of Windows, which a user has to switch on once, as an administrator, and restart. Virtualization has to be on in the PC's firmware.
@@ -48,7 +48,9 @@ all the same is made without an error, and doesn't get it. Now the monitor goes 
 
 It was tried on an EPYC 7763 (Zen 3), in one of GitHub's machines with 4 threads and Windows Server 2025. All ARM programs of `bare` passed, and 17 of the monitor's own 19 tests. The other two have 16 and 20 vCPUs and ran out of time there; with that timer they pass under KVM, and under Windows on our i7-8700B.
 
-That timer comes some 28 µs late there, in the middle of 256, whether it is set for 100 µs or for 10 ms, and never before 100 µs: see "A timer" below. A time that is over already needs no timer, and that interrupt comes after 12 µs.
+macOS came to its desktop on a Ryzen 5 7600 (Zen 4) with Windows 11 and 0.1.0-beta.6, by the report of [who made QEMU pass the rate on](https://github.com/steelbrain/qemu-reims-vgpu/pull/38): macOS 27.3.1 with 4 vCPUs, graphics and sound, for 95 minutes at most, mostly idle. The timers of a small ARM guest came some 30 µs late there and none early. Nobody has tried yet to pause a machine there.
+
+On the EPYC that timer comes some 28 µs late, in the middle of 256, whether it is set for 100 µs or for 10 ms, and never before 100 µs: see "A timer" below. A time that is over already needs no timer, and that interrupt comes after 12 µs.
 
 This is all that the monitor asks a CPU for at its start, and what Windows gives a machine of it:
 

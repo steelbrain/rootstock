@@ -35,6 +35,7 @@ It is tested on these CPUs:
 | AMD Zen 4 | Every test, Linux, macOS 26 and 27. macOS 14.6.1 and 15.6.1: installed or started, a few programs, shut down and started again |
 | AMD Zen 3 (EPYC 7763) | Every test that starts virtual machines, small Linux systems among them, inside a cloud host's own virtual machine |
 | AMD Zen 3 (Ryzen 7 5700X) | macOS 27.3.1 for an hour, on beta.5.1, as [a user reported](https://github.com/steelbrain/rootstock/issues/3) |
+| AMD Zen 4 (Ryzen 5 7600) under Windows 11 | macOS 27.3.1 for 95 minutes, on beta.6, as [a contributor reported](https://github.com/steelbrain/qemu-reims-vgpu/pull/38) |
 | Intel Core, 13th generation | Every test, Linux, macOS 26 and 27. macOS 14.6.1: started, a few programs, shut down |
 | Intel Core, 8th generation (i7-8700B) | macOS 27.3 and a small Linux, under Windows 11 only |
 | Intel Core Ultra 9 | Programs in a process. No virtual machine |
@@ -84,8 +85,8 @@ that CPU. Programs that mostly make system calls or start others run at 30 % to 
 - In macOS, programs for Intel Macs don't run, as they need Rosetta.
 - The host's time-stamp counter has to be steady. Where Linux keeps time by something else, as on some laptops, the
   monitor refuses to start and says so.
-- On Windows 11 it is a trial: macOS 27.3 and Linux were started there on one PC, which has an Intel CPU. A virtual machine can't be suspended to disk there yet, and macOS wasn't tried on a CPU of
-  AMD's: [docs/windows.md](docs/windows.md).
+- On Windows 11 it is a trial: macOS 27 was started there on two PCs, one with an Intel CPU and one with an AMD CPU. A virtual machine can't be
+  suspended to disk there yet: [docs/windows.md](docs/windows.md).
 
 [docs/plan.md](docs/plan.md#6-known-differences-from-an-arm-cpu) lists all that differs from an ARM CPU.
 
