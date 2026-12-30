@@ -3097,6 +3097,80 @@ fn a_vcpu_that_is_called_has_the_pages_of_a_run_part_some_at_a_time() {
     }
 }
 
+/// The first of some pages that leave a run together gets a run of its own, where the others follow. Between two of them the cache's lock is free.
+/// There the first one goes, and its run with it, and a page of another program gets a run. That may not have the number that the others go to.
+#[test]
+fn pages_that_follow_another_to_a_run_that_has_ended_come_to_no_other_programs() {
+    struct Between<'a> {
+        own: Own,
+        act: Option<Box<dyn FnOnce() + 'a>>,
+    }
+    impl Walks for Between<'_> {
+        fn look(&mut self, pages: &mut [Asked]) {
+            self.own.look(pages);
+        }
+        fn compare(&mut self, looks: &mut [Look]) {
+            self.own.compare(looks);
+        }
+        fn is_called(&mut self) -> bool {
+            if let Some(act) = self.act.take() {
+                act();
+            }
+            false
+        }
+    }
+    let (b, _) = marking();
+    // It is quiet all the time, so nobody waits for it.
+    b.cache.away(2);
+    let keys: [Key; 6] = core::array::from_fn(|n| key(n as u64 + 1, A + n as u64 * PAGE));
+    let other = key(9, A);
+    let program = |keys: &[Key], alone| Own {
+        table: keys.len() as u64,
+        pages: keys
+            .iter()
+            .map(|key| (key.va_page, (key.frame, key.frame)))
+            .collect(),
+        alone,
+        ..Own::default()
+    };
+    let find = |cpu, key: &Key, walks: &mut dyn Walks| {
+        let found = b.cache.find_by(cpu, key, 0, b.cache.now(), walks);
+        found.is_some()
+    };
+    let image = image(&piece(0, 0));
+    let place = |key: Key| {
+        let placed = b.cache.place(key, b.cache.now(), None, &image, &b.at);
+        assert!(placed.is_ok());
+    };
+    let number = |key: &Key| b.cache.inner.lock().number(key);
+    let mut all = program(&keys, false);
+    for key in &keys {
+        place(*key);
+        assert!(find(1, key, &mut all));
+    }
+    place(other);
+    let old = number(&keys[0]);
+    assert!(keys.iter().all(|key| number(key) == old), "one run");
+    let act = || {
+        let first = keys.iter().find(|key| number(key) != old);
+        b.cache.drop_frame(first.expect("one has left").frame);
+        b.cache.go_to(1, SpaceId(6));
+        b.cache.quiet(1);
+        assert!(find(1, &other, &mut program(&[other], true)));
+    };
+    let mut walks = Between {
+        own: program(&keys[..3], false),
+        act: Some(Box::new(act)),
+    };
+    assert!(find(0, &keys[0], &mut walks));
+    assert!(walks.act.is_none(), "somebody came between");
+    assert!(number(&other).is_some());
+    for key in &keys {
+        assert_ne!(number(key), number(&other), "{key:x?}");
+    }
+    assert_eq!(b.cache.look_over_all(&b.at), None);
+}
+
 #[test]
 fn a_page_beside_that_another_vcpu_does_not_find_gets_a_run_of_its_own() {
     let (b, _) = marking();
