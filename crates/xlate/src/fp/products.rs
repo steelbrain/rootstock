@@ -99,6 +99,7 @@ impl Emitter<'_> {
         self.asm.store_imm(Width::B32, mode, MODE);
         // The instruction is not started again from here on, as FPSR is in MXCSR.
         self.asm.load_mxcsr(mode);
+        self.asm.raises_none(true);
         let [t, u, w] = self.vector_scratch();
         for (round, &[n, m]) in rounds.iter().enumerate() {
             if round != 0 {
@@ -119,6 +120,7 @@ impl Emitter<'_> {
         }
         self.asm.store_mxcsr(new);
         self.asm.load_mxcsr(old);
+        self.asm.raises_none(false);
         self.asm.test_imm(Width::B32, new, FAILED);
         self.rare_if_put_back(Cc::Ne);
         let size = if lanes == Lanes::Full {

@@ -206,8 +206,8 @@ const NANS: Slips = Slips {
         ),
         (
             "a comparison with a NaN is told to nobody",
-            "        self.tell_invalid();\n        self.float_flags(",
-            "        self.float_flags(",
+            "        self.tell_invalid();\n        // It has compared",
+            "        // It has compared",
         ),
         (
             "a quotient of zeros is told to nobody",
