@@ -37,7 +37,7 @@ QEMU, must have the same one.
 
 ### New
 
-- On Windows, reims-vgpu's nightly builds use Rootstock on CPUs of AMD's too, from that of 2 January 2027 on. The monitor could do without the timer that Windows lacks there since
+- On Windows, reims-vgpu's nightly builds use Rootstock on CPUs of AMD's too, from that of 1 January 2027 on. The monitor could do without the timer that Windows lacks there since
   0.1.0-beta.6; QEMU tells it now what it needs for that. Made by
   [tungdo8842](https://github.com/tungdo8842), who had macOS 27.3.1 on a Ryzen 5 7600 with it, in [qemu-reims-vgpu#38](https://github.com/steelbrain/qemu-reims-vgpu/pull/38).
 

@@ -2,7 +2,7 @@
 
 **Rootstock runs on Windows 11 as a trial, on PCs with a CPU of Intel's or AMD's.** On our test PC, which has one of Intel's, macOS 27.3 comes to its desktop under it, and Linux to a shell. On a PC with a CPU of AMD's [a contributor](https://github.com/steelbrain/qemu-reims-vgpu/pull/38) had macOS 27.3.1 on its desktop. The monitor, which holds the translator, is the same file as on Linux. The other half is QEMU's accelerator for Windows,
 which is part of [reims-vgpu's QEMU](https://github.com/steelbrain/qemu-reims-vgpu), branch `steelbrain/reims-vgpu-v11.2.0`, in `accel/rootstock`.
-[Reims vGPU](https://github.com/steelbrain/reims-vgpu) has both in its nightly builds for Windows from that of 2 January 2027 on, and uses them for arm64 machines by itself, on a CPU of AMD's too.
+[Reims vGPU](https://github.com/steelbrain/reims-vgpu) has both in its nightly builds for Windows from that of 1 January 2027 on, and uses them for arm64 machines by itself, on a CPU of AMD's too.
 
 | On Windows 11 | State on 30 December 2026 |
 |---|---|
