@@ -531,7 +531,10 @@ impl Emitter<'_> {
             }
         }
         self.tell_invalid();
+        // It has compared them already, and nothing was raised.
+        self.asm.raises_none(true);
         self.float_flags(false, swapped, size, vn, vm);
+        self.asm.raises_none(false);
         self.asm.land(numbers);
     }
 }

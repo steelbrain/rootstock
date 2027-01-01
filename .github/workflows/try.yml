@@ -1,0 +1,46 @@
+{
+ "name": "Try",
+ "on": {
+  "push": {
+   "branches": [
+    "public/try/**"
+   ]
+  }
+ },
+ "permissions": {
+  "contents": "read"
+ },
+ "env": {
+  "CARGO_TERM_COLOR": "never"
+ },
+ "jobs": {
+  "try": {
+   "runs-on": "ubuntu-26.04",
+   "timeout-minutes": 27,
+   "steps": [
+    {
+     "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+     "with": {
+      "persist-credentials": false
+     }
+    },
+    {
+     "run": "rustup toolchain install"
+    },
+    {
+     "uses": "taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a",
+     "with": {
+      "tool": "cargo-nextest@0.9.151"
+     }
+    },
+    {
+     "shell": "bash",
+     "env": {
+      "RUN": "grep -m1 'model name' /proc/cpuinfo; ORDERS=200 cargo nextest run --locked --retries 1 -p regret -p xlate -p xtask  -E 'not test(/orders::/)'"
+     },
+     "run": "echo \"FAR BEGINS\"; r=0; timeout 15m bash -c \"$RUN\" 2>&1 || r=$?; echo; echo \"FAR ENDS $r on $(sed -n \"s/^model name.*: //p;T;q\" /proc/cpuinfo)\"; exit $r"
+    }
+   ]
+  }
+ }
+}

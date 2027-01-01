@@ -1057,6 +1057,12 @@ impl<'a> Emitter<'a> {
         let lost = self.lost.or(self.asm.flags_lost());
         // With the flags in EFLAGS alone, overwriting them is a change like any other.
         let lost = lost.filter(|_| self.row_flags != FlagsAt::Saved);
+        #[cfg(debug_assertions)]
+        assert!(
+            !self.asm.raises_too_late(lost),
+            "{} may trap behind a change, and the runtime then does all of it",
+            self.steps[self.at].inst
+        );
         let changed = match (self.asm.changed(), lost) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),

@@ -1476,7 +1476,9 @@ impl Emitter<'_> {
 
     /// Notes in MXCSR if this number, which is in reach, is no integer.
     fn tell_inexact(&mut self, size: Size, from: Xmm) {
+        self.asm.raises_none(true);
         self.cut(size, Width::B64, RCX, from);
+        self.asm.raises_none(false);
     }
 
     /// `eax` = the upper 32 bits of a double, or a single.
@@ -1646,7 +1648,9 @@ impl Emitter<'_> {
                 self.asm.shift(Width::B64, Shift::Shr, RAX, 1);
                 self.asm.alu(Width::B64, Alu::Or, RAX, RCX);
                 self.asm.vector_from(op, Width::B64, to, w, RAX);
-                return self.asm.vector(by(size, VADDSS, VADDSD), to, to, to);
+                self.asm.raises_none(true);
+                self.asm.vector(by(size, VADDSS, VADDSD), to, to, to);
+                return self.asm.raises_none(false);
             } else {
                 // Hardly any integer of a program is so large.
                 self.asm.test(Width::B64, from, from);
