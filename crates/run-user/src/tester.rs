@@ -566,6 +566,7 @@ impl Host for Case<'_, '_> {
             | Exception::FloatTrapped
             | Exception::Eret
             | Exception::Stepped(_)
+            | Exception::Breakpoint
             | Exception::Fetch(_)
             | Exception::Misaligned => Outcome::Undefined,
         };

@@ -2,14 +2,14 @@
 
 use a64::{HintOp, Inst, SysOp, decode};
 use gic::Kicks;
-use state::{Cpu, Flags, Vcpu, to_arm};
+use state::{Cpu, Flags, Ready, Vcpu, to_arm};
 use unit::{Ctx, FlagsAt};
 
 use crate::access::{Access, Fault, Leaf};
 use crate::identity::Absent;
 use crate::interrupt::{LOOK, kicked};
 use crate::place::{
-    self, Place, at_el1, follow_steps, go, psr, renew_steps, sctlr, set_pstate, tcr,
+    self, Place, at_el1, follow_debugger, go, psr, renew_debugging, sctlr, set_pstate, tcr,
 };
 use crate::registers::{self, Why, check, check_field};
 use crate::{Machine, timer};
@@ -22,6 +22,8 @@ pub enum Trap {
     Brk(u16),
     /// `cpu.pc` is behind the one instruction that was to be done: this word, if that is known.
     Step(Option<u32>),
+    /// `cpu.pc` is one of [`breakpoints`](crate::breakpoints), and the instruction can be fetched.
+    Breakpoint,
     /// The word is undefined, or not allowed here: a register, an operation or `wfi` that the kernel keeps
     /// from programs, or floating point while it is off. Which of these is found out from the word.
     Undefined(u32),
@@ -50,6 +52,11 @@ pub enum Trap {
         va: u64,
         write: bool,
     },
+    /// A load or a store that would work, but [is watched](crate::watched), which says the address too.
+    Watchpoint {
+        va: u64,
+        write: bool,
+    },
     /// Nothing answers at the physical address behind `va`.
     External {
         va: u64,
@@ -69,7 +76,9 @@ mod class {
     pub(super) const MISALIGNED_PC: u64 = 0x22;
     pub(super) const DATA: u64 = 0x24;
     pub(super) const MISALIGNED_SP: u64 = 0x26;
+    pub(super) const BREAKPOINT: u64 = 0x30;
     pub(super) const STEP: u64 = 0x32;
+    pub(super) const WATCHPOINT: u64 = 0x34;
     pub(super) const BRK: u64 = 0x3c;
 }
 
@@ -82,8 +91,9 @@ const MAINTENANCE: u64 = 1 << 8;
 /// ISS of a trap that AArch32 has with conditions: always.
 const ALWAYS: u64 = 1 << 24 | 0b1110 << 20;
 
-/// ISS of a step: the status code, that EX is known, and EX, which says that the instruction was a load-exclusive.
-const STEPPED: u64 = 0b10_0010;
+/// The status code of an exception for a debugger.
+const DEBUG: u64 = 0b10_0010;
+/// ISS of a step: that EX is known, and EX, which says that the instruction was a load-exclusive.
 const STEPPED_KNOWN: u64 = 1 << 24;
 const STEPPED_EXCLUSIVE: u64 = 1 << 6;
 
@@ -106,9 +116,14 @@ pub fn raise(vcpu: &mut Vcpu, trap: Trap) -> u64 {
                 Inst::LoadEx { .. } | Inst::LoadExPair { .. } => STEPPED_KNOWN | STEPPED_EXCLUSIVE,
                 _ => STEPPED_KNOWN,
             };
-            let iss = STEPPED | word.map_or(0, of);
+            let iss = DEBUG | word.map_or(0, of);
             (syndrome(abort(class::STEP), iss), None)
         }
+        Trap::Breakpoint => (syndrome(abort(class::BREAKPOINT), DEBUG), None),
+        Trap::Watchpoint { va, write } => (
+            syndrome(abort(class::WATCHPOINT), write_bit(write) | DEBUG),
+            Some(va),
+        ),
         Trap::Undefined(word) => (undefined(vcpu, word), None),
         Trap::FloatTrapped => (syndrome(class::FP, ALWAYS), None),
         Trap::Fetch(status) => (syndrome(abort(class::FETCH), status.into()), Some(pc)),
@@ -180,13 +195,13 @@ pub fn pstate(vcpu: &Vcpu) -> u64 {
     let level = if at_el1(vcpu) { psr::EL1 } else { 0 };
     let nzcv = u64::from(to_arm(FlagsAt::Saved, vcpu.cpu.flags, 0));
     let pan = vcpu.private.pan * psr::PAN;
-    (place::pstate(vcpu) | level | nzcv | pan) & !psr::STEPS
+    (place::pstate(vcpu) | level | nzcv | pan) & !psr::DEBUGS
 }
 
-/// For a vCPU whose context has [`Ctx::SINGLE_STEP`], or had it until an exception: whether it is to do an instruction before the exception that
-/// ends the step. `None`: steps are off where it is now, and from here on the context says so.
+/// For a vCPU whose context has [`Ctx::SINGLE_STEP`] or [`Ctx::POINTS`], or had it until an exception: whether it is to do an instruction before the
+/// exception that ends the step. `None`: steps are off where it is now. From here on the context says of both whether they are on.
 pub fn to_step(vcpu: &mut Vcpu) -> Option<bool> {
-    renew_steps(vcpu).then(|| Place::Pstate.get(vcpu) & psr::SS != 0)
+    renew_debugging(vcpu).then(|| Place::Pstate.get(vcpu) & psr::SS != 0)
 }
 
 /// Says that such a vCPU has done the instruction.
@@ -218,7 +233,7 @@ pub fn set_state(vcpu: &mut Vcpu, state: u64, [sp_el0, sp_el1]: [u64; 2]) -> Opt
     set_pstate(vcpu, state & (KEPT | psr::SP));
     vcpu.private.pan = u64::from(state & psr::PAN != 0);
     vcpu.cpu.flags = Flags::from_arm((state & psr::NZCV) as u32);
-    follow_steps(vcpu);
+    follow_debugger(vcpu);
     Some(())
 }
 
@@ -267,10 +282,10 @@ pub fn eret(vcpu: &mut Vcpu, fetch: impl FnOnce(&Vcpu, u64) -> Result<(), u8>) -
     vcpu.cpu.excl_addr = Cpu::RESET.excl_addr;
     vcpu.cpu.pc = untagged(vcpu, Place::Elr.get(vcpu));
     let pc = vcpu.cpu.pc;
-    if pstate & (psr::IL | psr::STEPS) == 0 {
+    if pstate & (psr::IL | psr::DEBUGS) == 0 {
         return pc;
     }
-    if pstate & psr::STEPS != 0 {
+    if pstate & psr::DEBUGS != 0 {
         step(vcpu, spsr);
     }
     if pstate & psr::IL == 0 {
@@ -284,7 +299,7 @@ pub fn eret(vcpu: &mut Vcpu, fetch: impl FnOnce(&Vcpu, u64) -> Result<(), u8>) -
     }
 }
 
-/// The rest of an `ERET` while MDSCR_EL1.SS is set. The context says still whether steps were on.
+/// The rest of an `ERET` while a debugger has something on. The context says still whether steps were on.
 #[cold]
 fn step(vcpu: &mut Vcpu, spsr: u64) {
     // Where they were on already, this was the instruction that was to be done.
@@ -293,7 +308,9 @@ fn step(vcpu: &mut Vcpu, spsr: u64) {
     let pstate = Place::Pstate.get(vcpu) & !psr::SS;
     Place::Pstate.set(vcpu, pstate | to_step);
     // Which clears it again where they are off.
-    renew_steps(vcpu);
+    renew_debugging(vcpu);
+    // Where there are breakpoints, each way there has to go through the runtime.
+    vcpu.private.ready[0] = Ready::NOT;
 }
 
 /// An address to go to, without a tag where addresses of code can have one.

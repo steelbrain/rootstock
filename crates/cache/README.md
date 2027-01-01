@@ -33,6 +33,7 @@ It works on two areas of memory for each exception level that its user maps, and
 - `src/listed.rs`: which of its units' entries a page's list has, and how the others are found.
 - `src/fresh.rs`: what a vCPU does before it runs code that another one has written.
 - `src/runs.rs`: which vCPU may enter which page, by `src/marks.rs`.
+- `src/breaks.rs`: where vCPUs have breakpoints in registers, in front of which units for debuggers end.
 - `src/regions.rs`: units with words of several pages, for whoever has the marks of all of them.
 - `src/x86.rs`: the few x86 bytes the cache writes itself. `src/guesses.rs`: what branches to an address in a register remember. A unit as
   bytes is in [`image`](../image).

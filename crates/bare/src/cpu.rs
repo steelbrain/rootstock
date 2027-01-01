@@ -264,7 +264,7 @@ macro_rules! el0_code {
         let at: u64;
         // SAFETY: only takes the code's address and jumps over it.
         unsafe {
-            core::arch::asm!(".arch_extension lse", "adr {at}, 2f", "b 3f", "2:", $($code,)+
+            core::arch::asm!(".arch_extension lse", ".arch_extension simd", "adr {at}, 2f", "b 3f", "2:", $($code,)+
                 "svc #0xfff", "3:",
                 at = out(reg) at)
         };

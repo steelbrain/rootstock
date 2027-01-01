@@ -617,7 +617,9 @@ fn a_write_that_asks_for_what_nobody_does_is_told_of() {
         SysReg::DBGWCR0_EL1,
         SysReg::DBGWCR1_EL1,
     ] {
-        assert_eq!(unmet(control, 0b111), 1, "{control}");
+        assert_eq!(unmet(control, 0b101), 0, "{control}");
+        // For EL1 too, and linked to a context.
+        assert_eq!(unmet(control, 1 << 20 | 0b111), 1 << 20 | 2, "{control}");
     }
     // Neither steps nor the debugger's own channel are anything to tell of.
     assert_eq!(unmet(SysReg::MDSCR_EL1, 1 << 13 | 1), 0);
@@ -929,6 +931,142 @@ fn a_kernel_that_masks_its_steps_takes_no_more_of_them() {
     fixture.set(SysReg::MDSCR_EL1, 0);
     fixture.drop_to_el0(0x1000, 1 << 21);
     assert_eq!(steps(&mut fixture), None);
+}
+
+const BREAKPOINTS: [(SysReg, SysReg); 2] = [
+    (SysReg::DBGBVR0_EL1, SysReg::DBGBCR0_EL1),
+    (SysReg::DBGBVR1_EL1, SysReg::DBGBCR1_EL1),
+];
+const WATCHPOINTS: [(SysReg, SysReg); 2] = [
+    (SysReg::DBGWVR0_EL1, SysReg::DBGWCR0_EL1),
+    (SysReg::DBGWVR1_EL1, SysReg::DBGWCR1_EL1),
+];
+/// On, for EL0, as kernels have them.
+const POINT: u64 = 0b101;
+
+#[test]
+fn a_program_has_breakpoints_and_watchpoints_where_all_three_registers_say_so() {
+    for (_, control) in BREAKPOINTS.into_iter().chain(WATCHPOINTS) {
+        for n in 0..32 {
+            let [lock, enabled, on, el0, steps] = [0, 1, 2, 3, 4].map(|bit| n >> bit & 1);
+            let mut fixture = Fixture::new();
+            // In any order: here the last one makes the difference.
+            fixture.set(control, on | 1 << 1 | el0 << 2);
+            fixture.set(SysReg::MDSCR_EL1, enabled << 15 | steps);
+            fixture.set(SysReg::OSLAR_EL1, lock);
+            let points = |fixture: &mut Fixture| {
+                to_step(&mut fixture.vcpu);
+                fixture.vcpu.private.ctx.has(Ctx::POINTS)
+            };
+            assert!(!points(&mut fixture), "EL1 has none");
+            fixture.vcpu.private.ready[0].returns = 8;
+            fixture.drop_to_el0(0x1000, 0);
+            let is_on = lock == 0 && enabled & on & el0 != 0;
+            assert_eq!(fixture.vcpu.private.ctx.has(Ctx::POINTS), is_on, "{n:#b}");
+            let goes_by_the_runtime = fixture.vcpu.private.ready[0] == state::Ready::NOT;
+            assert!(goes_by_the_runtime || !is_on);
+            assert_eq!(points(&mut fixture), is_on);
+            fixture.raise(Trap::Brk(0));
+            assert_eq!(fixture.get(SysReg::SPSR_EL1), 0);
+            assert!(!points(&mut fixture));
+            fixture.set(control, 0);
+            fixture.drop_to_el0(0x1000, 0);
+            assert!(!points(&mut fixture));
+        }
+    }
+}
+
+#[test]
+fn a_breakpoint_is_an_address_of_48_bits_and_no_context() {
+    let mut fixture = Fixture::new();
+    fixture.set(SysReg::DBGBVR0_EL1, 0x1234_5678_9abc);
+    fixture.set(SysReg::DBGBCR0_EL1, POINT | 0xf << 5);
+    fixture.set(SysReg::DBGBVR1_EL1, 0x0001_ffff_8000_1000);
+    fixture.set(SysReg::DBGBCR1_EL1, POINT | 0xf << 5);
+    let high = 0xffff_ffff_8000_1000;
+    assert_eq!(
+        breakpoints(&fixture.vcpu),
+        [Some(0x1234_5678_9abc), Some(high)]
+    );
+    // One that is linked to a context, and one for EL1.
+    fixture.set(SysReg::DBGBCR0_EL1, POINT | 0xf << 5 | 1 << 20);
+    fixture.set(SysReg::DBGBCR1_EL1, 0b11 | 0xf << 5);
+    assert_eq!(breakpoints(&fixture.vcpu), [None; 2]);
+    fixture.drop_to_el0(0x1000, 0);
+    assert_eq!(fixture.raise(Trap::Breakpoint), VECTORS + 0x400);
+    assert_eq!(fixture.syndrome(), (0x30, 0x22));
+    assert_eq!(fixture.get(SysReg::ELR_EL1), 0x1000);
+}
+
+#[test]
+fn a_watchpoint_is_for_the_bytes_that_its_registers_name() {
+    // The value, BAS and MASK, and which bytes those are.
+    let cases = [
+        (0x1000, 0xff, 0, Some((0x1000, 0x1007))),
+        (0x1000, 0b0011_0000, 0, Some((0x1004, 0x1005))),
+        (0x1004, 0b0000_1111, 0, Some((0x1004, 0x1007))),
+        (0x1004, 0b1111_0010, 0, Some((0x1005, 0x1005))),
+        (0x1004, 0b1111_0000, 0, None),
+        (0x1000, 0, 0, None),
+        (0x1000, 0xff, 3, Some((0x1000, 0x1007))),
+        (0x5000, 0xff, 12, Some((0x5000, 0x5fff))),
+        (0x8000_0000, 0xff, 31, Some((0x8000_0000, 0xffff_ffff))),
+    ];
+    for (value, select, mask, bytes) in cases {
+        for access in 0..4 {
+            let mut fixture = Fixture::new();
+            let [(at, control), _] = WATCHPOINTS;
+            fixture.set(at, value);
+            fixture.set(control, POINT | access << 3 | select << 5 | mask << 24);
+            let what = format!("{value:#x}, {select:#b}, {mask}, {access}");
+            let [first, second] = watchpoints(&fixture.vcpu);
+            assert_eq!(second, None);
+            let expected = bytes.map(|(first, last)| Watchpoint {
+                bytes: first..=last,
+                loads: access & 1 != 0,
+                stores: access & 2 != 0,
+            });
+            assert_eq!(first, expected, "{what}");
+            let Some((first, last)) = bytes else {
+                continue;
+            };
+            for write in [false, true] {
+                let is_for = access >> u32::from(write) & 1 != 0;
+                let meets = |va, len| watched(&fixture.vcpu, va, len, write);
+                let met = is_for.then_some(0);
+                assert_eq!(meets(first, 1), met, "{what}");
+                assert_eq!(meets(last, 16), met, "{what}");
+                assert_eq!(meets(first - 7, 8).is_some(), is_for, "{what}");
+                assert_eq!(meets(first - 8, 8), None, "{what}");
+                assert_eq!(meets(last + 1, 8), None, "{what}");
+            }
+        }
+    }
+}
+
+#[test]
+fn an_access_tells_the_block_where_it_met_a_watchpoint() {
+    let mut fixture = Fixture::new();
+    let [(at, control), (other, its)] = WATCHPOINTS;
+    fixture.set(at, 0x1048);
+    fixture.set(control, POINT | 0b10 << 3 | 0xff << 5);
+    fixture.set(other, 0x1030);
+    fixture.set(its, POINT | 0b01 << 3 | 0xff << 5);
+    let meets = |va, len, write| watched(&fixture.vcpu, va, len, write);
+    assert_eq!(meets(0x1038, 32, true), Some(8));
+    assert_eq!(meets(0x1040, 16, true), Some(0));
+    assert_eq!(meets(0x1020, 32, false), Some(0));
+    assert_eq!(meets(0x1038, 32, false), None);
+    fixture.drop_to_el0(0x2000, 1 << 28);
+    let trap = |va, write| Trap::Watchpoint { va, write };
+    assert_eq!(fixture.raise(trap(0x1040, true)), VECTORS + 0x400);
+    assert_eq!(fixture.syndrome(), (0x34, 1 << 6 | 0x22));
+    assert_eq!(fixture.get(SysReg::FAR_EL1), 0x1040);
+    assert_eq!(fixture.get(SysReg::ELR_EL1), 0x2000);
+    assert_eq!(fixture.get(SysReg::SPSR_EL1), 1 << 28);
+    fixture.eret();
+    fixture.raise(trap(0x1020, false));
+    assert_eq!(fixture.syndrome(), (0x34, 0x22));
 }
 
 #[test]

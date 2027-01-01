@@ -1,0 +1,179 @@
+none: nothing, x0 0x0
+in front: vector 400 esr c2000022 spsr 60000000 elr +0 then 000003c5, x0 0x0
+in front: nothing, x0 0x0
+in a loop: vector 400 esr c2000022 spsr 60000000 elr +4 then 000003c5, x0 0x2
+in a loop: vector 400 esr c2000022 spsr 60000000 elr +4 then 000003c5, x0 0x1
+in a loop: nothing, x0 0x0
+one behind the other: vector 400 esr c2000022 spsr 60000000 elr +4 then 000003c5, x0 0x2
+one behind the other: vector 400 esr c2000022 spsr 60000000 elr +8 then 000003c5, x0 0xa
+one behind the other: vector 400 esr c2000022 spsr 60000000 elr +4 then 000003c5, x0 0x1
+one behind the other: vector 400 esr c2000022 spsr 60000000 elr +8 then 000003c5, x0 0x9
+one behind the other: nothing, x0 0x0
+at a branch, and behind it: vector 400 esr c2000022 spsr 60000000 elr +12 then 000003c5, x0 0x1
+at a branch, and behind it: vector 400 esr c2000022 spsr 60000000 elr +12 then 000003c5, x0 0x0
+at a branch, and behind it: vector 400 esr c2000022 spsr 60000000 elr +16 then 000003c5, x0 0x0
+at a branch, and behind it: a step ends in nothing
+where it doesn't come to: nothing, x0 0x0
+at a brk: vector 400 esr c2000022 spsr 60000000 elr +0 then 000003c5
+at a brk: a step ends in vector 400 esr f2000001 spsr 60000000 elr +0 then 000003c5
+at nothing: vector 400 esr 82000007 spsr 60000000 elr +0 far 100000c000 then 000003c5, x0 0x0
+on: a load, x0 0x0
+on: vector 400 esr c2000022 spsr 60000000 elr +4 then 000003c5, x0 0x0
+on: nothing, x0 0x0
+off: nothing, x0 0x0
+for el1: nothing, x0 0x0
+for both: a load, x0 0x0
+for both: vector 400 esr c2000022 spsr 60000000 elr +4 then 000003c5, x0 0x0
+for both: nothing, x0 0x0
+not enabled: nothing, x0 0x0
+ldrb w0, [x1], loads: -1 nothing; +0 a load; +7 a load; +8 nothing;
+# ldrb w0, [x1], loads: +0 +0; +7 +7;
+ldrb w0, [x1], stores: -1 nothing; +0 nothing; +7 nothing; +8 nothing;
+# ldrb w0, [x1], stores:
+ldrb w0, [x1], both: -1 nothing; +0 a load; +7 a load; +8 nothing;
+# ldrb w0, [x1], both: +0 +0; +7 +7;
+ldr w0, [x1], loads: -4 nothing; -3 a load; +0 a load; +7 a load; +8 nothing;
+# ldr w0, [x1], loads: -3 -3; +0 +0; +7 +7;
+ldr w0, [x1], stores: -4 nothing; -3 nothing; +0 nothing; +7 nothing; +8 nothing;
+# ldr w0, [x1], stores:
+ldr w0, [x1], both: -4 nothing; -3 a load; +0 a load; +7 a load; +8 nothing;
+# ldr w0, [x1], both: -3 -3; +0 +0; +7 +7;
+ldr x0, [x1], loads: -8 nothing; -7 a load; +0 a load; +7 a load; +8 nothing;
+# ldr x0, [x1], loads: -7 -7; +0 +0; +7 +7;
+ldr x0, [x1], stores: -8 nothing; -7 nothing; +0 nothing; +7 nothing; +8 nothing;
+# ldr x0, [x1], stores:
+ldr x0, [x1], both: -8 nothing; -7 a load; +0 a load; +7 a load; +8 nothing;
+# ldr x0, [x1], both: -7 -7; +0 +0; +7 +7;
+ldp x0, x2, [x1], loads: -16 nothing; -15 a load; -8 a load; +0 a load; +7 a load; +8 nothing;
+# ldp x0, x2, [x1], loads: -15 -8; -8 -8; +0 +0; +7 +7;
+ldp x0, x2, [x1], stores: -16 nothing; -15 nothing; -8 nothing; +0 nothing; +7 nothing; +8 nothing;
+# ldp x0, x2, [x1], stores:
+ldp x0, x2, [x1], both: -16 nothing; -15 a load; -8 a load; +0 a load; +7 a load; +8 nothing;
+# ldp x0, x2, [x1], both: -15 -8; -8 -8; +0 +0; +7 +7;
+ldr q0, [x1], loads: -16 nothing; -15 a load; -8 a load; +0 a load; +7 a load; +8 nothing;
+# ldr q0, [x1], loads: -15 -8; -8 -8; +0 +0; +7 +7;
+ldr q0, [x1], stores: -16 nothing; -15 nothing; -8 nothing; +0 nothing; +7 nothing; +8 nothing;
+# ldr q0, [x1], stores:
+ldr q0, [x1], both: -16 nothing; -15 a load; -8 a load; +0 a load; +7 a load; +8 nothing;
+# ldr q0, [x1], both: -15 -8; -8 -8; +0 +0; +7 +7;
+ld4 {{v0.16b, v1.16b, v2.16b, v3.16b}}, [x1], loads: -64 nothing; -8 a load; +0 a load; +8 nothing;
+# ld4 {{v0.16b, v1.16b, v2.16b, v3.16b}}, [x1], loads: -8 -8; +0 +0;
+ld4 {{v0.16b, v1.16b, v2.16b, v3.16b}}, [x1], stores: -64 nothing; -8 nothing; +0 nothing; +8 nothing;
+# ld4 {{v0.16b, v1.16b, v2.16b, v3.16b}}, [x1], stores:
+ld4 {{v0.16b, v1.16b, v2.16b, v3.16b}}, [x1], both: -64 nothing; -8 a load; +0 a load; +8 nothing;
+# ld4 {{v0.16b, v1.16b, v2.16b, v3.16b}}, [x1], both: -8 -8; +0 +0;
+ldar x0, [x1], loads: -16 nothing; +0 a load; +8 nothing;
+# ldar x0, [x1], loads: +0 +0;
+ldar x0, [x1], stores: -16 nothing; +0 nothing; +8 nothing;
+# ldar x0, [x1], stores:
+ldar x0, [x1], both: -16 nothing; +0 a load; +8 nothing;
+# ldar x0, [x1], both: +0 +0;
+ldxr x0, [x1], loads: -16 nothing; +0 a load; +8 nothing;
+# ldxr x0, [x1], loads: +0 +0;
+ldxr x0, [x1], stores: -16 nothing; +0 nothing; +8 nothing;
+# ldxr x0, [x1], stores:
+ldxr x0, [x1], both: -16 nothing; +0 a load; +8 nothing;
+# ldxr x0, [x1], both: +0 +0;
+strb w0, [x1], loads: -1 nothing; +0 nothing; +7 nothing; +8 nothing;
+# strb w0, [x1], loads:
+strb w0, [x1], stores: -1 nothing; +0 a store; +7 a store; +8 nothing;
+# strb w0, [x1], stores: +0 +0; +7 +7;
+strb w0, [x1], both: -1 nothing; +0 a store; +7 a store; +8 nothing;
+# strb w0, [x1], both: +0 +0; +7 +7;
+str x0, [x1], loads: -8 nothing; -7 nothing; +0 nothing; +7 nothing; +8 nothing;
+# str x0, [x1], loads:
+str x0, [x1], stores: -8 nothing; -7 a store; +0 a store; +7 a store; +8 nothing;
+# str x0, [x1], stores: -7 -7; +0 +0; +7 +7;
+str x0, [x1], both: -8 nothing; -7 a store; +0 a store; +7 a store; +8 nothing;
+# str x0, [x1], both: -7 -7; +0 +0; +7 +7;
+stp x0, x2, [x1], loads: -16 nothing; -15 nothing; -8 nothing; +0 nothing; +7 nothing; +8 nothing;
+# stp x0, x2, [x1], loads:
+stp x0, x2, [x1], stores: -16 nothing; -15 a store; -8 a store; +0 a store; +7 a store; +8 nothing;
+# stp x0, x2, [x1], stores: -15 -8; -8 -8; +0 +0; +7 +7;
+stp x0, x2, [x1], both: -16 nothing; -15 a store; -8 a store; +0 a store; +7 a store; +8 nothing;
+# stp x0, x2, [x1], both: -15 -8; -8 -8; +0 +0; +7 +7;
+str q0, [x1], loads: -16 nothing; -15 nothing; -8 nothing; +0 nothing; +7 nothing; +8 nothing;
+# str q0, [x1], loads:
+str q0, [x1], stores: -16 nothing; -15 a store; -8 a store; +0 a store; +7 a store; +8 nothing;
+# str q0, [x1], stores: -15 -8; -8 -8; +0 +0; +7 +7;
+str q0, [x1], both: -16 nothing; -15 a store; -8 a store; +0 a store; +7 a store; +8 nothing;
+# str q0, [x1], both: -15 -8; -8 -8; +0 +0; +7 +7;
+stlr x0, [x1], loads: -16 nothing; +0 nothing; +8 nothing;
+# stlr x0, [x1], loads:
+stlr x0, [x1], stores: -16 nothing; +0 a store; +8 nothing;
+# stlr x0, [x1], stores: +0 +0;
+stlr x0, [x1], both: -16 nothing; +0 a store; +8 nothing;
+# stlr x0, [x1], both: +0 +0;
+ldadd x0, x2, [x1], loads: -16 nothing; +0 a load; +8 nothing;
+# ldadd x0, x2, [x1], loads: +0 +0;
+ldadd x0, x2, [x1], stores: -16 nothing; +0 a store; +8 nothing;
+# ldadd x0, x2, [x1], stores: +0 +0;
+ldadd x0, x2, [x1], both: -16 nothing; +0 a load; +8 nothing;
+# ldadd x0, x2, [x1], both: +0 +0;
+swp x0, x2, [x1], loads: -16 nothing; +0 a load; +8 nothing;
+# swp x0, x2, [x1], loads: +0 +0;
+swp x0, x2, [x1], stores: -16 nothing; +0 a store; +8 nothing;
+# swp x0, x2, [x1], stores: +0 +0;
+swp x0, x2, [x1], both: -16 nothing; +0 a load; +8 nothing;
+# swp x0, x2, [x1], both: +0 +0;
+cas x3, x2, [x1], loads: -16 nothing; +0 a load; +8 nothing;
+# cas x3, x2, [x1], loads: +0 +0;
+cas x3, x2, [x1], stores: -16 nothing; +0 a store; +8 nothing;
+# cas x3, x2, [x1], stores: +0 +0;
+cas x3, x2, [x1], both: -16 nothing; +0 a load; +8 nothing;
+# cas x3, x2, [x1], both: +0 +0;
+dc zva, x1, loads: -72 nothing; -8 nothing; +0 nothing; +16 nothing; +56 nothing;
+# dc zva, x1, loads:
+dc zva, x1, stores: -72 nothing; -8 a store; +0 a store; +16 a store; +56 nothing;
+# dc zva, x1, stores: -8 -8; +0 -8; +16 -8;
+dc zva, x1, both: -72 nothing; -8 a store; +0 a store; +16 a store; +56 nothing;
+# dc zva, x1, both: -8 -8; +0 -8; +16 -8;
+dc cvac, x1, loads: -8 nothing; +0 nothing;
+# dc cvac, x1, loads:
+dc cvac, x1, stores: -8 nothing; +0 nothing;
+# dc cvac, x1, stores:
+dc cvac, x1, both: -8 nothing; +0 nothing;
+# dc cvac, x1, both:
+prfm pldl1keep, [x1], loads: +0 nothing;
+# prfm pldl1keep, [x1], loads:
+prfm pldl1keep, [x1], stores: +0 nothing;
+# prfm pldl1keep, [x1], stores:
+prfm pldl1keep, [x1], both: +0 nothing;
+# prfm pldl1keep, [x1], both:
+two in the middle: +2 false true
+two in the middle: +3 true true
+two in the middle: +4 true true
+two in the middle: +5 false true
+the upper four: +3 false true
+the upper four: +4 true true
+the upper four: +7 true true
+the upper four: +8 false true
+one of these: +5 false true
+one of these: +6 true true
+one of these: +7 false true
+4 KiB: -9 false true
+4 KiB: -8 true true
+4 KiB: +4087 true true
+4 KiB: +4088 false true
+16 KiB: -4104 true true
+16 KiB: +12279 true true
+16 KiB: +12280 false true
+over two lines: 0x34 true
+# over two lines: at 0x1038
+over two lines: 0x34 true
+# over two lines: at 0x1040
+with a tag: 0x34 true
+# with a tag: at 0x5a00001000005008
+where nothing is: vector 400 esr 92000007 spsr 60000000 elr +0 far 100000c000 then 000003c5
+not aligned: vector 400 esr 92000021 spsr 60000000 elr +0 far 100000000c then 000003c5
+a load: a load
+a store that isn't allowed: vector 400 esr 9200004f spsr 60000000 elr +4 far 1000000000 then 000003c5
+a load of el1: nothing, x0 0x0
+a store of el1: nothing, x0 0x0
+beside another: (0, true)
+a breakpoint: (50, true)
+and a watchpoint: (100, true)
+the other one, with none: (0, true)
+the other one, with both: (100, true)
+while the other has them: (0, true)
+the other one, as long as they are there: true

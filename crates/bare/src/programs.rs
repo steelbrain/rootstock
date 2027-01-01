@@ -21,6 +21,7 @@ mod overtaken;
 mod paging;
 mod pieces;
 mod pointers;
+mod points;
 mod psci;
 mod recode;
 mod regions;
@@ -100,6 +101,7 @@ pub(crate) fn run(number: usize, name: &str) {
         "signed" => signed::run(),
         "steps" => steps::run(),
         "halves" => halves::run(),
+        "points" => points::run(),
         "tables" => tables::run(),
         "pointers" => pointers::run(),
         "paging-16k" => paging::run(Granule::K16),
@@ -135,6 +137,7 @@ pub(crate) fn other(number: usize, started: &Started) -> ! {
         "rests" => rests::other(),
         "threads" => threads::other(number),
         "pointers" => pointers::other(),
+        "points" => points::other(),
         "keys" => keys::other(),
         "gaps" => gaps::other(number),
         "evicted" => evicted::other(number),

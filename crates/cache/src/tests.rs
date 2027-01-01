@@ -5553,6 +5553,53 @@ fn a_vcpu_finds_in_a_table_what_translated_code_would() {
 }
 
 #[test]
+fn units_end_in_front_of_a_breakpoint_and_nothing_leads_to_one_that_begins_there() {
+    let b = bench();
+    let its = Key {
+        ctx: Ctx::POINTS,
+        ..key(1, A)
+    };
+    let (pc, others) = (A + 4 * 4, key(1, A));
+    let table = b.cache.table(its.ctx).unwrap();
+    b.place(others, &piece(3, 0)).unwrap();
+    b.place(its, &piece(3, 0)).unwrap();
+    let there = b.place(its, &piece(4, 0)).unwrap();
+    let from = b.place(its, &piece(8, 16)).unwrap();
+    assert!(b.cache.link(b.asked(from), there) && b.cache.enter(table, there));
+
+    let since = b.cache.now();
+    b.cache.break_at(1, [None, Some(pc)]);
+    assert!([3, 4].iter().all(|&word| b.find(&its, word).is_none()));
+    assert!(!hits(table, pc));
+    let exit = b.asked(from);
+    // One that was made before.
+    let made = image(&piece(3, 0));
+    let late = b.cache.place(its, since, None, &made, &b.at);
+    assert_eq!(late, Err(PlaceError::Overtaken));
+    let splits = |key| {
+        let mut splits = Words::NONE;
+        b.cache.breaks(key, &mut splits);
+        (0..4096)
+            .filter(|&word| splits.has(word))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(splits(&its), [4]);
+    // Whose breakpoint it isn't goes on from there.
+    let there = b.place(its, &piece(4, 0)).unwrap();
+    assert!(!b.cache.link(exit, there) && !b.cache.enter(table, there));
+    assert_eq!(b.find(&its, 4), Some(there));
+    assert!(b.find(&others, 3).is_some() && splits(&others).is_empty());
+
+    // It is another vCPU's as well until both have others.
+    b.cache.break_at(0, [Some(pc), Some(B)]);
+    b.cache.break_at(1, [Some(A + 8 * 4), None]);
+    assert_eq!(splits(&its), [4, 8]);
+    b.cache.break_at(0, [None, None]);
+    assert_eq!(splits(&its), [8]);
+    assert!(b.cache.enter(table, there) && hits(table, pc));
+}
+
+#[test]
 fn a_translation_that_a_drop_overtook_is_refused() {
     type Act = fn(&Cache) -> Moment;
     let cases: &[(Act, bool)] = &[

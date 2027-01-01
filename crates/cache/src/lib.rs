@@ -25,6 +25,7 @@ extern crate alloc;
 mod area;
 #[cfg(all(test, not(feature = "orders")))]
 mod books;
+mod breaks;
 #[cfg(feature = "checks")]
 mod checks;
 mod chunks;
@@ -76,6 +77,8 @@ use unit::{Ctx, JMP, Row, Stub, Words};
 
 pub use area::{Area, Entry};
 use area::{Entries, Room, Space};
+pub use breaks::BREAKPOINTS;
+use breaks::Breaks;
 #[cfg(feature = "checks")]
 pub use checks::{Flaw, Marked, Other, Place};
 use frames::{Absent, Frames};
@@ -511,6 +514,8 @@ struct Inner {
     /// The words of a frame that its units are to end in front of, in order: with true those of [`Cache::split_at`], that no unit goes past
     /// any more, and with false those where a region was placed, which older units may.
     splits: Frames<Vec<(u16, bool)>>,
+    /// See [`Cache::break_at`].
+    breaks: Breaks,
     /// The frames with units whose bytes may be others since then. The units are right only for whoever finds
     /// that they are not, and all of their pages are asleep until then.
     changed: Frames<Changed>,
@@ -1223,6 +1228,7 @@ impl Cache {
                     runs: None,
                     tagged,
                     splits,
+                    breaks: alloc::vec![[None; BREAKPOINTS]; cpus].into(),
                     swept: [0; 2],
                     largest_go: [0; 2],
                     most_notes_at_once: 0,
@@ -3155,7 +3161,11 @@ impl Inner {
     /// can be in them: a process that ends leaves the code of its program to the next. True if it did.
     /// They stay asleep: whether anybody may have them at all, `find` says.
     fn take_over(&mut self, key: &Key, moments: &Moments) {
-        if self.pages.contains_key(key) || self.compared.contains(&(key.frame & !(PAGE - 1))) {
+        // What ends in front of a breakpoint does so at one address.
+        if self.pages.contains_key(key)
+            || self.compared.contains(&(key.frame & !(PAGE - 1)))
+            || key.ctx.has(Ctx::POINTS)
+        {
             return;
         }
         let its = self.pages.range(first_of(key.frame)..);
@@ -3508,9 +3518,8 @@ impl Inner {
         let (from_run, target_run) = (self.placed.run(slot), self.placed.run(to.unit.slot));
         let (from, target) = (from.key(), target.key());
         // One context is one level, so both are in one area.
-        // Behind one instruction for a debugger the vCPU comes back.
-        let is_step = from.ctx.has(Ctx::SINGLE_STEP);
-        if !self.placed[slot].is_live() || pc != to.pc || from.ctx != target.ctx || is_step {
+        let asks = self.asks_at(from.ctx, pc);
+        if !self.placed[slot].is_live() || pc != to.pc || from.ctx != target.ctx || asks {
             self.linking[GONE] += 1;
             return false;
         }
@@ -3752,7 +3761,7 @@ impl Inner {
 
     /// Has code find a new unit by the gate in front of it, if there is room for that in the second table.
     fn offer(&mut self, ctx: Ctx, entry: Entry) {
-        if ctx.has(Ctx::SINGLE_STEP) {
+        if self.asks_at(ctx, entry.pc) {
             return;
         }
         let level = level(ctx);
@@ -4080,7 +4089,7 @@ impl Inner {
         let Some(key) = self.live(to.unit).map(Placed::key) else {
             return false;
         };
-        if key.ctx != table.ctx || key.ctx.has(Ctx::SINGLE_STEP) {
+        if key.ctx != table.ctx || self.asks_at(key.ctx, to.pc) {
             return false;
         }
         let level = level(table.ctx);

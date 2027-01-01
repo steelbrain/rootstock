@@ -218,6 +218,43 @@ fn a_page_of_a_set_that_was_evicted_is_gone_when_the_set_is_made_again() {
     }
 }
 
+#[test]
+fn a_page_that_is_kept_apart_is_accessed_by_hand_until_it_is_not() {
+    let (machine, shape) = machine(true, 32);
+    let mut one = One::new(&machine, shape);
+    let there = NEAR + 2 * PAGE;
+    for space in [0, 1] {
+        one.enter(space);
+        // As many as a fault fills at once, and more.
+        for n in 0..8 {
+            one.set(NEAR + n * PAGE, (MEMORY + n * PAGE) | OPEN | NOT_GLOBAL);
+        }
+        one.touch(there);
+        assert!(one.reach(there + PAGE).is_some(), "with those beside it");
+    }
+    for space in [1, 0] {
+        one.enter(space);
+        // One of its bytes, and one that is on no page.
+        let on = one.on;
+        one.shadow
+            .keep_apart(&on, [there + 100..=there + 100, FAR..=FAR + 7]);
+        assert!(one.shadow.has_apart());
+        assert_eq!(one.reach(there), None);
+        for n in [3, 1, 0, 7] {
+            one.touch(NEAR + n * PAGE);
+            assert_eq!(one.reach(there), None, "with {n}");
+        }
+        let Ok(Filled::ByHand(leaf)) = one.fill(there + 5) else {
+            panic!("it is mapped");
+        };
+        assert_eq!(leaf.at(there + 5), MEMORY + 2 * PAGE + 5);
+        assert_eq!(one.reach(there), None);
+    }
+    let on = one.on;
+    one.shadow.keep_apart(&on, []);
+    one.touch(there);
+}
+
 /// What `bound` knows of the page at `va` of a space, as the tables name it. It asks for it, so it is no use asking twice.
 fn went(one: &One<'_>, bound: Bound, space: usize, va: u64) -> bool {
     let key = one.on.machine.world().guest.spaces[space].key;

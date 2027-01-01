@@ -5,6 +5,8 @@ use core::mem::offset_of;
 use state::{Cpu, HOST_REGS, Private, Vcpu};
 use unit::Ctx;
 
+use crate::points;
+
 /// A word of [`state::Private::regs`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -112,9 +114,9 @@ pub(crate) mod psr {
     pub(crate) const NZCV: u64 = 0xf << 28;
     /// Those that [`super::Place::Pstate`] takes from SPSR_EL1 at a return.
     pub(crate) const RETURNED: u64 = DAIF | SSBS | IL | UAO | DIT;
-    /// No bit of ARM's, which has nothing there, and in [`super::Place::Pstate`] alone: MDSCR_EL1.SS is set, and the OS lock is not. It is here for
-    /// `ERET`, which looks at this word anyway: no other needs to ask.
-    pub(crate) const STEPS: u64 = 1 << 27;
+    /// No bit of ARM's, which has nothing there, and in [`super::Place::Pstate`] alone: MDSCR_EL1 has steps on, or breakpoints and watchpoints of
+    /// which there are some, and the OS lock is not set. It is here for `ERET`, which looks at this word anyway: no other needs to ask.
+    pub(crate) const DEBUGS: u64 = 1 << 27;
 }
 
 /// The bits of MDSCR_EL1 that something looks at.
@@ -123,6 +125,7 @@ pub(crate) mod mdscr {
     pub(crate) const TDCC: u64 = 1 << 12;
     /// EL1 has exceptions for debuggers from itself too.
     pub(crate) const KDE: u64 = 1 << 13;
+    /// Breakpoints and watchpoints.
     pub(crate) const MDE: u64 = 1 << 15;
 }
 
@@ -161,8 +164,8 @@ pub(crate) fn at_el1(vcpu: &Vcpu) -> bool {
     vcpu.private.ctx.has(Ctx::EL1)
 }
 
-/// Makes `private.ctx` what the registers say, for `el1` or EL0. Bits that are not of here stay, and [`Ctx::SINGLE_STEP`] is none: it costs
-/// those that have no debugger nothing, as [`renew_steps`] sees to it where it was or may be.
+/// Makes `private.ctx` what the registers say, for `el1` or EL0. Bits that are not of here stay, and [`Ctx::SINGLE_STEP`] and [`Ctx::POINTS`] are none:
+/// they cost those that have no debugger nothing, as [`renew_debugging`] sees to it where it was or may be.
 pub(crate) fn set_context(vcpu: &mut Vcpu, el1: bool) {
     let fpen = Place::Cpacr.get(vcpu) >> 20 & 3;
     let fp_trapped = match fpen {
@@ -186,15 +189,22 @@ pub(crate) fn set_context(vcpu: &mut Vcpu, el1: bool) {
     }
 }
 
-/// Has the context say whether steps are on where the vCPU is now. If not, PSTATE.SS is clear.
-pub(crate) fn renew_steps(vcpu: &mut Vcpu) -> bool {
+/// Has the context say whether steps are on where the vCPU is now, which is returned, and whether breakpoints and watchpoints are. Without steps
+/// PSTATE.SS is clear.
+pub(crate) fn renew_debugging(vcpu: &mut Vcpu) -> bool {
     let pstate = Place::Pstate.get(vcpu);
-    let is_on = has_steps(vcpu, at_el1(vcpu), pstate);
+    let el1 = at_el1(vcpu);
+    let is_on = has_steps(vcpu, el1, pstate);
+    let has_points = !el1 && pstate & psr::DEBUGS != 0 && has_points(vcpu);
     let ctx = &mut vcpu.private.ctx;
+    ctx.0 &= !(Ctx::SINGLE_STEP.0 | Ctx::POINTS.0);
     if is_on {
         *ctx = ctx.with(Ctx::SINGLE_STEP);
-    } else {
-        ctx.0 &= !Ctx::SINGLE_STEP.0;
+    }
+    if has_points {
+        *ctx = ctx.with(Ctx::POINTS);
+    }
+    if !is_on {
         Place::Pstate.set(vcpu, pstate & !psr::SS);
     }
     is_on
@@ -202,21 +212,28 @@ pub(crate) fn renew_steps(vcpu: &mut Vcpu) -> bool {
 
 /// Whether steps are on at a level with this PSTATE.
 fn has_steps(vcpu: &Vcpu, el1: bool, pstate: u64) -> bool {
-    let is_masked = || Place::Mdscr.get(vcpu) & mdscr::KDE == 0 || pstate & psr::D != 0;
-    pstate & psr::STEPS != 0 && !(el1 && is_masked())
+    let control = Place::Mdscr.get(vcpu);
+    let is_masked = || control & mdscr::KDE == 0 || pstate & psr::D != 0;
+    pstate & psr::DEBUGS != 0 && control & mdscr::SS != 0 && !(el1 && is_masked())
 }
 
-/// After a write to MDSCR_EL1 or the OS lock.
-pub(crate) fn follow_steps(vcpu: &mut Vcpu) {
-    let is_on = Place::Mdscr.get(vcpu) & mdscr::SS != 0 && Place::OsLock.get(vcpu) == 0;
+/// Whether there are breakpoints or watchpoints that EL0 stops at, but for the OS lock.
+fn has_points(vcpu: &Vcpu) -> bool {
+    Place::Mdscr.get(vcpu) & mdscr::MDE != 0 && points::are_on(vcpu)
+}
+
+/// After a write to a register that says what a debugger wants.
+pub(crate) fn follow_debugger(vcpu: &mut Vcpu) {
+    let has_steps = Place::Mdscr.get(vcpu) & mdscr::SS != 0;
+    let is_on = Place::OsLock.get(vcpu) == 0 && (has_steps || has_points(vcpu));
     let pstate = Place::Pstate.get(vcpu);
     let pstate = if is_on {
-        pstate | psr::STEPS
+        pstate | psr::DEBUGS
     } else {
-        pstate & !psr::STEPS
+        pstate & !psr::DEBUGS
     };
     Place::Pstate.set(vcpu, pstate);
-    renew_steps(vcpu);
+    renew_debugging(vcpu);
 }
 
 /// PSTATE as [`Place::Pstate`] has it, wherever its bits are.

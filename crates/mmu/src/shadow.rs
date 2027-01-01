@@ -52,7 +52,8 @@
 //! `tests/race` runs all of this on a simulated machine.
 use alloc::boxed::Box;
 use alloc::vec;
-use core::ops::Range;
+use alloc::vec::Vec;
+use core::ops::{Range, RangeInclusive};
 use core::sync::atomic::{Ordering, fence};
 
 use regret::Bound;
@@ -495,6 +496,10 @@ fn pieces((first, last): (u64, u64)) -> impl Iterator<Item = usize> {
     all.take(PIECES).map(|piece| piece as usize % PIECES)
 }
 
+/// The addresses of [`Shadow::keep_apart`].
+#[derive(Debug)]
+struct Apart(Vec<RangeInclusive<u64>>);
+
 #[derive(Clone, Copy, Debug)]
 struct Set {
     key: Option<Key>,
@@ -582,6 +587,8 @@ pub struct Shadow {
     /// The last walks to pages of devices, each at a place that its address gives it: an access of one is done by hand each time,
     /// and a driver does many of the same page.
     devices: Box<[Option<Known>; DEVICES]>,
+    /// See [`Shadow::keep_apart`].
+    apart: Option<Box<Apart>>,
     halves: Halves,
     /// What only a wide machine has.
     wide: Option<Box<Wide>>,
@@ -684,6 +691,7 @@ impl Shadow {
             parts: (0..shape.sets).map(|_| Parts::of_a_set()).collect(),
             paths: [None; 2],
             devices: many(None),
+            apart: None,
             halves: Halves { bits: HALF_BITS },
             wide: None,
         };
@@ -1720,6 +1728,38 @@ impl Shadow {
         }
     }
 
+    /// From now on each access to a page with one of these addresses is done by hand, in place of those that were said before: a debugger wants to
+    /// hear of some. What is mapped of them in the tables in use goes, but nobody looks at those of other address spaces: so this is said again once
+    /// another one is entered.
+    ///
+    /// The mapping that has such a page is by hand as a whole, as entries go together that a `TLBI` for one of them drops. So this is slow in large ones.
+    pub fn keep_apart<H: Hardware>(
+        &mut self,
+        h: &H,
+        addresses: impl IntoIterator<Item = RangeInclusive<u64>>,
+    ) {
+        let all: Vec<_> = addresses.into_iter().collect();
+        for part in &all {
+            let (first, last) = (*part.start(), *part.end());
+            self.drop_range(h, self.whose(first), first, last - first + 1, true, true);
+        }
+        self.apart = (!all.is_empty()).then(|| Box::new(Apart(all)));
+    }
+
+    /// Whether [`Shadow::keep_apart`] has named any.
+    #[must_use]
+    pub fn has_apart(&self) -> bool {
+        self.apart.is_some()
+    }
+
+    /// Whether an address of a mapping is on a page of x86's with one of them.
+    #[cold]
+    fn is_apart(&self, leaf: &Leaf) -> bool {
+        let last = leaf.va | ((1 << leaf.bits) - 1);
+        let mut apart = self.apart.iter().flat_map(|all| &all.0);
+        apart.any(|part| *part.start() <= last && *part.end() >= leaf.va)
+    }
+
     /// The same, but gives up if ARM's tables change under it. By itself, as code in the loop has all that no turn changes calculated before the
     /// first one: of a fault that is ARM's own that was a third.
     #[inline(never)]
@@ -1743,9 +1783,20 @@ impl Shadow {
         let found = leaf
             .map_err(Failed::from)
             .and_then(|leaf| self.kind(h, regime, (va, user), leaf));
+        let has_apart = self.has_apart();
+        let found = match found {
+            Ok(Found::Page(leaf)) if has_apart && self.is_apart(&largest_part(leaf, va)) => {
+                Ok(Found::ByHand(leaf))
+            }
+            found => found,
+        };
         if let Ok(Found::Page(leaf)) = found {
             let part = largest_part(leaf, va);
-            let beside = tables.beside(&part, regime.pa_bits);
+            let beside = if has_apart {
+                Beside::default()
+            } else {
+                tables.beside(&part, regime.pa_bits)
+            };
             self.map(h, &part, (va, access), walker.packed_last(), &beside)?;
             h.fence();
             // The page's entry and those of its neighbours: all of them stay, or none.

@@ -332,7 +332,7 @@ pub(crate) struct Monitor {
     codes: Codes,
     /// The last access that the ARM system was told it may not do, until that comes again.
     aborted: Option<Aborted>,
-    tried: Box<Tried>,
+    faulted: Box<Faulted>,
     /// Those that faulted last, each at a place that its address gives it.
     known: Box<[Option<Known>]>,
     reached: Box<[Option<Reached>]>,
@@ -370,6 +370,22 @@ struct Row {
     count: u32,
     /// When the last one ended.
     ended: u64,
+}
+
+/// What is seldom asked for, apart from the rest for its room.
+#[derive(Default)]
+struct Faulted {
+    tried: Tried,
+    /// The access that was given up just now, as a debugger wants to hear of it: whoever did it by hand asks at once what to do instead.
+    watched: Option<Watched>,
+}
+
+/// An access that a watchpoint is for.
+#[derive(Clone, Copy)]
+struct Watched {
+    /// The address that ARM tells.
+    far: u64,
+    write: bool,
 }
 
 /// An access that raised a data abort.
@@ -554,7 +570,7 @@ impl Monitor {
             regime,
             codes: Codes::new(number as usize),
             aborted: None,
-            tried: Box::default(),
+            faulted: Box::default(),
             known: vec![None; KNOWN].into(),
             reached: vec![None; REACHED].into(),
             stops: vec![None; STOPS].into(),
@@ -881,6 +897,14 @@ impl Monitor {
                 .shadow
                 .fill(&self.here, &self.regime, at, access, user, pan),
         };
+        // An access that would fault does so first.
+        if filled.is_ok()
+            && vcpu.private.ctx.has(Ctx::POINTS)
+            && let Some(watched) = self.faulted.watched.take()
+        {
+            let Watched { far, write } = watched;
+            return self.raise(vcpu, Trap::Watchpoint { va: far, write }).into();
+        }
         match filled {
             // Also for an address with a tag, which a unit may have taken out. If it has not, the runtime
             // does the access by hand.
@@ -910,7 +934,7 @@ impl Monitor {
                     _ => (write, fault),
                 };
                 counts::about(What::DataAbort);
-                self.tried.gets_on();
+                self.faulted.tried.gets_on();
                 if at == va {
                     let pc = vcpu.cpu.pc;
                     self.aborted = Some(Aborted {
@@ -1010,7 +1034,7 @@ impl Monitor {
         (rip, va): (u64, u64),
         registers: impl FnOnce() -> [u64; 16],
     ) {
-        if !self.tried.again((rip, va), registers) {
+        if !self.faulted.tried.again((rip, va), registers) {
             return;
         }
         cold_path();
@@ -1535,6 +1559,12 @@ impl Monitor {
         assert!(len as u64 <= PAGE, "{len} bytes in one access");
         let first = len.min((PAGE - va % PAGE) as usize);
         let user = self.as_user(vcpu);
+        let watched = if vcpu.private.ctx.has(Ctx::POINTS) {
+            self.meets(vcpu, (va, len), access)
+        } else {
+            None
+        };
+        let mut is_told = false;
         if self.regime.untag(va, false) != va {
             system::count_tagged(vcpu.cpu.pc);
         }
@@ -1574,16 +1604,48 @@ impl Monitor {
                         }
                     }
                 }
+                if watched.is_some() {
+                    is_told = true;
+                    return Some(Err(va));
+                }
                 for (start, (from, to)) in found.into_iter().flatten().zip(parts) {
                     each(start, from, to);
                 }
                 Some(Ok(()))
             });
             match done {
-                Some(done) => return done,
+                Some(done) => {
+                    if is_told {
+                        self.faulted.watched = watched;
+                    }
+                    return done;
+                }
                 None => alone::wait(number),
             }
         }
+    }
+
+    /// Whether a debugger wants to hear of an access. [`Monitor::refused`] tells it.
+    #[cold]
+    #[inline(never)]
+    fn meets(&mut self, vcpu: &Vcpu, (va, len): (u64, usize), access: Access) -> Option<Watched> {
+        let at = self.regime.untag(va, false);
+        // An atomic is one write here, and a load too, which counts first.
+        let write = access == Access::Write;
+        let inst = if write { self.instruction(vcpu) } else { None };
+        let done = inst.and_then(|inst| inst.access());
+        let kinds = match write {
+            true if done.is_some_and(|done| done.load) => &[false, true][..],
+            true => &[true],
+            false => &[false],
+        };
+        kinds.iter().find_map(|&write| {
+            let by = el1::watched(vcpu, at, len as u64, write)?;
+            Some(Watched {
+                far: va.wrapping_add(by),
+                write,
+            })
+        })
     }
 
     /// Whether a DSB has something to wait for.
@@ -2008,10 +2070,15 @@ impl Host for Monitor {
             }
             Exception::Brk(immediate) => Trap::Brk(immediate),
             Exception::Stepped(word) => Trap::Step(word),
+            // That there is none to fetch comes first.
+            Exception::Breakpoint => match self.fetchable(vcpu, vcpu.cpu.pc) {
+                Ok(()) => Trap::Breakpoint,
+                Err(status) => Trap::Fetch(status),
+            },
             Exception::Undefined(word) => Trap::Undefined(word),
             Exception::FloatTrapped => Trap::FloatTrapped,
             Exception::Fetch(fault) => {
-                self.tried.gets_on();
+                self.faulted.tried.gets_on();
                 Trap::Fetch(fault.0 as u8)
             }
             Exception::Misaligned => Trap::MisalignedPc,
@@ -2028,6 +2095,16 @@ impl Host for Monitor {
         el1::has_stepped(vcpu);
     }
 
+    fn breakpoints(&mut self, vcpu: &Vcpu) -> [Option<u64>; cache::BREAKPOINTS] {
+        // One whose page went meanwhile had another exception.
+        self.faulted.watched = None;
+        let watched = el1::watchpoints(vcpu).into_iter().flatten();
+        // Each time, as these may be other tables than the last ones.
+        self.shadow
+            .keep_apart(&self.here, watched.map(|watchpoint| watchpoint.bytes));
+        el1::breakpoints(vcpu)
+    }
+
     fn data_fault(&mut self, vcpu: &mut Vcpu, word: u32, va: u64, write: bool) -> AfterFault {
         self.refused(vcpu, || a64::decode(word), va, write, None)
     }
@@ -2041,7 +2118,13 @@ impl Host for Monitor {
         counts::about(What::Write(register.0));
         let behind = vcpu.cpu.pc.wrapping_add(4);
         let next = match self.system.write(vcpu, a64::SysReg(register.0), value)? {
-            Effect::Reenter => Next::Goto(behind),
+            Effect::Reenter => {
+                // It may be that a debugger wants no more to hear of any. If it does, that is found as EL0 goes on.
+                if self.shadow.has_apart() {
+                    self.shadow.keep_apart(&self.here, []);
+                }
+                Next::Goto(behind)
+            }
             Effect::Paging => {
                 self.follow(vcpu);
                 Next::Goto(behind)

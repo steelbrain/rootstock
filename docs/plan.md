@@ -227,7 +227,7 @@ In the order in which it counts:
 2. **A busy host.** vCPUs that wait for a CPU hold up the others. The monitor naps and yields where KVM tells it of that, and it is still the most noticeable fault.
 3. **Windows as a host** (below).
 4. **The accelerator for QEMU** in a form that others can build.
-5. **Debuggers in the guest**: the breakpoints and watchpoints that ARM has in registers. Steps, and the breakpoints that a debugger writes into the code, are there.
+5. **Debuggers in the guest**: gdb and lldb set breakpoints and watchpoints and step through programs of Linux. lldb in macOS has not been tried, and arm64 hosts have none of it. What a kernel can't have for itself is in section 6.
 6. **Other CPUs.** Zen 2 first: the guest is promised that 8 bytes anywhere inside 16 aligned ones are read and written at once, and AMD promises it for 8 aligned bytes only. Zen 3 does it (interfaces.md, rule 9). `cargo xtask vm bare` and `WHOLE_MS=5000 cargo nextest run -p xlate --test whole` tell whether a CPU does it.
 7. **Intel programs in macOS, by Rosetta.** macOS runs none as long as AIDR_EL1 says that the CPU lacks what Apple's have for them, and here it is 0. The kernel turns those abilities on for each thread of such a program by ACTLR_EL1, which reads 0 here. x86's order of memory is there for everybody (interfaces.md, section 9, rule 9), but not the rest: PF and AF, two of Intel's flags that ARM has no place for, and x86's numbers by FPCR (FEAT_AFP). The kernel also reads and writes S3_6_C15_C8_3 for each thread of such a program, without asking whether it is there, and stops if it isn't. It keeps what is written (`el1::INTEL_FLAGS`).
 8. **A host that sleeps** (2.6).
@@ -266,7 +266,7 @@ None of the following is a wrong number under macOS or Linux as far as we know. 
 
 | What | When | What a check would cost |
 |---|---|---|
-| Breakpoints and watchpoints in the registers DBGBVR_EL1, DBGWVR_EL1 and their like do nothing; the log says so | A kernel turns them on. Breakpoints by `brk` are as on an ARM CPU, and so are steps | For breakpoints units of their own in the pages that have one, for watchpoints a fault at each access to the page: to be done |
+| Breakpoints and watchpoints in the registers DBGBVR_EL1, DBGWVR_EL1 and their like are for EL0 alone, and none goes by a context or is linked to one; the log says so | A kernel has some for itself, as a debugger of the kernel does, or for one program among several without writing the registers at each change | Those of EL1: a fault or a unit's end in the kernel's own code and data, with units of their own as for EL0 |
 | Steps of EL1's own don't begin | MDSCR_EL1 has them on, and the kernel clears PSTATE.D by `msr daifclr`, not by an `eret`. Kernels begin a step by the latter | A test at every `msr` that changes the masks |
 | An ordered access (LDAR, STLR, LDAPR and the like) is done, and not refused with an alignment fault | Its address is not aligned and it crosses 16 bytes. Its bytes are then not read or written at once | A test of the address at every such access |
 | Any access is done, and not refused with an alignment fault | Its address is not aligned, and it is to a device's memory, or the MMU is off, or SCTLR_EL1.A is set | A test of the address at every access; for a device's memory alone, nothing in units |

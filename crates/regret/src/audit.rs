@@ -116,6 +116,8 @@ const OTHERS: &[(&str, &[&str])] = &[
     (
         "The size of something, or a number that stands for something",
         &[
+            // As many as a vCPU has registers for them.
+            "cache/breaks.rs BREAKPOINTS",
             "cache/chunks.rs EACH",
             "image/image.rs RELOC",
             "cache/extents.rs SHELF",

@@ -38,6 +38,8 @@ impl Ctx {
     /// SCTLR_EL1.WXN: a page that can be written is not executed. No unit differs by it, but which ones may
     /// be entered does.
     pub const WXN: Ctx = Ctx(1 << 7);
+    /// The vCPU has breakpoints or watchpoints in its registers. The units differ in where they end.
+    pub const POINTS: Ctx = Ctx(1 << 11);
 
     /// Whether every bit of `bits` is set.
     #[must_use]

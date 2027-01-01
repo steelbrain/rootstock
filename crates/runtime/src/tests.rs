@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
 
 use cache::store::{Act, File, Identity, InMemory, Profile, Room, Sink};
-use cache::{Area, Asked, Gates, Level, Lines, Mapping, MarkSet};
+use cache::{Area, Asked, BREAKPOINTS, Gates, Level, Lines, Mapping, MarkSet};
 use state::{Cpu, Features, Flags, to_arm, wide::Layout};
 use unit::notes::Ways;
 use unit::{EntryPoint, Exit, Home, Low, MapId, Reloc, Row};
@@ -347,13 +347,18 @@ impl Translate for Translator {
         });
         let mut at = entry;
         let mut open = true;
-        let ends = |at| at != entry && self.middles && hints.ends.has(at);
+        let ends = |at| at != entry && (self.middles && hints.ends.has(at) || hints.splits.has(at));
         if self.maps {
             let mut away = self.plan.map.clone();
             away.x[1] = Home::Slot;
             out.maps.extend([self.plan.map.clone(), away]);
         }
-        while open && ((at - entry) as usize) < self.limit && !ends(at) {
+        let limit = if ctx.has(Ctx::SINGLE_STEP) {
+            1
+        } else {
+            self.limit
+        };
+        while open && ((at - entry) as usize) < limit && !ends(at) {
             let word = words[at as usize];
             let (op, operand, register) = (word >> 24, word >> 5 & 0xffff, word & 31);
             let row = |code: &[u8], commit| Row {
@@ -600,6 +605,10 @@ struct Machine<'a> {
     /// Of a context that steps: whether it is to do an instruction, and each state that it was found in behind one, with the word.
     to_step: bool,
     stepped: Vec<(Seen, Option<u32>)>,
+    /// Where the vCPU has breakpoints, but while it goes on from one of them by a step, and how it was found at each.
+    breaks: [Option<u64>; BREAKPOINTS],
+    goes_on: bool,
+    hits: Vec<Seen>,
     /// Set if the program is made to go wrong: whether it was seen in a state that it can't get to.
     wrong: Option<bool>,
     /// Addresses that can be read. Others fault once.
@@ -1053,8 +1062,8 @@ impl Host for Machine<'_> {
                 }
             }
         }
-        let steps = vcpu.private.ctx.has(Ctx::SINGLE_STEP);
-        assert_eq!(frame.eflags & Frame::ALONE != 0, steps);
+        let its = vcpu.private.ctx.0 & (Ctx::SINGLE_STEP.0 | Ctx::POINTS.0);
+        assert_eq!(frame.eflags & Frame::ALONE != 0, its != 0);
         frame.eflags &= !(Frame::TRAP | Frame::ALONE);
         left
     }
@@ -1152,6 +1161,20 @@ impl Host for Machine<'_> {
                 Next::Resume
             }
             Exception::Svc(2) => Next::Leave,
+            Exception::Breakpoint => {
+                let pc = vcpu.cpu.pc;
+                assert!(!self.goes_on && self.breaks.contains(&Some(pc)), "{pc:#x}");
+                self.hits.push(seen(&vcpu.cpu));
+                vcpu.private.ctx = vcpu.private.ctx.with(Ctx::SINGLE_STEP);
+                (self.goes_on, self.to_step) = (true, true);
+                Next::Resume
+            }
+            Exception::Stepped(_) if self.goes_on => {
+                assert!(!self.to_step);
+                vcpu.private.ctx.0 &= !Ctx::SINGLE_STEP.0;
+                self.goes_on = false;
+                Next::Resume
+            }
             Exception::Stepped(word) if !self.to_step => {
                 self.stepped.push((seen(&vcpu.cpu), word));
                 self.to_step = true;
@@ -1183,8 +1206,17 @@ impl Host for Machine<'_> {
         }
     }
 
-    fn to_step(&mut self, _: &mut Vcpu) -> Option<bool> {
-        Some(self.to_step)
+    fn to_step(&mut self, vcpu: &mut Vcpu) -> Option<bool> {
+        let steps = vcpu.private.ctx.has(Ctx::SINGLE_STEP);
+        steps.then_some(self.to_step)
+    }
+
+    fn breakpoints(&mut self, _: &Vcpu) -> [Option<u64>; BREAKPOINTS] {
+        if self.goes_on {
+            [None; BREAKPOINTS]
+        } else {
+            self.breaks
+        }
     }
 
     fn has_stepped(&mut self, _: &mut Vcpu) {
@@ -1563,6 +1595,9 @@ fn ready<T>(
         expected: Vec::new(),
         to_step: true,
         stepped: Vec::new(),
+        breaks: [None; BREAKPOINTS],
+        goes_on: false,
+        hits: Vec::new(),
         wrong: None,
         mapped: BTreeSet::new(),
         faults: 0,
@@ -2109,6 +2144,75 @@ fn a_debugger_hears_of_each_instruction_once_and_before_the_next() {
         word(SVC, 2, 0),
     ];
     step(&ROUNDS, u64::MAX);
+}
+
+#[test]
+fn a_vcpu_stops_at_its_breakpoints_and_at_nobody_elses() {
+    // A loop, entered from in front of it, with units that begin at each of its instructions once they were breakpoints.
+    const ROUNDS: [u32; 6] = [
+        word(ADD, 5, 2),
+        word(ADD, 1, 1),
+        word(ADD, 3, 1),
+        word(LOOP, 1, 2),
+        word(ADD, 1, 1),
+        word(SVC, 2, 0),
+    ];
+    let at = |n: u64| Some(PAGE + n * 4);
+    for limit in [1, 2, 15] {
+        let setup = |interrupt_at| Setup {
+            program: &ROUNDS,
+            limit,
+            code: 1 << 16,
+            interrupt_at,
+            device: false,
+            hands: false,
+            crowded: false,
+            large: false,
+            marking: true,
+        };
+        let debug = |interrupt_at: u64| {
+            ready(
+                setup(interrupt_at),
+                None,
+                |machine, vcpu, runtime, translator| {
+                    let all = [
+                        [None, None],
+                        [at(3), None],
+                        [at(1), at(4)],
+                        [None, None],
+                        [at(3), at(1)],
+                        [None, at(0)],
+                    ];
+                    let from = seen(&vcpu.cpu);
+                    let mut hits = Vec::new();
+                    for (n, breaks) in all.into_iter().enumerate() {
+                        *vcpu = Vcpu::RESET;
+                        vcpu.cpu.pc = from.0;
+                        vcpu.cpu.x[..20].copy_from_slice(&from.1);
+                        vcpu.private.ctx = Ctx::POINTS;
+                        machine.breaks = breaks;
+                        // What another one has had since, or lets go of.
+                        machine
+                            .cache
+                            .break_at(1, [at(2), None].map(|pc| pc.filter(|_| n % 3 == 1)));
+                        assert_eq!(runtime.run(vcpu, machine, translator), Stopped::Left);
+                        let expected = machine.expected.iter();
+                        let expected = expected.filter(|(pc, _)| breaks.contains(&Some(*pc)));
+                        hits.extend(expected.copied());
+                        assert_eq!(
+                            machine.hits, hits,
+                            "{limit}, {n}, interrupted at {interrupt_at}"
+                        );
+                    }
+                    machine.steps
+                },
+            )
+        };
+        let steps = debug(u64::MAX);
+        for interrupt_at in 0..steps {
+            debug(interrupt_at);
+        }
+    }
 }
 
 #[test]

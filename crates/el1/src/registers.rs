@@ -14,8 +14,9 @@ use crate::identity::Absent;
 use crate::identity::{self, Identity};
 use crate::interrupt::{LOOK, acknowledge, kicked};
 use crate::place::{
-    Place, at_el1, follow_steps, go, mdscr, psr, pstate, sctlr, set_context, set_pstate,
+    Place, at_el1, follow_debugger, go, mdscr, psr, pstate, sctlr, set_context, set_pstate,
 };
+use crate::points::control;
 use crate::{Machine, timer};
 
 /// What a write leaves for the caller to do. Each vCPU does its own.
@@ -135,7 +136,7 @@ enum After {
     /// If one of these bits changes.
     Paging(u64),
     /// The same.
-    Steps(u64),
+    Debugger(u64),
     Timers,
 }
 
@@ -260,23 +261,34 @@ const EL0PTEN: u64 = 1 << 9;
 /// keeps what is written, all 64 bits of it, and nothing else reads or changes it: no instruction sets the two flags yet.
 pub const INTEL_FLAGS: SysReg = SysReg::new(3, 6, 15, 8, 3);
 
+/// What follows a write that turns a breakpoint or a watchpoint on or off. What it is for besides is looked at as a vCPU comes to EL0.
+const POINT: After = After::Debugger(control::ON | control::EL0);
+
 /// Sorted by encoding. The range that Arm keeps for identification is not in it: [`Identity::read`].
 static ROWS: &[Row] = &[
     word(SysReg::DBGBVR0_EL1, Place::Dbgbvr0, !3),
-    word(SysReg::DBGBCR0_EL1, Place::Dbgbcr0, 0x00ff_e1e7).idle(1),
+    word(SysReg::DBGBCR0_EL1, Place::Dbgbcr0, 0x00ff_e1e7)
+        .idle(control::EL1 | control::BREAKPOINT_TYPE)
+        .after(POINT),
     word(SysReg::DBGWVR0_EL1, Place::Dbgwvr0, !3),
-    word(SysReg::DBGWCR0_EL1, Place::Dbgwcr0, 0x1f1f_ffff).idle(1),
+    word(SysReg::DBGWCR0_EL1, Place::Dbgwcr0, 0x1f1f_ffff)
+        .idle(control::EL1 | control::IS_LINKED)
+        .after(POINT),
     word(SysReg::DBGBVR1_EL1, Place::Dbgbvr1, !3),
-    word(SysReg::DBGBCR1_EL1, Place::Dbgbcr1, 0x00ff_e1e7).idle(1),
+    word(SysReg::DBGBCR1_EL1, Place::Dbgbcr1, 0x00ff_e1e7)
+        .idle(control::EL1 | control::BREAKPOINT_TYPE)
+        .after(POINT),
     word(SysReg::DBGWVR1_EL1, Place::Dbgwvr1, !3),
-    word(SysReg::DBGWCR1_EL1, Place::Dbgwcr1, 0x1f1f_ffff).idle(1),
+    word(SysReg::DBGWCR1_EL1, Place::Dbgwcr1, 0x1f1f_ffff)
+        .idle(control::EL1 | control::IS_LINKED)
+        .after(POINT),
     word(SysReg::MDCCINT_EL1, Place::Mdccint, 3 << 29),
     word(
         SysReg::MDSCR_EL1,
         Place::Mdscr,
         mdscr::SS | mdscr::TDCC | mdscr::KDE | mdscr::MDE,
     )
-    .after(After::Steps(mdscr::SS | mdscr::KDE)),
+    .after(After::Debugger(mdscr::SS | mdscr::KDE | mdscr::MDE)),
     fixed(SysReg::MDRAR_EL1, 0).read_only(),
     made(SysReg::OSLAR_EL1).write_only(),
     made(SysReg::OSLSR_EL1).read_only(),
@@ -526,11 +538,11 @@ pub fn write(
             set_context(vcpu, el1);
             Effect::Paging
         }
-        After::Steps(bits) if changed & bits != 0 => {
-            follow_steps(vcpu);
+        After::Debugger(bits) if changed & bits != 0 => {
+            follow_debugger(vcpu);
             Effect::Reenter
         }
-        After::Nothing | After::Paging(_) | After::Steps(_) => Effect::Nothing,
+        After::Nothing | After::Paging(_) | After::Debugger(_) => Effect::Nothing,
         After::Context => {
             let el1 = at_el1(vcpu);
             set_context(vcpu, el1);
@@ -588,7 +600,7 @@ pub fn plain(register: SysReg) -> Option<Plain> {
     let asks = match row.after {
         _ if !row.write => u64::MAX,
         After::Nothing => row.idle,
-        After::Paging(bits) | After::Steps(bits) => bits | row.idle,
+        After::Paging(bits) | After::Debugger(bits) => bits | row.idle,
         After::Context | After::Timers => u64::MAX,
     };
     Some(Plain {
@@ -700,7 +712,7 @@ fn change(vcpu: &mut Vcpu, machine: &Machine<'_>, register: SysReg, value: u64) 
         }
         SysReg::OSLAR_EL1 => {
             Place::OsLock.set(vcpu, value & 1);
-            follow_steps(vcpu);
+            follow_debugger(vcpu);
             return Some(Effect::Reenter);
         }
         _ => {

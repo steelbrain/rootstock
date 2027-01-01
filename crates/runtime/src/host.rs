@@ -1,7 +1,7 @@
 //! What a host gives the runtime: the monitor, or a test host such as `run-user`
 //! (docs/interfaces.md, section 6).
 
-use cache::{Asked, Look};
+use cache::{Asked, BREAKPOINTS, Look};
 use state::{Cpu, Vcpu};
 use unit::{Ctx, Hints, Peek, SpaceId, Stub, Unit};
 
@@ -148,6 +148,8 @@ pub enum Exception {
     Brk(u16),
     /// [`Ctx::SINGLE_STEP`] is set, and the one instruction is done: this word, if that is known. [`Cpu::pc`] is where it led.
     Stepped(Option<u32>),
+    /// [`Cpu::pc`] is one of [`Host::breakpoints`], and nothing of the instruction there is done.
+    Breakpoint,
     /// The word.
     Undefined(u32),
     Eret,
@@ -408,6 +410,13 @@ pub trait Host: Memory {
     /// Such a vCPU has done the instruction.
     fn has_stepped(&mut self, vcpu: &mut Vcpu) {
         let _ = vcpu;
+    }
+
+    /// Where a vCPU whose context has [`Ctx::POINTS`] has breakpoints now. It is asked each time that such a vCPU comes from the host, so this is
+    /// also when to see to its watchpoints: the accesses that they are for fail, as [`Host::data_fault`] says.
+    fn breakpoints(&mut self, vcpu: &Vcpu) -> [Option<u64>; BREAKPOINTS] {
+        let _ = vcpu;
+        [None; BREAKPOINTS]
     }
 
     /// Whether [`Host::breathe`] would have something to return. It is asked in the middle of something long, which is given up for that

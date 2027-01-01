@@ -20,8 +20,8 @@ use core::sync::atomic::{Ordering::SeqCst, fence};
 
 use cache::store::{Kept, PageDigest};
 use cache::{
-    Addresses, Asked, Cache, ExitId, Found, Image, Key, Look, Lookups, Middle, Moment, Origin,
-    PlaceError, SiteId, Table, Took, Walks, WayBack, is_read_again,
+    Addresses, Asked, BREAKPOINTS, Cache, ExitId, Found, Image, Key, Look, Lookups, Middle, Moment,
+    Origin, PlaceError, SiteId, Table, Took, Walks, WayBack, is_read_again,
 };
 use regret::{Bound, locks};
 use state::host::{ADDED, RETURNS};
@@ -83,6 +83,12 @@ pub struct Runtime<'a> {
     interrupted: bool,
     /// The vCPU does one instruction, for [`Ctx::SINGLE_STEP`], and comes back whatever that is.
     steps: bool,
+    /// The vCPU has [`Ctx::POINTS`], and came by [`Runtime::go`], so what `breaks` says is so. It takes no short way out of a unit, as with `steps`.
+    has_points: bool,
+    /// Where it has breakpoints, and those that the cache was told of last. These may be more: a debugger mostly takes one away to go on from there, and has
+    /// it back behind that instruction.
+    breaks: [Option<u64>; BREAKPOINTS],
+    told_breaks: [Option<u64>; BREAKPOINTS],
     /// That instruction isn't done: the vCPU has come back to do it, or what is left of it, once more.
     undone: bool,
     /// The word of the last such instruction, and where it led.
@@ -270,6 +276,9 @@ impl<'a> Runtime<'a> {
             asks: Asks::Host,
             interrupted: false,
             steps: false,
+            has_points: false,
+            breaks: [None; BREAKPOINTS],
+            told_breaks: [None; BREAKPOINTS],
             undone: false,
             stepped: None,
             gets_code: None,
@@ -347,16 +356,11 @@ impl<'a> Runtime<'a> {
         mut exit: Option<ExitId>,
     ) -> Way {
         let pc = vcpu.cpu.pc;
-        self.steps = false;
-        if vcpu.private.ctx.has(Ctx::SINGLE_STEP)
-            && let Some(to_step) = host.to_step(vcpu)
+        (self.steps, self.has_points) = (false, false);
+        if vcpu.private.ctx.0 & (Ctx::SINGLE_STEP.0 | Ctx::POINTS.0) != 0
+            && let Some(exception) = self.debugged(vcpu, host)
         {
-            if !to_step {
-                let stepped = self.stepped.take().filter(|&(to, _)| to == pc);
-                let word = stepped.map(|(_, word)| word);
-                return after(host.exception(vcpu, Exception::Stepped(word)), pc);
-            }
-            self.steps = true;
+            return after(host.exception(vcpu, exception), pc);
         }
         if !pc.is_multiple_of(4) {
             return after(host.exception(vcpu, Exception::Misaligned), pc);
@@ -374,7 +378,7 @@ impl<'a> Runtime<'a> {
         }
         let asks = core::mem::replace(&mut self.asks, Asks::Host);
         // It may go on in the middle of what one unit has already.
-        let returns = exit.is_none() && asks == Asks::Host && !self.steps;
+        let returns = exit.is_none() && asks == Asks::Host && !self.is_debugged();
         let mut tries = 0;
         let (to, table) = loop {
             // Translated code would go there without asking, so the way back from a system call or an exception takes no walk and
@@ -481,6 +485,39 @@ impl<'a> Runtime<'a> {
             self.end_step(vcpu, host, &way);
         }
         way
+    }
+
+    /// What a debugger wants of a vCPU before it goes on: the exception that it is to have, if one comes first.
+    #[cold]
+    #[inline(never)]
+    fn debugged(&mut self, vcpu: &mut Vcpu, host: &mut impl Host) -> Option<Exception> {
+        let pc = vcpu.cpu.pc;
+        if let Some(to_step) = host.to_step(vcpu) {
+            if !to_step {
+                let stepped = self.stepped.take().filter(|&(to, _)| to == pc);
+                return Some(Exception::Stepped(stepped.map(|(_, word)| word)));
+            }
+            self.steps = true;
+        }
+        if vcpu.private.ctx.has(Ctx::POINTS) {
+            let breaks = host.breakpoints(vcpu);
+            let is_new = |pc: &Option<u64>| pc.is_some() && !self.told_breaks.contains(pc);
+            if breaks.iter().any(is_new) {
+                self.cache.break_at(self.number, breaks);
+                self.told_breaks = breaks;
+            }
+            self.breaks = breaks;
+            if breaks.contains(&Some(pc)) {
+                return Some(Exception::Breakpoint);
+            }
+            self.has_points = true;
+        }
+        None
+    }
+
+    /// Whether the vCPU has to come back to the runtime for what other vCPUs do by themselves.
+    const fn is_debugged(&self) -> bool {
+        self.steps || self.has_points
     }
 
     /// Before the one instruction of a unit that is made for a step.
@@ -688,8 +725,8 @@ impl<'a> Runtime<'a> {
                 self.cache.free();
                 continue;
             }
-            // Nothing in the file is for a debugger, which asks for a few instructions, each by itself.
-            let kept = self.kept.filter(|_| !self.steps).map(|kept| {
+            // Nothing in the file is for a debugger, for which units end elsewhere.
+            let kept = self.kept.filter(|_| !self.is_debugged()).map(|kept| {
                 let digest = || {
                     let known = self.cache.digest(&key);
                     known.unwrap_or_else(|| {
@@ -752,6 +789,7 @@ impl<'a> Runtime<'a> {
                     }
                     *self.splits = Words::NONE;
                     self.cache.splits(frame, &mut self.splits);
+                    self.cache.breaks(&key, &mut self.splits);
                     if self.steps {
                         // A branch to itself leaves as well.
                         self.splits.add(word);
@@ -796,7 +834,8 @@ impl<'a> Runtime<'a> {
                             was_at_hand.cost(took);
                         });
                     }
-                    if placed == Err(PlaceError::Overtaken) {
+                    // A breakpoint that is new changes no word, but where units end.
+                    if placed == Err(PlaceError::Overtaken) && !self.has_points {
                         made_late = Some((key, made));
                     }
                     placed
@@ -868,7 +907,7 @@ impl<'a> Runtime<'a> {
 
     /// Notes where the vCPU was stopped by an interrupt or a fault, as it will mostly come back there.
     fn stopped(&mut self, origin: &Origin, moves: &Moves, interrupted: bool) {
-        if self.steps {
+        if self.is_debugged() {
             return;
         }
         // SAFETY: the vCPU has just left the unit, and is not away.
@@ -1063,7 +1102,7 @@ impl<'a> Runtime<'a> {
             if self.interrupted {
                 self.frame.eflags |= Frame::TRAP;
             }
-            if self.steps {
+            if self.is_debugged() {
                 self.frame.eflags |= Frame::ALONE;
             }
             if cfg!(debug_assertions) {
@@ -1094,7 +1133,7 @@ impl<'a> Runtime<'a> {
                         // SAFETY: the vCPU left the unit that it is of just now.
                         Some(exit) => unsafe { self.cache.follow(self.number, exit) }
                             .and_then(|(_, found)| found)
-                            .filter(|_| !self.interrupted && !self.steps),
+                            .filter(|_| !self.interrupted && !self.stops_at(pc)),
                         None => self.jump(vcpu, host, pc),
                     };
                     if let Some(found) = found {
@@ -1133,7 +1172,7 @@ impl<'a> Runtime<'a> {
                     };
                     if let Some(found) = found
                         && !self.interrupted
-                        && !self.steps
+                        && !self.stops_at(pc)
                     {
                         self.go_straight(found);
                         None
@@ -1282,9 +1321,10 @@ impl<'a> Runtime<'a> {
         let (pc, ctx, space) = (host.target(vcpu, pc), ctx(vcpu), host.space(vcpu));
         let el1 = ctx.has(Ctx::EL1);
         let level = usize::from(el1);
-        // Where the vCPU does one instruction and comes back, only the runtime goes.
-        let steps = ctx.has(Ctx::SINGLE_STEP);
-        if self.interrupted || steps || !pc.is_multiple_of(4) {
+        // Where the vCPU does one instruction and comes back, only the runtime goes. And with points it has to have been there first.
+        let is_first = ctx.has(Ctx::POINTS) && !self.has_points;
+        let asks = ctx.has(Ctx::SINGLE_STEP) || is_first || self.stops_at(pc);
+        if self.interrupted || asks || !pc.is_multiple_of(4) {
             return None;
         }
         let table = self.tables[level]?;
@@ -1306,6 +1346,11 @@ impl<'a> Runtime<'a> {
         }
         // SAFETY: the vCPU has been quiet last in `settle`, and goes there now.
         unsafe { self.cache.follow_in(self.number, table, pc) }
+    }
+
+    /// Whether only [`Runtime::go`] leads to this address, for a debugger.
+    fn stops_at(&self, pc: u64) -> bool {
+        self.steps || self.has_points && self.breaks.contains(&Some(pc))
     }
 
     /// Goes on at the start of a unit, as an exit of the last one would.

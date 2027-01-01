@@ -271,7 +271,7 @@ impl<O: Os> Host for Running<'_, O> {
                     Outcome::Ended(Ending::Signal(number)) => (number, None),
                 }
             }
-            Exception::Brk(_) | Exception::Stepped(_) => (SIGTRAP, None),
+            Exception::Brk(_) | Exception::Stepped(_) | Exception::Breakpoint => (SIGTRAP, None),
             Exception::Undefined(word) => {
                 self.end = Some(End::Signal {
                     number: SIGILL,
