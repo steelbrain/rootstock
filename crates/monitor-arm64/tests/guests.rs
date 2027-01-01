@@ -30,6 +30,9 @@ mod tests {
     /// from the host, without its sign: docs/arm64-host.md, section 4.
     const KNOWN: &[&str] = &["ldrsh w5: ", "ldrsh x5: ", "ldrsb w5: ", "ldrsb x5: "];
 
+    /// What this asks for isn't done on this host: docs/arm64-host.md, section 4, "Known differences".
+    const FOR_DEBUGGERS: &[&str] = &["steps"];
+
     /// A branch to an address with a tag goes on without it, as [`KNOWN`]: TBID is newer than ARMv8.0.
     const TBID: (&str, [&str; 4]) = (
         "  tbi 1, tbid 1:",
@@ -159,7 +162,11 @@ mod tests {
         let mut failed = Vec::new();
         let only = std::env::var("ROOTSTOCK_ONLY").ok();
         for (number, program) in PROGRAMS.iter().enumerate() {
-            if only.as_ref().is_some_and(|only| only != program.name) {
+            let is_left_out = FOR_DEBUGGERS.contains(&program.name);
+            if only
+                .as_ref()
+                .map_or(is_left_out, |only| only != program.name)
+            {
                 continue;
             }
             let system = Placed {

@@ -13,7 +13,7 @@ QEMU, must have the same one.
 - On arm64 hosts a program that maps new code near other code of its own, where the monitor had put replacing code before, could go on at a wrong address when it first ran the
   new code. That happened if another virtual processor looked for room at that place in the same moment, and gave wrong results or a fault. Found and mended by
   [SirBryan](https://github.com/SirBryan) in [#4](https://github.com/steelbrain/rootstock/pull/4).
-- A debugger in a guest can go on from a breakpoint and step through a program. Until now the CPU did not stop behind the one instruction that a debugger asks for, so the program ran on to its end or crashed: in gdb
+- A debugger in a guest can go on from a breakpoint and step through a program, on x86-64 hosts. Until now the CPU did not stop behind the one instruction that a debugger asks for, so the program ran on to its end or crashed: in gdb
   after the first breakpoint, in lldb after the first or second. Watchpoints still don't work.
 - In `run-vm` a virtual processor that reads the translation file no longer waits while another thread of the process maps or unmaps memory, on Linux 6.5 and later. It asked the kernel with
   `mincore` what of the file is in memory, which stands in line for that. In QEMU, whose accelerator asked in the same way on file systems such as bcachefs, all of them stood for up to

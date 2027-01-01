@@ -285,6 +285,7 @@ one step. x86-64 hosts do the same (rule 9 of [interfaces.md](interfaces.md)). S
 
 **Known differences.** A branch to an address with a tag, where TBID says that code has none, goes on without the tag instead of faulting; an `ERET` there faults as it should. A guest that reads or runs an address of a region of stubs (section 2) may not get its translation fault. And `LDRSB` and `LDRSH` of a device's register
 give it without its sign, zeros above. The serial port's page is mapped (section 1 has what a trap costs), so the host answers such a load and not the monitor. No system tried so far loads a device's register so.
+Steps, and the breakpoints and watchpoints that ARM has in registers, are not done: a debugger in the guest writes the registers, and no exception comes. The tests leave out the bare program `steps` for it.
 
 **What traps is done in Rust.** `inplace::operate` has the instructions on registers and falls back on the one that `by-hand` has for x86. `by_hand::access` has the loads and stores, also for one that faults here
 and not on Apple's CPUs: ordered, exclusive and atomic accesses at an address that is no multiple of their size. An exclusive load done that way leaves its reservation in `Cpu::excl_addr`, which the CPU
