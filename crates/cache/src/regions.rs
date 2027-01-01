@@ -468,7 +468,7 @@ impl Inner {
                 };
                 let in_page = (WORDS - from % WORDS) as usize;
                 let (its, rest) = words.split_at_mut(in_page.min(words.len()));
-                if !read(key.frame + u64::from(from % WORDS) * 4, its) {
+                if !read(key.at(from % WORDS), its) {
                     return false;
                 }
                 from += its.len() as u32;

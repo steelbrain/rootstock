@@ -14,10 +14,8 @@ use state::{BIAS, Cpu, host};
 
 use crate::emptied;
 
-mod kept;
 mod shorten;
 
-use kept::Kept;
 pub(crate) use shorten::Moves;
 use shorten::{
     Kind, Loose, MOST, MOST_BEFORE_A_LOOP, MOST_BEFORE_A_QUARTER, before_loop, before_quarter,
@@ -356,14 +354,6 @@ pub(crate) struct Asm {
     /// since [`Asm::has_asked`].
     asked: u16,
     unasked: bool,
-    kept_places: Kept,
-    /// The end of the first instruction since [`Asm::begin`] that overwrote a register which the row counts on having at its start.
-    needed_lost: Option<u32>,
-    /// Where the first access of the ARM system's memory since [`Asm::begin`] is, or the end of all code.
-    reached: u32,
-    /// Where other ways may lead: from here to there.
-    #[cfg(debug_assertions)]
-    open_to_ways: Vec<core::ops::RangeInclusive<u32>>,
 }
 
 /// What an [`Asm`] works with, kept from one unit to the next.
@@ -538,11 +528,6 @@ impl Asm {
             added: None,
             asked: 0,
             unasked: false,
-            kept_places: Kept::NONE,
-            needed_lost: None,
-            reached: u32::MAX,
-            #[cfg(debug_assertions)]
-            open_to_ways: Vec::new(),
         }
     }
 
@@ -562,12 +547,6 @@ impl Asm {
         self.started = self.position();
         (self.written, self.scratch_words) = (0, 0);
         self.asked = 0;
-        if self.kept_places.is_shut() {
-            self.ways_meet();
-        }
-        self.kept_places.begin();
-        self.reached = u32::MAX;
-        self.needed_lost = None;
         Mark {
             code: self.code.len(),
             to_constants: self.to_constants.len(),
@@ -580,9 +559,6 @@ impl Asm {
         self.code.truncate(mark.code);
         self.to_constants.truncate(mark.to_constants);
         self.loose.truncate(mark.loose);
-        self.kept_places.rewind();
-        self.reached = u32::MAX;
-        self.needed_lost = None;
         (self.asked, self.unasked) = (0, false);
         self.flags_lost = None;
         self.changed = None;
@@ -701,18 +677,9 @@ impl Asm {
 
     fn wrote(&mut self, register: Gpr) {
         self.written |= 1 << register.0;
-        self.loses(register);
         self.asked &= !(1 << register.0);
         if self.scratch & 1 << register.0 == 0 {
             self.change();
-        }
-    }
-
-    /// It holds something else now.
-    fn loses(&mut self, register: Gpr) {
-        self.kept_places.forget(register);
-        if self.kept_places.is_needed(register) && self.needed_lost.is_none() {
-            self.needed_lost = Some(self.position());
         }
     }
 
@@ -740,8 +707,6 @@ impl Asm {
         if let Some(word) = memory.scratch_word() {
             self.scratch_words |= bits << word;
         }
-        self.kept_places
-            .wrote(memory, u8::BITS - bits.leading_zeros());
         if !memory.is_private() {
             self.change();
         }
@@ -751,83 +716,6 @@ impl Asm {
         match operand {
             Rm::Reg(register) => self.wrote(register),
             Rm::Mem(memory) => self.wrote_memory(memory),
-        }
-    }
-
-    // ------------------------------------------------------------------ what registers hold
-
-    /// From here on a place of an ARM register in the vCPU is read from a register that still has the same.
-    pub(crate) fn keep_places(&mut self) {
-        self.kept_places.turn_on();
-    }
-
-    /// Other ways lead here than straight on.
-    pub(crate) fn ways_meet(&mut self) {
-        self.kept_places.forget_all();
-        self.opens_to_ways();
-    }
-
-    /// Notes that ways may lead here, and with [`Asm::ways_turn`] to all of the row's code from here on.
-    fn opens_to_ways(&mut self) {
-        #[cfg(debug_assertions)]
-        if self.kept_places.is_on() {
-            let here = self.position();
-            match self.open_to_ways.last_mut() {
-                Some(last) if self.kept_places.is_shut() => *last = *last.start()..=here,
-                _ => self.open_to_ways.push(here..=here),
-            }
-        }
-    }
-
-    /// The same, and up to the next [`Asm::begin`] nobody may count on what a register held: a loop begins, or there is a way through
-    /// other code and back.
-    pub(crate) fn ways_turn(&mut self) {
-        self.ways_meet();
-        self.kept_places.shut();
-    }
-
-    /// The end of the first instruction since [`Asm::begin`] behind which the row can't be started again, as a register that it counts on has
-    /// something else.
-    pub(crate) fn needed_lost(&self) -> Option<u32> {
-        self.needed_lost
-    }
-
-    /// Whether no register is known to have what is in some place.
-    pub(crate) fn has_no_places(&self) -> bool {
-        self.kept_places.is_none()
-    }
-
-    /// Whoever comes next may come from the runtime, which has done the instruction since [`Asm::begin`] by hand, as its first access was not
-    /// for the CPU. `loaded`: the one general register that it loads or stores.
-    pub(crate) fn may_be_by_hand(&mut self, loaded: Option<u8>) {
-        let reached = if self.reached == u32::MAX {
-            self.started
-        } else {
-            self.reached
-        };
-        self.kept_places.done_by_hand(reached, loaded);
-    }
-
-    /// Notes an access that may be of the ARM system's memory.
-    fn reaches(&mut self, memory: Mem) {
-        if memory.base != RBP && memory.base != RSP {
-            self.reached = self.reached.min(self.position());
-        }
-    }
-
-    /// Where the oldest code ends whose registers were counted on since this was last asked.
-    pub(crate) fn counted_since(&mut self) -> Option<u32> {
-        self.kept_places.counted()
-    }
-
-    /// Where a value is read from: a register that has the same, if one is known, and `wanted` if that has it.
-    fn source(&mut self, from: impl Into<Rm>, wanted: Option<Gpr>) -> Rm {
-        match from.into() {
-            Rm::Mem(memory) => {
-                let kept = self.kept_places.find(memory, wanted, self.started);
-                kept.map_or(Rm::Mem(memory), Rm::Reg)
-            }
-            register => register,
         }
     }
 
@@ -949,7 +837,6 @@ impl Asm {
                 self.put(bytes);
             }
             Rm::Mem(memory) => {
-                self.reaches(memory);
                 self.put(bytes);
                 self.put(Self::operand(reg, memory, true));
             }
@@ -1010,34 +897,17 @@ impl Asm {
     /// Loads, or copies a register. A copy of 32 bits clears the upper half; one of 64 to itself is
     /// nothing.
     pub(crate) fn mov(&mut self, width: Width, to: Gpr, from: impl Into<Rm>) {
-        let from = self.source(from, Some(to));
+        let from = from.into();
         if width == Width::B64 && from == Rm::Reg(to) {
             return;
         }
         self.plain(width, &[0x8b], to.0, from);
         self.wrote(to);
-        if width == Width::B64 {
-            match from {
-                Rm::Reg(from) => self.kept_places.is_copy(to, from, self.position()),
-                Rm::Mem(place) => self.kept_places.is_same(to, place, self.position()),
-            }
-        }
-    }
-
-    /// Loads an ARM register that has its home there from now on. It is a load whatever else has the same: whoever comes in at its row has that
-    /// nowhere else.
-    pub(crate) fn load_home(&mut self, to: Gpr, from: Mem) {
-        self.plain(Width::B64, &[0x8b], to.0, from.into());
-        self.wrote(to);
-        self.kept_places.is_same(to, from, self.position());
     }
 
     pub(crate) fn store(&mut self, width: Width, to: Mem, from: Gpr) {
         self.sized(width, &[0x89], Ok(from), to.into(), false);
-        self.wrote_words(to, 1);
-        if width == Width::B64 {
-            self.kept_places.is_same(from, to, self.position());
-        }
+        self.wrote_memory(to);
     }
 
     /// Stores a constant; one of 64 bits has its sign extended from 32.
@@ -1091,8 +961,7 @@ impl Asm {
             byte_rm: from_width == Width::B8,
             ..Form::default()
         };
-        let from = self.source(from, None);
-        self.legacy(form, &[ESCAPE, opcode], to.0, from);
+        self.legacy(form, &[ESCAPE, opcode], to.0, from.into());
         self.wrote(to);
     }
 
@@ -1115,8 +984,7 @@ impl Asm {
             byte_rm: from_width == Width::B8,
             ..Form::default()
         };
-        let from = self.source(from, None);
-        self.legacy(form, opcode, to.0, from);
+        self.legacy(form, opcode, to.0, from.into());
         self.wrote(to);
     }
 
@@ -1154,8 +1022,7 @@ impl Asm {
     }
 
     pub(crate) fn cmov(&mut self, width: Width, on: Cc, to: Gpr, from: impl Into<Rm>) {
-        let from = self.source(from, None);
-        self.plain(width, &[ESCAPE, 0x40 | on as u8], to.0, from);
+        self.plain(width, &[ESCAPE, 0x40 | on as u8], to.0, from.into());
         self.wrote(to);
     }
 
@@ -1182,8 +1049,7 @@ impl Asm {
 
     /// `to = to op from`, or a comparison.
     pub(crate) fn alu(&mut self, width: Width, op: Alu, to: Gpr, from: impl Into<Rm>) {
-        let from = self.source(from, None);
-        self.sized(width, &[(op as u8) << 3 | 3], Ok(to), from, false);
+        self.sized(width, &[(op as u8) << 3 | 3], Ok(to), from.into(), false);
         self.lose_flags();
         if op != Alu::Cmp {
             self.wrote(to);
@@ -1201,11 +1067,7 @@ impl Asm {
 
     /// `to = to op value`; 64 bits take the value's sign extended.
     pub(crate) fn alu_imm(&mut self, width: Width, op: Alu, to: impl Into<Rm>, value: i32) {
-        let to = if op == Alu::Cmp {
-            self.source(to, None)
-        } else {
-            to.into()
-        };
+        let to = to.into();
         if width != Width::B8
             && let Ok(short) = i8::try_from(value)
         {
@@ -1223,22 +1085,19 @@ impl Asm {
 
     /// Flags of `a & b`.
     pub(crate) fn test(&mut self, width: Width, a: impl Into<Rm>, b: Gpr) {
-        let a = self.source(a, None);
-        self.sized(width, &[0x85], Ok(b), a, false);
+        self.sized(width, &[0x85], Ok(b), a.into(), false);
         self.lose_flags();
     }
 
     pub(crate) fn test_imm(&mut self, width: Width, a: impl Into<Rm>, value: i32) {
-        let a = self.source(a, None);
-        self.sized(width, &[0xf7], Err(0), a, false);
+        self.sized(width, &[0xf7], Err(0), a.into(), false);
         self.immediate(width, value);
         self.lose_flags();
     }
 
     /// CF = that bit.
     pub(crate) fn bit(&mut self, width: Width, a: impl Into<Rm>, number: u8) {
-        let a = self.source(a, None);
-        self.plain(width, &[ESCAPE, 0xba], 4, a);
+        self.plain(width, &[ESCAPE, 0xba], 4, a.into());
         self.byte(number);
         self.lose_flags();
     }
@@ -1271,16 +1130,14 @@ impl Asm {
     }
 
     pub(crate) fn imul(&mut self, width: Width, to: Gpr, by: impl Into<Rm>) {
-        let by = self.source(by, None);
-        self.plain(width, &[ESCAPE, 0xaf], to.0, by);
+        self.plain(width, &[ESCAPE, 0xaf], to.0, by.into());
         self.lose_flags();
         self.wrote(to);
     }
 
     /// `rdx:rax = rax * by`, or `rax` and `rdx` the quotient and the rest of `rdx:rax / by`.
     pub(crate) fn wide(&mut self, width: Width, op: Wide, by: impl Into<Rm>) {
-        let by = self.source(by, None);
-        self.plain(width, &[0xf7], op as u8, by);
+        self.plain(width, &[0xf7], op as u8, by.into());
         self.lose_flags();
         self.wrote(RAX);
         self.wrote(RDX);
@@ -1301,8 +1158,7 @@ impl Asm {
             w: width == Width::B64,
             ..Form::default()
         };
-        let from = self.source(from, None);
-        self.legacy(form, &[ESCAPE, op as u8], to.0, from);
+        self.legacy(form, &[ESCAPE, op as u8], to.0, from.into());
         self.lose_flags();
         self.wrote(to);
     }
@@ -1327,8 +1183,7 @@ impl Asm {
 
     /// Rotates right and leaves EFLAGS alone.
     pub(crate) fn rorx(&mut self, width: Width, to: Gpr, from: impl Into<Rm>, by: u8) {
-        let from = self.source(from, None);
-        self.vex_general(3, 3, 0xf0, width, to.0, 0, from, 1);
+        self.vex_general(3, 3, 0xf0, width, to.0, 0, from.into(), 1);
         self.byte(by);
         self.wrote(to);
     }
@@ -1348,15 +1203,13 @@ impl Asm {
             _ => 3,
         };
         debug_assert!(!matches!(op, Shift::Rol | Shift::Ror), "no such form");
-        let from = self.source(from, None);
-        self.vex_general(prefix, 2, 0xf7, width, to.0, by.0, from, 0);
+        self.vex_general(prefix, 2, 0xf7, width, to.0, by.0, from.into(), 0);
         self.wrote(to);
     }
 
     /// `to = !inverted & from`.
     pub(crate) fn andn(&mut self, width: Width, to: Gpr, inverted: Gpr, from: impl Into<Rm>) {
-        let from = self.source(from, None);
-        self.vex_general(0, 2, 0xf2, width, to.0, inverted.0, from, 0);
+        self.vex_general(0, 2, 0xf2, width, to.0, inverted.0, from.into(), 0);
         self.lose_flags();
         self.wrote(to);
     }
@@ -1380,7 +1233,6 @@ impl Asm {
     pub(crate) fn ax_to_flags(&mut self) {
         // An addition, which already overwrites EFLAGS, and `sahf`.
         self.bytes(&[0x04, 0x7f]);
-        self.loses(RAX);
         self.lose_flags();
         self.byte(0x9e);
     }
@@ -1431,7 +1283,6 @@ impl Asm {
     pub(crate) fn lock_cmpxchg(&mut self, width: Width, memory: Mem, new: Gpr) {
         self.sized(width, &[ESCAPE, 0xb1], Ok(new), memory.into(), true);
         self.asked &= !(1 << RAX.0);
-        self.loses(RAX);
         self.lose_flags();
         self.wrote_memory(memory);
     }
@@ -1480,7 +1331,6 @@ impl Asm {
             self.byte(0x41);
         }
         self.byte(0x58 | to.0 & 7);
-        self.loses(to);
     }
 
     pub(crate) fn push(&mut self, from: impl Into<Rm>) {
@@ -1497,17 +1347,14 @@ impl Asm {
 
     pub(crate) fn ret(&mut self) {
         self.byte(0xc3);
-        self.ways_meet();
     }
 
     pub(crate) fn jump_to(&mut self, target: impl Into<Rm>) {
         self.legacy(Form::default(), &[0xff], 4, target.into());
-        self.ways_meet();
     }
 
     pub(crate) fn call_to(&mut self, target: impl Into<Rm>) {
         self.legacy(Form::default(), &[0xff], 2, target.into());
-        self.ways_meet();
     }
 
     /// A jump over a few instructions, closed by [`Asm::land`].
@@ -1520,7 +1367,6 @@ impl Asm {
     pub(crate) fn skip(&mut self) -> Short {
         self.bytes(&[0xeb, 0]);
         self.loosen(Kind::Skip);
-        self.ways_meet();
         Short(self.code.len())
     }
 
@@ -1546,7 +1392,6 @@ impl Asm {
         let distance = self.code.len() - from;
         assert!(distance < 128, "a short jump over {distance} bytes");
         self.code[from - 1] = distance as u8;
-        self.ways_meet();
     }
 
     /// Has [`Asm::finish`] make jumps short that don't go far. Nothing has been emitted yet.
@@ -1567,7 +1412,6 @@ impl Asm {
     }
 
     pub(crate) fn jump(&mut self) -> Near {
-        self.ways_meet();
         self.near(&[0xe9, 0, 0, 0, 0], Kind::Jump)
     }
 
@@ -1598,7 +1442,6 @@ impl Asm {
     }
 
     pub(crate) fn call(&mut self) -> Near {
-        self.ways_meet();
         self.near(&[0xe8, 0, 0, 0, 0], Kind::Long)
     }
 
@@ -1622,7 +1465,6 @@ impl Asm {
     /// A jump whose displacement the cache writes.
     pub(crate) fn exit(&mut self) -> Near {
         self.align_displacement(1);
-        self.ways_meet();
         self.near(&[0xe9, 0, 0, 0, 0], Kind::Long)
     }
 
@@ -1645,16 +1487,6 @@ impl Asm {
 
     /// Lets a jump or a call go to `target`.
     pub(crate) fn aim(&mut self, jump: Near, target: u32) {
-        if target == self.position() {
-            self.ways_meet();
-        }
-        #[cfg(debug_assertions)]
-        assert!(
-            !self.kept_places.is_on()
-                || self.kept_places.is_shut()
-                || self.open_to_ways.iter().any(|ways| ways.contains(&target)),
-            "a jump to {target} in code that counts on what registers held on another way there"
-        );
         let distance = (i64::from(target) - jump.0 as i64) as i32;
         self.code[jump.0 - 4..jump.0].copy_from_slice(&distance.to_le_bytes());
     }
@@ -2026,10 +1858,7 @@ impl Asm {
     fn vector_operand(&mut self, reg: u8, rm: Vm, immediate: u8, short: bool) {
         match rm {
             Vm::Reg(register) => self.byte(0xc0 | (reg & 7) << 3 | register.0 & 7),
-            Vm::Mem(memory) => {
-                self.reaches(memory);
-                self.put(Self::operand(reg, memory, short));
-            }
+            Vm::Mem(memory) => self.put(Self::operand(reg, memory, short)),
             Vm::Constant(index) => {
                 self.byte((reg & 7) << 3 | 5);
                 self.to_constants.push((self.position(), index, immediate));

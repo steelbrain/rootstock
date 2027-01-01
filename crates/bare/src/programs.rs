@@ -4,6 +4,7 @@ mod allocator;
 mod code;
 mod devices;
 mod endings;
+mod evicted;
 mod exceptions;
 mod exclusives;
 mod floating;
@@ -86,6 +87,7 @@ pub(crate) fn run(number: usize, name: &str) {
         "messages" => messages::run(),
         "pieces" => pieces::run(),
         "gaps" => gaps::run(),
+        "evicted" => evicted::run(),
         "wide" => wide::run(),
         "handoff" => handoff::run(),
         "kicked" => kicked::run(),
@@ -133,6 +135,7 @@ pub(crate) fn other(number: usize, started: &Started) -> ! {
         "pointers" => pointers::other(),
         "keys" => keys::other(),
         "gaps" => gaps::other(number),
+        "evicted" => evicted::other(number),
         "wide" => wide::other(),
         "again-smp" => again::other(),
         name => {
