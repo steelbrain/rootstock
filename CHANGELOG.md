@@ -21,6 +21,8 @@ QEMU, must have the same one.
 
 ### Faster
 
+- Programs that write code as they run, as LuaJIT and the engines of Java and JavaScript do, take less time in Linux guests whose kernel has pages of 4 KiB, as most have. Each time such a program wrote code, all translated code that lay in the same
+  64 bytes or reached into them was thrown away, also where nothing had changed. LuaJIT makes its traces in 39 % less time, on a Ryzen 7 8745H. Kernels with pages of 16 KiB, macOS's among them, weren't affected.
 - Where the monitor's memory is full, as on a PC with 8 GB, the translated code of pages in use no longer goes for places of 64 bytes that belong to it and lie in the way of other code. In a start of macOS with
   4 GiB and 8 virtual processors 151 MiB of code that had gone came again in 20 minutes, where it was 944 MiB, one start each.
 - An ARM register that has no register of the host's to itself is kept in memory. Translated code that needs its value again takes it from the register it was just stored

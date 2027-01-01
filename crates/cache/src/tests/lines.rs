@@ -7,6 +7,7 @@ const FRAME: u64 = 3 * PAGE;
 /// Memory as it was when the units were made, but for some words of the frame.
 fn but_for(others: &[u64]) -> impl FnMut(u64, &mut [u32]) -> bool {
     move |from, to| {
+        assert_eq!(from % 4, 0, "no word is at {from:#x}");
         for (at, to) in (from / 4..).zip(to) {
             let word = at - FRAME / 4;
             let is_other = others.contains(&word);
@@ -64,6 +65,22 @@ fn only_a_unit_goes_that_was_made_from_other_words_in_a_line_that_was_named() {
     // Nobody can read what is there now.
     b.cache.drop_lines(&line_of(8), |_, _| false);
     assert_eq!(there(), [false; 4]);
+}
+
+/// A Linux whose pages have 4 KiB: four of them are in the piece of memory whose lines are gone through together.
+#[test]
+fn a_unit_of_a_small_page_stays_if_its_words_are_the_same() {
+    for start in [0, 1, 3].map(|n| FRAME + n * 0x1000) {
+        let b = bench();
+        let page = key(frame(start, 1024), A);
+        b.place(page, &piece(8, 0)).unwrap();
+        let first = (start - FRAME) / 4;
+        b.cache.drop_lines(&line_of(first + 8), but_for(&[first]));
+        assert!(b.find(&page, 8).is_some(), "{start:#x}");
+        b.cache
+            .drop_lines(&line_of(first + 8), but_for(&[first + 8]));
+        assert_eq!(b.find(&page, 8), None, "{start:#x}");
+    }
 }
 
 /// As one that goes on behind a branch forwards, or has the function that it calls in it.

@@ -101,9 +101,10 @@ impl Cache {
             }
             named.retain(|&slot| {
                 let (unit, since) = (inner.placed.of(slot), self.moments.now());
-                let is_same = unit.notes().source.is_still(&mut words, |start, words| {
-                    read(key.frame + u64::from(start) * 4, words)
-                });
+                let is_same = unit
+                    .notes()
+                    .source
+                    .is_still(&mut words, |start, words| read(key.at(start), words));
                 if is_same {
                     unit.is_right(since);
                 }
