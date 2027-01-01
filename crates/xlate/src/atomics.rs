@@ -269,7 +269,6 @@ impl Emitter<'_> {
         let wide = if w == Width::B64 { w } else { Width::B32 };
         let extends = w != wide;
         self.asm.zero_extend(w, RAX, at);
-        self.asm.ways_meet();
         let again = self.asm.position();
         match op {
             AtomicOp::Clr => {

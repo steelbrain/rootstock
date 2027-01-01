@@ -25,9 +25,6 @@ QEMU, must have the same one.
   64 bytes or reached into them was thrown away, also where nothing had changed. LuaJIT makes its traces in 39 % less time, on a Ryzen 7 8745H. Kernels with pages of 16 KiB, macOS's among them, weren't affected.
 - Where the monitor's memory is full, as on a PC with 8 GB, the translated code of pages in use no longer goes for places of 64 bytes that belong to it and lie in the way of other code. In a start of macOS with
   4 GiB and 8 virtual processors 151 MiB of code that had gone came again in 20 minutes, where it was 944 MiB, one start each.
-- An ARM register that has no register of the host's to itself is kept in memory. Translated code that needs its value again takes it from the register it was just stored
-  from, or loaded into, instead of loading it anew. Our program that handles text takes 5 % fewer cycles for it on a Zen 4, one that does Objective-C's calls 3 %, one that reads JSON
-  2 %, others up to 1 %. To translate code takes 6 % more instructions than before.
 - What is kept beside translated code takes less memory: 7 % less for the programs that we counted, which leaves room for as much more code where the monitor's memory is full.
   The first start after the update translates everything anew, as after each.
 

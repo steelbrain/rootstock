@@ -263,7 +263,6 @@ impl Emitter<'_> {
 
         // What was known on the way here need not hold the next time.
         (*self.zeros, *self.tested) = (Zeros::default(), Tested::default());
-        self.asm.ways_meet();
         let start = self.asm.position();
         good &= self.loads_without(search, round);
 

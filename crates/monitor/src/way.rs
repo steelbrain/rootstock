@@ -1592,10 +1592,6 @@ fn device(
             Slot::Sp | Slot::Zero => {}
         }
     }
-    // The code there counts on that, as in the runtime.
-    if let Some(&value) = vcpu.cpu.x.get(usize::from(site.plain.rt.0)) {
-        *f.general(0) = value;
-    }
     counts::enter();
     f.rip = site.behind;
     Some(resume(way, f, el))
