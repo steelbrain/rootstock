@@ -551,7 +551,8 @@ pub struct CodePage { pub words: usize, pub frame: u64 }                        
   with an underflow and an inexact result (UFC and IXC) and the mode for results (FTZ). Either takes IXC, as x86 notes that before it traps for an underflow. So MXCSR goes by FPCR and FPSR: the runtime makes it anew whenever it loads the registers, also behind its own write of FPSR, and
   a unit's `MSR FPSR` goes to the runtime if a mode is on. x86 rounds before it looks whether a result is denormal, in its mode too, so with FZ units test for the least normal number either way.
   **What this asks of a host**: CR4.OSXMMEXCPT set, or `SIGFPE` taken; nothing else, as the frame has `mxcsr`. Ring 0 code raises #XM as well as ring 3's.
-  **What it asks of a unit**: an instruction that may raise one is not in code that lies apart from its row, and comes before any change of an ARM register.
+  **What it asks of a unit**: an instruction that may raise one is not in code that lies apart from its row, and comes before any change of an ARM register. Nor is it behind the first
+  instruction that overwrites EFLAGS, if NZCV is there alone and somebody still needs it. Debug builds look at this in every instruction that they translate.
   `Runtime::float_traps` counts them, each a few hundred nanoseconds. One kind is common enough to be tested for instead: a number that no integer of the size is near enough to, which
   JavaScript engines convert, or round by FRINT32Z, to see if it is an integer. The translator does that off the main way. Not for vectors: a start of macOS has fewer
   than a hundred thousand of both, and the test costs half as much again as the conversion. What is invalid in FADD, FSUB, FMUL, FDIV, FABD, FNMUL, FRECPS and FRSQRTS,

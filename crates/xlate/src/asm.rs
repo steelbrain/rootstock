@@ -285,6 +285,36 @@ pub(crate) struct Vop {
     masked: Option<Off>,
 }
 
+/// What [`Asm::raises_too_late`] goes by, since [`Asm::begin`].
+#[cfg(debug_assertions)]
+#[derive(Debug, Default)]
+struct Raises {
+    /// Where the last instruction begins that may raise a floating-point exception.
+    last: Option<u32>,
+    /// None does now: [`Asm::raises_none`].
+    none: bool,
+    /// The end of the first instruction that changed the ARM state, but for FPSR: what an exception tells there is told once more.
+    changed: Option<u32>,
+}
+
+#[cfg(debug_assertions)]
+impl Vop {
+    /// Whether it may raise a floating-point exception that is ever unmasked: any but that for an inexact result.
+    fn may_raise(self) -> bool {
+        match (self.map, self.opcode) {
+            // Conversions to integers and comparisons, arithmetic, and conversions of numbers.
+            (1, 0x2c..=0x2f | 0x51 | 0x58..=0x5a | 0x5c..=0x5f | 0xc2) => true,
+            // With these other prefixes they are conversions of integers.
+            (1, 0x5b) => self.prefix != 0,
+            (1, 0x7a) => self.prefix == 1,
+            (1, 0xe6) => self.prefix != 2,
+            (2, 0x13 | 0x96..=0x9f | 0xa6..=0xaf | 0xb6..=0xbf) => true,
+            (3, 0x08..=0x0b | 0x1d) => true,
+            _ => false,
+        }
+    }
+}
+
 /// What happens to a lane whose bit in the mask is 0.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Off {
@@ -336,6 +366,8 @@ pub(crate) struct Asm {
     /// state.
     flags_lost: Option<u32>,
     changed: Option<u32>,
+    #[cfg(debug_assertions)]
+    raises: Raises,
     /// The vector registers whose upper half was written since [`Asm::begin`], and where the last
     /// instruction begins that reads one of those halves or the mask register.
     halves: u32,
@@ -519,6 +551,8 @@ impl Asm {
             scratch_writes: [0; 2],
             flags_lost: None,
             changed: None,
+            #[cfg(debug_assertions)]
+            raises: Raises::default(),
             halves: 0,
             unkept: None,
             halves_writes: 0,
@@ -542,6 +576,10 @@ impl Asm {
     pub(crate) fn begin(&mut self) -> Mark {
         self.flags_lost = None;
         self.changed = None;
+        #[cfg(debug_assertions)]
+        {
+            self.raises = Raises::default();
+        }
         (self.halves, self.unkept) = (0, None);
         (self.scratch, self.vector_free) = (SCRATCH, 0);
         self.started = self.position();
@@ -562,6 +600,10 @@ impl Asm {
         (self.asked, self.unasked) = (0, false);
         self.flags_lost = None;
         self.changed = None;
+        #[cfg(debug_assertions)]
+        {
+            self.raises = Raises::default();
+        }
         (self.halves, self.unkept) = (0, None);
     }
 
@@ -627,7 +669,38 @@ impl Asm {
         self.bytes(&[0xc5, 0xf8, 0x77]); // vzeroupper
     }
 
+    /// Whether an instruction may raise a floating-point exception behind the first that changed the ARM state, or behind `flags_lost`. The
+    /// runtime then does the whole ARM instruction, and has to find what that reads.
+    #[cfg(debug_assertions)]
+    pub(crate) fn raises_too_late(&self, flags_lost: Option<u32>) -> bool {
+        let is_behind =
+            |change: Option<u32>| change.is_some_and(|change| self.raises.last >= Some(change));
+        is_behind(self.raises.changed) || is_behind(flags_lost)
+    }
+
+    /// Says that what comes raises no floating-point exception, whatever it looks like, or, with false, that it may again.
+    pub(crate) fn raises_none(&mut self, none: bool) {
+        #[cfg(debug_assertions)]
+        {
+            self.raises.none = none;
+        }
+        #[cfg(not(debug_assertions))]
+        let _ = none;
+    }
+
+    #[cfg(debug_assertions)]
+    fn may_raise(&mut self, op: Vop) {
+        if op.may_raise() && !self.raises.none {
+            self.raises.last = Some(self.position());
+        }
+    }
+
     fn change(&mut self) {
+        #[cfg(debug_assertions)]
+        {
+            let here = self.position();
+            self.raises.changed.get_or_insert(here);
+        }
         if self.changed.is_none() {
             self.changed = Some(self.position());
         }
@@ -708,7 +781,13 @@ impl Asm {
             self.scratch_words |= bits << word;
         }
         if !memory.is_private() {
+            #[cfg(debug_assertions)]
+            let before = self.raises.changed;
             self.change();
+            #[cfg(debug_assertions)]
+            if memory == Mem::state(offset_of!(Cpu, fpsr)) {
+                self.raises.changed = before;
+            }
         }
     }
 
@@ -1760,6 +1839,8 @@ impl Asm {
 
     /// `reg` and `v` are vector or general registers, or an extension.
     fn vex(&mut self, op: Vop, reg: u8, v: u8, rm: Vm, immediate: u8) {
+        #[cfg(debug_assertions)]
+        self.may_raise(op);
         let high = match rm {
             Vm::Reg(register) => register.0,
             Vm::Mem(_) | Vm::Constant(_) => 0,
@@ -1834,6 +1915,8 @@ impl Asm {
 
     /// The form that reaches registers 16 to 31, and 512 bits.
     fn evex(&mut self, op: Vop, reg: u8, v: u8, rm: Vm, immediate: u8) {
+        #[cfg(debug_assertions)]
+        self.may_raise(op);
         assert!(op.evex.is_some(), "no form for 32 registers: {op:?}");
         let rm = self.vector_added(rm);
         let (x, b) = match rm {
