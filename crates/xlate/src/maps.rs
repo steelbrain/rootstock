@@ -20,7 +20,8 @@
 //! it uses least or in a home that is free, as long as that saves more than the moves cost. Each use and each
 //! move counts as often as it is likely to happen: a loop goes round [`TURNS`] times, and a branch goes
 //! either way as often. But one that leads to the end of an engine's fast code is taken one time in [`RARE`]: engines for
-//! JavaScript put such a check of a sum, an index or a kind behind every other instruction, and hardly any is ever met.
+//! JavaScript put such a check of a sum, an index or a kind behind every other instruction, and hardly any is ever met. So is one that leaves a
+//! loop and the unit: a compiler that makes traces of a program as it runs, as LuaJIT, has its guards so.
 
 use alloc::vec::Vec;
 use core::cmp::Reverse;
@@ -569,13 +570,18 @@ impl Part {
         (self.counts[register] >> 32) as u32
     }
 
-    /// These `carried` ones, or none of them if so many `homes` are enough for all vectors, too few for them, or leave out others that are
-    /// used too often for that. One of them outside makes a turn as long as all of them there, so it is all or none.
-    fn first_home(&self, carried: Set, homes: usize) -> Set {
+    /// These `carried` ones, or none of them if the registers in `plan` are all that the part uses, or if so many homes are too few for
+    /// them or leave out others that are used too often for that. One of them outside makes a turn as long as all of them there, so it is
+    /// all or none.
+    fn first_home(&self, carried: Set, plan: Set) -> Set {
+        let homes = plan.count_ones() as usize;
         let count = carried.count_ones() as usize;
         let used = self.used & VECTORS;
-        if carried == 0 || count > homes || used.count_ones() as usize <= homes {
+        if carried == 0 || count > homes || used & !plan == 0 {
             return 0;
+        }
+        if used.count_ones() as usize <= homes {
+            return carried;
         }
         let mut others = [0; 32];
         for at in members(used & !carried) {
@@ -827,7 +833,8 @@ pub(crate) fn choose(
         return maps;
     }
     let has_few = maps.homes[usize::from(PLAN)].plan & VECTORS;
-    let lacks = lacks_homes(region, has_few);
+    let used = vectors_of(region);
+    let lacks = lacks_homes(used, has_few);
     // SHA-512's rounds count on each instruction of a stretch.
     let cuts = lacks && steps.len() >= 2 * PIECE && region.rounds.is_none();
     let first = blocks(region, entry, cuts, &mut buffers.blocks);
@@ -842,7 +849,8 @@ pub(crate) fn choose(
         ..
     } = buffers;
     frequencies(blocks, order, first, parts);
-    scan(blocks, parts, steps, all_if(lacks) & VECTORS);
+    let is_at_home = used & !has_few == 0;
+    scan(blocks, parts, steps, all_if(!is_at_home) & VECTORS);
     flow(blocks, order, parts, back);
     count(blocks, parts, maps.homes[usize::from(PLAN)].plan);
     for at in 0..parts.len() {
@@ -859,7 +867,7 @@ pub(crate) fn choose(
         } else if part.is_loop() && part.end - part.start <= TIGHT {
             part.first_home(
                 blocks.all[part.head].wanted & part.writes & VECTORS,
-                has_few.count_ones() as usize,
+                has_few,
             )
         } else {
             0
@@ -1031,15 +1039,14 @@ fn fix(maps: &mut Maps, blocks: &Blocks, parts: &[Part]) {
     }
 }
 
-/// Whether there are more vector registers in the region than the plan has homes for.
-fn lacks_homes(region: &Region, homes: Set) -> bool {
-    let steps = &region.steps[..];
-    if homes == VECTORS {
-        return false;
-    }
-    let used = steps
-        .iter()
-        .fold(0u32, |all, step| all | step.uses.v | step.defs.v);
+/// The vector registers that the region uses.
+fn vectors_of(region: &Region) -> Set {
+    let used = |all, step: &Step| all | step.uses.v | step.defs.v;
+    Set::from(region.steps.iter().fold(0u32, used)) << 32
+}
+
+/// Whether there are more of them than the plan has homes for.
+const fn lacks_homes(used: Set, homes: Set) -> bool {
     used.count_ones() > homes.count_ones()
 }
 
@@ -1391,14 +1398,28 @@ fn frequencies(blocks: &mut Blocks, order: &[u16], first: usize, parts: &mut [Pa
             let more = ways[more.clone()].iter().map(|&to| fails(to));
             fails(two[0]) + fails(two[1]) + more.sum::<usize>() == 1
         };
+        // One leaves a loop and the unit, and the other stays in the loop: a compiler that makes traces as a program runs has such a guard
+        // behind nearly every load and sum.
+        let is_way_out = !is_check && cond && went == 0 && out == 1 && lives == 1 && {
+            let mut around = part;
+            while around != 0 && !parts[around].is_loop() {
+                around = parts[around].parent;
+            }
+            let stays = |to: u16| parts[around].has(all[usize::from(to)].start);
+            around != 0
+                && two
+                    .into_iter()
+                    .any(|to| usize::from(to) != none && stays(to))
+        };
         let [each, rare] = match out + lives {
-            _ if is_check => [often - often / RARE, often / RARE],
+            _ if is_check || is_way_out => [often - often / RARE, often / RARE],
             0 | 1 => [often; 2],
             2 => [often / 2; 2],
             all => [often / all; 2],
         };
-        parts[part].plan += out * each;
-        all[usize::from(number)].leaves = out * each;
+        let gone = out * if is_way_out { rare } else { each };
+        parts[part].plan += gone;
+        all[usize::from(number)].leaves = gone;
         // Behind a border everything is as the plan has it, whatever part comes.
         let moves = u32::from(!border);
         let mut take = |to: u16| {
@@ -1910,7 +1931,7 @@ mod tests {
         }
         // There are more homes than it uses.
         let homes = choose(Features::AVX512).homes[usize::from(PLAN)].plan & VECTORS;
-        assert!(!lacks_homes(&region, homes));
+        assert!(!lacks_homes(vectors_of(&region), homes));
     }
 
     /// Those that have a home in the part of the first step.
@@ -1935,6 +1956,29 @@ mod tests {
         let home = at_home(&maps);
         assert!(home >> 32 & 1 != 0);
         assert!(others.iter().any(|other| home >> (32 + other) & 1 == 0));
+    }
+
+    /// What a compiler makes that follows a program as it runs: behind each sum of integers a guard leaves the loop for code that is not in
+    /// the unit, and nearly none is ever taken.
+    #[test]
+    fn a_trace_with_guards_has_homes_for_all_that_goes_round() {
+        /// `b.vs .`, by more words than there are.
+        const AWAY: u32 = 0x5400_0006 | 1 << 15 << 5;
+        // adds w5, w5, #1 and a guard, five times; scvtf d14, w5; fmul d14, d14, d13; fadd d15, d14, d15; and cbnz.
+        let mut code = [0x3100_04a5, AWAY].repeat(5);
+        code.extend([0x1e62_00ae, 0x1e6d_09ce, 0x1e6f_29cf]);
+        code.extend([cbnz(-(code.len() as i32)), RET]);
+        for features in [Features::default(), Features::AVX512] {
+            let plan = Plan::new(features).map;
+            let maps = choose(&reach(&code), 0, &plan, 0, &mut Buffers::default());
+            let home = at_home(&maps);
+            for (used, what) in [(5, "counter"), (32 + 15, "sum"), (32 + 14, "product")] {
+                assert!(
+                    home >> used & 1 != 0,
+                    "the {what} is in memory: {features:?}"
+                );
+            }
+        }
     }
 
     /// So many rows of input by eight columns of weights: 2 sums for each row, 1 register of input, which is read by lanes, and 2 of weights.

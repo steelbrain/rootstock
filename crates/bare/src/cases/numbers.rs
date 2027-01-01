@@ -3,7 +3,9 @@
 //! such instruction and nothing else, with a number that is in reach and with others. Then the same for 4 at once, as programs for images
 //! do it, and to numbers of 16 bits; and the other way, from an integer without a sign; and how compilers count the ones of an integer.
 //! And the instructions that give NZCV another CPU's flags, or some of them from a register.
-//! At last a sum that goes round a loop which uses as many vector registers as a CPU without AVX-512 has: from memory it would be late.
+//! Then a sum that goes round a loop which uses as many vector registers as a CPU without AVX-512 has: from memory it would be late.
+//! At last what a compiler makes that follows a program as it runs: a loop with a guard behind each sum, and its numbers in the registers that
+//! the plan has no home for.
 use core::arch::asm;
 
 use crate::cases::{Samples, now};
@@ -25,7 +27,7 @@ macro_rules! part {
                     "subs {n}, {n}, #1", "b.ne 2b", ".arch_extension nosimd", ".arch_extension nofp",
                     number = in(reg) number.to_bits(), n = inout(reg) TIMES => _, out("x4") _, out("v0") _, out("v1") _, out("v2") _, out("v3") _,
                     out("v4") _, out("v5") _, out("v6") _, out("v7") _, out("v16") _, out("v17") _, out("v18") _, out("v19") _,
-                    out("v20") _, out("v21") _, out("v22") _, out("v23") _,
+                    out("v20") _, out("v21") _, out("v22") _, out("v23") _, out("v14") _, out("v15") _, out("x5") _,
                     options(nostack))
             }
         };
@@ -130,5 +132,20 @@ extern "C" fn main() {
         eor v1.16b, v20.16b, v21.16b
         eor v1.16b, v22.16b, v23.16b
         .endr"
+    );
+    // The guards are `b.vs` to code 64 KiB behind them, and never taken.
+    part!(
+        "a trace with five guards, its sum in D15",
+        3.5,
+        ".rept 5
+        adds w5, {n:w}, #1
+        .inst 0x54080006
+        .endr
+        scvtf d14, w5
+        fmul d14, d14, d1
+        fadd d14, d14, d2
+        fdiv d14, d1, d14
+        fmul d14, d14, d1
+        fadd d15, d14, d15"
     );
 }

@@ -41,6 +41,12 @@ Built, measured and left out:
   on a Core Ultra 9 where a half was just stored: `script`, which keeps a number and its kind side by side, would take 200 million cycles a round for 324. JavaScriptCore and SQLite have under 2 such loads in 1,000 ARM instructions, `script` has 10.
 - **BMI, LZCNT and POPCNT for the monitor's own code.** The translator executes 3.0 % fewer instructions in 1 to 2 % fewer cycles (Core Ultra 9), and page faults, `fork`, `exec` and `mmap` take as long as before (Zen 4, `dist`,
   26 December 2026). It would take a check before any Rust runs, as an old CPU would stop at such an instruction without a word.
+- **Other forms of the rule that a loop's ways out are seldom taken.** A conditional branch that leaves a loop and the unit counts as taken once in 16 (LuaJIT's guards are such), and that made its spectral-norm take 1,002 M cycles for 3,487
+  (`run-user`, Ryzen 7 8745H, `dist`, 1 January 2027, three to five turns each). Three other forms fell:
+  - *Every branch that leaves the loop, also for code in the unit.* LuaJIT's sparse matrix gains 15 % and not 9, its FFT 11 % and not 7. But such a way is often the loop's end and no guard: recursive calls execute 2.7 % more instructions, text 2.5 %
+    and coroutines 2.1 %, and on a Core i9-13900H the recursive calls take 6.6 % more cycles and the coroutines 3.1 %.
+  - *Without counting a write as two uses where the unit has a register without a home, if it has homes enough by number.* LuaJIT's LU decomposition takes 61 % more cycles and executes 26 % more instructions.
+  - *Homes for D13 to D15 in the plan itself*, for three others: it gains as much on spectral-norm and costs nbody 5 % ([below](#beside-another-translator)).
 - **Keeping a register that a loop writes first at hand at its head as soon as one way there has it there**, and not only if the way that is taken most does. It saves stores in SQLite's loops and adds loads and stores to awk's.
   Against the maps as they are, SQLite executes 0.8 % fewer x86 instructions in some 0.9 % fewer cycles, and awk 0.4 % more in 1.2 % more; Lua −1.1 %, Python +0.7, the C compiler −0.3 and `gzip` 0.1 % of the cycles
   (Core Ultra 9, 68 rounds, `dist`, 27 December 2026).
@@ -178,6 +184,10 @@ The last two lines are what ours would lose by a change of ours. These three thi
 - **Theirs takes the flags for undefined behind a call and a return.** ARM's architecture doesn't say so, and some code reads them there ([below](#flags)). With a setting it keeps them, as ours does, and then runs 2 to 13 % more in seven of the nine.
 - **X29 has no home**, neither in Linux's nor in macOS's plan. These small programs are LLVM's, with a frame pointer in each function. Real programs run more instructions if X2 gives its home to X29: `sort` 4.2 %, SQLite 2.0, Lua 1.7, awk 1.3, gzip 1.1, Python 0.2, and only the C compiler 0.4 % fewer. The units of an opening of
   Preview, made again with macOS's homes, have 0.3 % fewer at best, with X29 for X9.
+- **Which three vector registers have no home with AVX-512** matters for LuaJIT, which takes D15 first, then D14 and D13, the three that have none. With D10 to D12 without one instead, its spectral-norm took 1,037 M cycles for 3,486 on a Ryzen 7
+  8745H, but nbody 5 % more. Since a loop gives homes to what it uses also where checks lead out of it, that takes 1,002 and nbody no more, so they stayed (1 January 2027, `run-user`).
+- **Where a short loop lies** is worth 4 % on a Core i9-13900H: the same instructions of LuaJIT's LU decomposition took 2,717 M cycles, and 2,606 to 2,617 with 8, 24 or 40 bytes in front of the unit. Nothing looks after that,
+  nor after [`deep`](#where-code-lies-and-what-a-cpu-guesses).
 - **A lookup by a table of each thread's own**, which compares and jumps through memory, takes 4.6 % of the instructions from Lua, 3.6 from Python, 2.8 from SQLite, 2.7 from `sort`, 0.8 from the C compiler and nothing from gzip. The same with a table that has a place for every address took 1.2 % off the cycles of Python and 3.2 off
   Lua's, on a machine with other work. With several vCPUs or programs somebody has to empty it, which these trials didn't do.
 
@@ -256,7 +266,8 @@ them at the unit's end cost about 100 instructions for each ARM word, about 5 % 
 
 **Where the code lies is worth little.** Counting only runs with nobody on the core's other thread (2026-12-26): over 6 to 8 random placements of all units, the user cycles of `python` change by 1 %
 on a 13th-generation Core and by 1.6 % on Zen 4, and those of `lua` by 0.6 % on Zen 4. Of the small loops, `interp` changes by 1 % on the Core CPUs and by 13 % on Zen 4 (more of its indirect jumps are
-guessed wrong), and `deep` by up to 4 % on a Core Ultra 9 and 25 % on the 13th-generation Core. Differences of 10 to 30 % between equal code came from the core's second thread, so a comparison of
+guessed wrong), and `deep` by up to 4 % on a Core Ultra 9 and 25 % on the 13th-generation Core. On a Ryzen 7 8745H `deep` has 52 to 56 % of native
+as its units lie, and with 0 to 40 bytes in front of each of them 52, 68, 68 and 56 % (0, 8, 24 and 40; 7 turns, 1 January 2027); why is not known. Differences of 10 to 30 % between equal code came from the core's second thread, so a comparison of
 cycles leaves out runs in which that one took part.
 
 What counts is how much of it there is: 10 % more cache lines of hot code cost `python` and `tcc` about 1 % of their cycles on a Core Ultra 9.

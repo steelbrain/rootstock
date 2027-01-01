@@ -28,6 +28,8 @@ QEMU, must have the same one.
 
 - Programs that write code as they run, as LuaJIT and the engines of Java and JavaScript do, take less time in Linux guests whose kernel has pages of 4 KiB, as most have. Each time such a program wrote code, all translated code that lay in the same
   64 bytes or reached into them was thrown away, also where nothing had changed. LuaJIT makes its traces in 39 % less time, on a Ryzen 7 8745H. Kernels with pages of 16 KiB, macOS's among them, weren't affected.
+- Loops that LuaJIT compiles run faster where they calculate with floating-point numbers, most of all on Zen 4. In such a loop many checks lead out, and translated code took each for a way that is gone half of the time, so it
+  kept the loop's numbers in memory. On a Ryzen 7 8745H in a Linux guest the benchmark spectral-norm takes 218 ms where it took 426 (LuaJIT on the CPU itself: 158), and scimark's sparse matrix 1,633 ms where it took 1,742. On a Core i9-13900H spectral-norm gains less, 8 %.
 - Where the monitor's memory is full, as on a PC with 8 GB, the translated code of pages in use no longer goes for places of 64 bytes that belong to it and lie in the way of other code. In a start of macOS with
   4 GiB and 8 virtual processors 151 MiB of code that had gone came again in 20 minutes, where it was 944 MiB, one start each.
 - What is kept beside translated code takes less memory: 7 % less for the programs that we counted, which leaves room for as much more code where the monitor's memory is full.
