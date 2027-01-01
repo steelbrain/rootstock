@@ -175,6 +175,8 @@ extern "C" fn main() {
         TOOK.store(0, SeqCst);
         let since = now();
         for n in first..first + programs {
+            // They go by the tables of the program before until then.
+            wait(&ENDED, n * TURNS * CPUS);
             begin(if first == 0 {
                 new(fresh(128) + 77 * PAGE)
             } else {
