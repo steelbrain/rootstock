@@ -146,7 +146,6 @@ struct Before {
     relocs: usize,
     exits: usize,
     cold: usize,
-    switches: usize,
     rows: usize,
     /// To compare with what those two know.
     #[cfg(debug_assertions)]
@@ -232,55 +231,6 @@ pub(crate) enum Away {
     /// Into the middle of the same row at this position, with this NZCV in EFLAGS. See
     /// [`Emitter::land_with_flags`].
     Flags(u8, u32),
-}
-
-impl Away {
-    /// Whether the vCPU comes back into the row, or to what follows it, with something else in the scratch registers.
-    fn comes_back(&self) -> bool {
-        match self {
-            Away::Through(..)
-            | Away::Tables(_)
-            | Away::ByHand(Some(_))
-            | Away::Whole(..)
-            | Away::Unaligned { .. }
-            | Away::Again(..)
-            | Away::Flags(..) => true,
-            Away::Word(_)
-            | Away::Step(_)
-            | Away::Address(_)
-            | Away::Site
-            | Away::For(_)
-            | Away::Moved(..)
-            | Away::ByHand(None)
-            | Away::Operate => false,
-        }
-    }
-}
-
-/// Whether nobody ever does the instruction in place of its code and goes on behind that: it accesses nothing but the vCPU's own state.
-fn is_never_by_hand(inst: &Inst) -> bool {
-    matches!(
-        inst,
-        Inst::AddSubCarry { .. }
-            | Inst::AddSubExt { .. }
-            | Inst::AddSubImm { .. }
-            | Inst::AddSubReg { .. }
-            | Inst::Adr { .. }
-            | Inst::Adrp { .. }
-            | Inst::Bitfield { .. }
-            | Inst::CondCmpReg { .. }
-            | Inst::CondCmpImm { .. }
-            | Inst::CondSel { .. }
-            | Inst::Extr { .. }
-            | Inst::LogicImm { .. }
-            | Inst::LogicReg { .. }
-            | Inst::MovWide { .. }
-            | Inst::MulAdd { .. }
-            | Inst::ShiftReg { .. }
-            | Inst::BCond { .. }
-            | Inst::Cbz { .. }
-            | Inst::Tbz { .. }
-    )
 }
 
 /// What an [`Emitter`] works with, kept from one unit to the next so that it takes no memory for each.
@@ -456,7 +406,6 @@ impl<'a> Emitter<'a> {
         let code = take(&mut out.code);
         let mut asm = Asm::new(plan.vector_scratch(), code, &mut buffers.asm);
         asm.added = added;
-        asm.keep_places();
         Emitter {
             asm,
             plan,
@@ -584,7 +533,6 @@ impl<'a> Emitter<'a> {
                 *self.zeros.for_good() = Zeros::where_ways_meet(self.lows.get(self.at));
                 *self.tested.for_good() = Tested::default();
                 self.flags = Flags::SAVED;
-                self.asm.ways_meet();
                 if self.at == entry && !comes {
                     self.now = self.maps.plan();
                     self.doors.push((entry, self.asm.position()));
@@ -629,8 +577,7 @@ impl<'a> Emitter<'a> {
         let next = last.word + 1;
         let follows = self.steps.get(self.at).filter(|step| step.word == next);
         let Some(follows) = follows else {
-            // `last` is done, so these rows start nothing again, and nothing of what the last row held.
-            self.asm.ways_meet();
+            // `last` is done, so these rows start nothing again.
             self.save(last.word, 0);
             self.rearrange(self.maps.plan(), last.word, 0);
             self.open_users(false, last.word, 0);
@@ -639,7 +586,6 @@ impl<'a> Emitter<'a> {
             return false;
         };
         if follows.leader && follows.needs != 0 {
-            self.asm.ways_meet();
             self.save(last.word, 0);
         }
         if last.kind == Kind::Call {
@@ -705,9 +651,6 @@ impl<'a> Emitter<'a> {
     }
 
     fn instruction(&mut self, step: &Step, emit: Emit) {
-        if step.leader {
-            self.asm.ways_meet();
-        }
         self.places[self.at] = Some(self.asm.position());
         self.tally(step.word);
         self.count(step.word, [RAX, RCX]);
@@ -766,7 +709,6 @@ impl<'a> Emitter<'a> {
             // The jump back has two bytes more than the others.
             self.asm.head(u32::from(step.turns) * 6 + 2);
             // Whoever goes round comes in behind that.
-            self.asm.ways_meet();
             self.places[self.at] = Some(self.asm.position());
             self.headed = Some((before.asm, self.asm.position()));
         }
@@ -780,16 +722,6 @@ impl<'a> Emitter<'a> {
             result = self.emit_or_leave(&step.inst, emit, &before);
             debug_assert!(!self.wants_saved, "it has what it asked for: {step:?}");
         }
-        if result.is_ok()
-            && self.asm.needed_lost().is_some()
-            && (self.asm.unkept().is_some() || self.asm.changed().is_none())
-        {
-            // What it keeps in the upper half of a vector register is lost where it can't be started again. And one that changes nothing
-            // always can be. Nothing is known of the registers behind this.
-            self.rewind(&before);
-            before = self.start();
-            result = self.emit_or_leave(&step.inst, emit, &before);
-        }
         if result.is_err() {
             self.rewind(&before);
             self.start();
@@ -797,19 +729,6 @@ impl<'a> Emitter<'a> {
             self.stub(Stub::Undefined);
         }
         self.end(step.word);
-        if self.asm.has_no_places() {
-            return;
-        }
-        let done = &self.steps[self.at..][..usize::from(self.fused)];
-        if !done.iter().all(|step| is_never_by_hand(&step.inst)) {
-            let loaded = match step.inst {
-                Inst::Load { rt, .. } | Inst::Store { rt, .. } if done.len() == 1 => {
-                    (rt != Reg::ZR).then_some(rt.0)
-                }
-                _ => None,
-            };
-            self.asm.may_be_by_hand(loaded);
-        }
     }
 
     /// Emits the instruction. One of a wide machine whose code accesses what it hasn't asked about is done by hand
@@ -957,7 +876,7 @@ impl<'a> Emitter<'a> {
                     match at.checked_sub(32) {
                         None => {
                             let slot = Self::slot(Reg(at as u8));
-                            self.asm.load_home(Gpr(host), slot);
+                            self.asm.mov(Width::B64, Gpr(host), slot);
                         }
                         Some(at) => {
                             let slot = Self::vector_slot(V(at as u8));
@@ -1068,7 +987,6 @@ impl<'a> Emitter<'a> {
             relocs: self.out.relocs.len(),
             exits: self.out.exits.len(),
             cold: self.cold.len(),
-            switches: self.switches.len(),
             rows: self.out.side.len(),
             #[cfg(debug_assertions)]
             known: (*self.zeros, *self.tested),
@@ -1106,7 +1024,6 @@ impl<'a> Emitter<'a> {
         self.out.relocs.truncate(before.relocs);
         self.out.exits.truncate(before.exits);
         self.cold.truncate(before.cold);
-        self.switches.truncate(before.switches);
         self.out.side.truncate(before.rows);
         self.known_since = self.known_since.map(|since| since.min(before.rows));
         let end = self.asm.position();
@@ -1134,7 +1051,6 @@ impl<'a> Emitter<'a> {
         {
             // Nothing is there but the NOPs in front of a loop. They may go later, and no row may be empty then.
             self.asm.rewind(front);
-            self.asm.ways_meet();
             self.places[self.at] = Some(self.asm.position());
         }
         let start = self.asm.started();
@@ -1142,11 +1058,6 @@ impl<'a> Emitter<'a> {
         // With the flags in EFLAGS alone, overwriting them is a change like any other.
         let lost = lost.filter(|_| self.row_flags != FlagsAt::Saved);
         let changed = match (self.asm.changed(), lost) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        };
-        // And so is that of a register that the row counts on.
-        let changed = match (changed, self.asm.needed_lost()) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };
@@ -1167,7 +1078,6 @@ impl<'a> Emitter<'a> {
             }
             self.known_since = Some(self.out.side.len());
         }
-        self.tell_counted();
         if self.asm.position() != start {
             let named = self.row_named;
             let map = named.unwrap_or_else(|| self.maps.id(&self.row_map));
@@ -1200,22 +1110,7 @@ impl<'a> Emitter<'a> {
         self.push_mapped(host, word, flags, self.now, commit);
     }
 
-    /// Whoever comes in from elsewhere doesn't have what a register held, so nobody does behind the code that this began with, down to where it
-    /// was counted on last.
-    fn tell_counted(&mut self) {
-        let Some(since) = self.asm.counted_since() else {
-            return;
-        };
-        if self.asm.started() >= since {
-            self.row_enters = false;
-        }
-        let rows = self.out.side.iter_mut().rev();
-        rows.take_while(|row| row.host >= since)
-            .for_each(|row| row.enter = false);
-    }
-
     fn push_mapped(&mut self, host: u32, word: u32, flags: FlagsAt, map: Held, commit: u16) {
-        self.tell_counted();
         let map = self.maps.id(&map);
         self.out.side.push(Row {
             host,
@@ -1364,7 +1259,6 @@ impl<'a> Emitter<'a> {
             let start = self.asm.position();
             let (mut word, commit) = (cold.word, if cold.changed { 0 } else { NEVER });
             (self.now, self.flags, self.open) = (cold.map, cold.flags, cold.open);
-            self.asm.ways_meet();
             if let Some((nzcv, next)) = cold.brings {
                 let flags = Mem::state(offset_of!(Cpu, flags));
                 self.asm.store_imm(Width::B32, flags, saved(nzcv) as i32);
@@ -1725,8 +1619,6 @@ impl<'a> Emitter<'a> {
         let word = self.word();
         self.end(word);
         self.displaced = Some(core::mem::replace(&mut self.now, map));
-        // What they still have is of no use, as they are about to get something else.
-        self.asm.ways_meet();
         self.begin();
         self.asm.free(registers);
         self.asm.free_vectors(homes);
@@ -1749,7 +1641,7 @@ impl<'a> Emitter<'a> {
             match (self.maps.host(&before, at), at.checked_sub(32)) {
                 (Some(host), None) => {
                     let slot = Self::slot(Reg(at as u8));
-                    self.asm.load_home(Gpr(host), slot);
+                    self.asm.mov(Width::B64, Gpr(host), slot);
                 }
                 (Some(host), Some(v)) => {
                     let slot = Self::vector_slot(V(v as u8));
@@ -2187,9 +2079,6 @@ impl<'a> Emitter<'a> {
     fn lead_out(&mut self, from: Near, to: Away, changed: bool) {
         if let Away::Through(..) | Away::Again(..) | Away::Tables(_) | Away::ByHand(Some(_)) = to {
             self.vector_halves_may_be_written();
-        }
-        if to.comes_back() {
-            self.asm.ways_turn();
         }
         let at = self.at + usize::from(self.done);
         self.cold.push(Cold {

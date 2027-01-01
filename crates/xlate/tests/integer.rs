@@ -766,7 +766,7 @@ fn a_constant_that_an_earlier_instruction_began_is_not_entered_at_its_second_par
     ];
     let unit = unit(&words);
     let may_enter = |word| unit.side.iter().any(|row| row.word == word && row.enter);
-    assert!(may_enter(0) && may_enter(4));
+    assert!(may_enter(0) && may_enter(3));
     assert!(!may_enter(2));
 }
 

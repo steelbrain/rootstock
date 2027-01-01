@@ -124,7 +124,6 @@ impl Emitter<'_> {
             self.two_rounds(&mut state, sums);
         }
 
-        self.asm.ways_meet();
         let start = self.asm.position();
         for four in 0..4 {
             let word = |n: usize| words[(four + n) % 4];
@@ -218,7 +217,6 @@ impl Emitter<'_> {
         self.asm.mov(Width::B64, DIFFER, b);
         self.asm.alu(Width::B64, Alu::Xor, DIFFER, c);
 
-        self.asm.ways_meet();
         let start = self.asm.position();
         for pair in 0..8 {
             for round in [2 * pair, 2 * pair + 1] {

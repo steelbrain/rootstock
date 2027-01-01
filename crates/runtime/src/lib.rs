@@ -1220,7 +1220,7 @@ impl<'a> Runtime<'a> {
                         }
                         AfterFault::ByHand => by_hand(vcpu, host, translator, 0, word)
                             .or_else(|| self.met(tag, origin))
-                            .or_else(|| self.past(vcpu, &mut at, word)),
+                            .or_else(|| self.past(vcpu, &mut at)),
                     };
                     self.exits.keep(at);
                     way
@@ -1353,18 +1353,14 @@ impl<'a> Runtime<'a> {
         true
     }
 
-    /// Goes on in the unit behind the instruction `word` at `at`, which was done here and not by its code.
-    fn past(&mut self, vcpu: &mut Vcpu, at: &mut Exit, word: u32) -> Option<Way> {
+    /// Goes on in the unit behind the instruction at `at`, which was done here and not by its code.
+    fn past(&mut self, vcpu: &mut Vcpu, at: &mut Exit) -> Option<Way> {
         let origin = &at.origin;
         let behind = at.behind.get_or_insert_with(|| self.behind(origin));
         if let Behind::Row(row) = behind
             && registers::load_flags(&mut self.frame, &vcpu.cpu, row.flags)
         {
             row.moves.load(&mut self.frame, &mut vcpu.cpu);
-            // The code there counts on that behind a load or a store of one general register.
-            if let Some(&value) = vcpu.cpu.x.get(word as usize & 31) {
-                self.frame.gpr[0] = value;
-            }
             self.frame.rip = row.start;
             return None;
         }

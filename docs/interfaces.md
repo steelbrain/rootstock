@@ -59,7 +59,7 @@ else has changed (section 7).
 |---|---|
 | `rsp` | The return stack: pairs of (ARM return address, host return address). Never an ARM value. One stack for EL0 and another for EL1 (rule 5). All interrupt vectors switch stacks, so it needs no room below it |
 | `rbp` | `&Cpu + 128` |
-| `rax`, `rcx`, `rdx` | Scratch inside one ARM instruction. Behind it one may still have what is in an ARM register's place in the vCPU, and then be read instead ([section 5](#5-translated-units-unit), "is read instead of the place") |
+| `rax`, `rcx`, `rdx` | Scratch inside one ARM instruction |
 | 8 of the other 11 | ARM registers, as the `Plan` says, wherever code goes from one unit to another |
 | the last 3 | Nothing there. Inside a unit, the ARM registers that it uses most among the rest: the unit's **own** ones. On a wide machine (section 8) `r10` is none of them: it holds what is added to an ARM address |
 | `xmm0`, `xmm14`, `xmm15`, and `k1` with AVX-512 | Scratch inside one ARM instruction. Upper halves of `ymm` too, and with AVX-512 all of `zmm`. Their 128 bits may pass something from one instruction to the next in a straight run, so whoever goes on in a unit gives all of `Frame.v` back |
@@ -329,16 +329,6 @@ pub fn locate(side: &[Row], host: u32) -> Option<&Row>;
 in between a debugger may have written registers, or a signal's handler have been left. False is always right, and is what a row says unless its emitter knows better. It is false where a later row of the unit counts on something that
 an earlier instruction left: a vector register's lanes known to be no NaN, a scratch register that still holds a value, flags that are in EFLAGS as well as in memory, the sum that a switch's index comes from, an ISB
 that has done the next one's work. It is false also for whatever is no start of an ARM instruction on the unit's main way, and while the pages of programs are open to EL1.
-
-**A register of the host that has what is in an ARM register's place is read instead of the place.** An ARM register without a home is loaded from its place in the vCPU for each instruction that reads it, and stored there by each that writes it. The scratch
-register that it went through often has the same still, and a load right behind the store waits for it. So the emitter notes which general registers have which of the places X0 to SP (`xlate`'s `asm/kept.rs`), and reads the register. Nothing else changes: each write
-still goes to the place, and no access to the guest's memory is ever left out or moved.
-- *It holds for the vCPU's places alone.* No address of the guest's leads there, no other vCPU writes them, and the runtime does so only while the vCPU is outside the unit. So no store of the guest's, barrier, exclusive or page that is watched has a part in it.
-- *It is known* behind a load or a store of all 64 bits, and of copies. It is forgotten when the register or any byte of the place is written, where several ways meet, behind a call and a stub, and in code off the main way.
-- *Nobody comes in there*: a row says no `enter` if the code behind it counts on a register from before it. An interrupt or a fault that goes back to the very row that it was at brings all registers as they were.
-- *A row can be started again* only as long as the registers that it counts on from before its start have what they had: its `commit` is where the first of them is overwritten, at the latest. A row that changes nothing reads the places instead.
-- *Who does an access by hand and goes on in the unit behind it* (the runtime, and the monitor for a device) puts what is in the place of the word's `Rt` into `rax`, if that is one of X0 to X30, and leaves the other registers as they were at the instruction's first access. The code behind counts on
-  that, on `rax` behind a load or a store of one general register, and on nothing that the instruction has put into a register from its first access on.
 
 **`Unit.low` says what a vCPU must have to go on at some of these rows**: zeros in the upper bits of a vector register, from 32 or 64 on. ARM clears them with each scalar result, and x86 takes them from the first source. So a sum that goes round in a loop
 needs an instruction that clears them in the very chain that the loop waits for, unless they are known to be zero where the loop begins, which they are if every way there leaves them so. The unit's own code sees to that: nothing is known
