@@ -18,6 +18,9 @@ QEMU, must have the same one.
 - In `run-vm` a virtual processor that reads the translation file no longer waits while another thread of the process maps or unmaps memory, on Linux 6.5 and later. It asked the kernel with
   `mincore` what of the file is in memory, which stands in line for that. In QEMU, whose accelerator asked in the same way on file systems such as bcachefs, all of them stood for up to
   0.38 s at a time after a suspended macOS went on. The accelerator needs the same change of its own.
+- Since 0.1.0-beta.7 a program could take the wrong side of a condition such as `a < b && !(c < d)`. It had to have set its thread to take the smallest numbers, denormal ones, for zero, as
+  code for sound often does and programs that GCC links with `-ffast-math`; the same place had to have met NaNs or such numbers about a hundred times; and then it compared a NaN with such a number there. We
+  know of no program that met this.
 
 ### Faster
 

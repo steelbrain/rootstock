@@ -101,6 +101,11 @@ const ZEROS: Slips = Slips {
             "power_top(size, exponent) - u32::from(near)",
             "power_top(size, exponent)",
         ),
+        (
+            "a comparison under a condition loses the flags before it has looked at all",
+            "self.flushes() && self.meets_nans();",
+            "false && self.meets_nans();",
+        ),
     ],
 };
 

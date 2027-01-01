@@ -836,6 +836,88 @@ fn a_number_next_to_the_limit_is_rounded_to_it_whatever_was_learnt() {
     assert_eq!(tried, 2 * 8 * 24);
 }
 
+/// A comparison on a condition that the runtime does, as one number is denormal, when the code has compared already: that has the condition
+/// still to see. The random programs met it once in millions.
+#[test]
+fn a_comparison_that_has_learnt_of_nans_keeps_the_flags_it_goes_by_until_all_is_looked_at() {
+    const FZ: u32 = 1 << 24;
+    let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut kinds = vec![Features::default(), run_user::features()];
+    if is_x86_feature_detected!("avx512vl") {
+        kinds.push(Features::AVX512);
+    }
+    let of = |size: Size| -> [u64; 4] {
+        match size {
+            // One, a denormal number, a quiet NaN and a signaling one.
+            Size::S => [0x3f80_0000, 1, 0x7fc0_0000, 0x7f80_0001],
+            _ => [0x3ff0 << 48, 1, 0x7ff8 << 48, 0x7ff0 << 48 | 1],
+        }
+    };
+    let (mut tried, mut wrong) = (0, String::new());
+    for features in kinds {
+        let plan = Plan::new(features);
+        let pupil = Pupil {
+            translator: Translator::new(plan.clone()),
+            is_told: Cell::new(true),
+        };
+        let mut tester = Tester::new(pupil, plan).unwrap();
+        for (size, double) in [(Size::S, 0), (Size::D, 1 << 22)] {
+            // FCMP D4, D5, or ADCS XZR, X0, X1, and then FCCMPE or FCCMP D6, D7, #4, by any condition.
+            for (first, form) in [0x1e65_2080, 0xba01_001f]
+                .into_iter()
+                .flat_map(|first| [0x1e20_0410, 0x1e20_0400].map(|form| (first, form)))
+            {
+                for cond in 0..15 {
+                    let word = form | double | 7 << 16 | cond << 12 | 6 << 5 | 4;
+                    for (at, [n, m]) in (0..4).flat_map(|at| {
+                        let pairs = (0..16).map(|n| [of(size)[n / 4], of(size)[n % 4]]);
+                        pairs.map(move |pair| (at, pair))
+                    }) {
+                        // Not every place is told. What reads the flags wants them in EFLAGS or in memory.
+                        let mut words = vec![NOP; at];
+                        words.extend([first, word, 0xba1f_037b]);
+                        let mut v = [0; 32];
+                        (v[4], v[5], v[6], v[7]) = (1_u128 << 62, 1_u128 << 62, n.into(), m.into());
+                        let its = Loop {
+                            words,
+                            before: State {
+                                x: [0; 31],
+                                sp: 0,
+                                pc: CODE_AT,
+                                nzcv: 0,
+                                v,
+                                fpcr: FZ,
+                                fpsr: 0,
+                            },
+                            memory: Box::new([0; WINDOW_BYTES]),
+                        };
+                        // And an interrupt at each of the host's instructions, in code of its own behind it and in the same.
+                        let by = [
+                            None,
+                            Some(Disturbance::Interrupts(1)),
+                            Some(Disturbance::Interrupts(2)),
+                        ];
+                        let most = if at == 0 { by.len() } else { 1 };
+                        for by in &by[..most] {
+                            tried += 1;
+                            if let Some(why) = its.run(&mut tester, *by)
+                                && wrong.is_empty()
+                            {
+                                wrong = format!(
+                                    "{features:?}, {by:?}: {why}\n{}{n:x} {m:x}",
+                                    its.tell()
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong}");
+    assert!(tried >= 2 * 2 * 4 * 15 * 64);
+}
+
 #[test]
 fn loops_over_numbers_that_ask_for_help_give_what_arm_arithmetic_gives() {
     let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);

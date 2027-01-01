@@ -1005,8 +1005,10 @@ impl Emitter<'_> {
     }
 
     fn compare_float_if(&mut self, cond: Cond, nzcv: u8, signal: bool, size: Size, vn: V, vm: V) {
-        // If the comparison traps, the runtime reads the flags where the row says they were at its start.
-        if self.inverts_carry(cond) && !self.have_saved() {
+        // If the comparison traps, the runtime reads the flags where the row says they were at its start. EFLAGS no longer has them where
+        // `signal_flags` looks for a denormal number beside a NaN that it has met.
+        let compares_twice = signal && size != Size::H && self.flushes() && self.meets_nans();
+        if (self.inverts_carry(cond) || compares_twice) && !self.have_saved() {
             return;
         }
         if self.compare_float_and_go(cond, nzcv, signal, size, [vn, vm]) {
