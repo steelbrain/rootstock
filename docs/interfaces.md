@@ -254,7 +254,7 @@ pub trait Peek {                                                      // guest m
 pub fn translate(r: &Request, peek: &mut dyn Peek, out: &mut Unit);   // an unknown word becomes Stub::Undefined
 
 /// What a translation depends on beyond the bytes. A new dependency is a new bit here, never an assumption.
-#[repr(transparent)] pub struct Ctx(pub u32);  // el1, fp_trapped, tbi (TCR_EL1.TBI0: data addresses of the low half have a tag), single_step, three of FPCR, wxn (SCTLR_EL1.WXN: which code may run), page size, the guest's feature set number
+#[repr(transparent)] pub struct Ctx(pub u32);  // el1, fp_trapped, tbi (TCR_EL1.TBI0: data addresses of the low half have a tag), single_step, points (some breakpoint or watchpoint in registers is on for EL0), three of FPCR, wxn (SCTLR_EL1.WXN: which code may run), page size, the guest's feature set number
 
 pub struct Unit {
     pub code: Vec<u8>,
@@ -420,9 +420,10 @@ pub trait Host: Memory {
     fn peek(&mut self, vcpu: &Vcpu, va: u64, to: &mut [u8]) -> bool;                    // RAM as the context may read it, for `Peek`; never a device, never a fault
     fn is_shared(&mut self, vcpu: &Vcpu, va: u64) -> bool;                              // whether all programs have the code there: its mapping is global
     fn target(&self, vcpu: &Vcpu, pc: u64) -> u64;                                      // the PC after a jump to `pc`: without a tag
-    fn exception(&mut self, vcpu: &mut Vcpu, e: Exception) -> Next;                     // svc, hvc, brk, undefined, eret, no code at pc, unaligned access, the end of a step
+    fn exception(&mut self, vcpu: &mut Vcpu, e: Exception) -> Next;                     // svc, hvc, brk, undefined, eret, no code at pc, unaligned access, the end of a step, a breakpoint
     fn to_step(&mut self, vcpu: &mut Vcpu) -> Option<bool>;                             // PSTATE.SS of a vCPU whose context has `single_step`. None: steps are off where it is now, and the bit is gone
     fn has_stepped(&mut self, vcpu: &mut Vcpu);                                         // clears it
+    fn breakpoints(&mut self, vcpu: &Vcpu) -> [Option<u64>; 2];                         // of a vCPU whose context has `points`, each time that it comes from the host. The host sees to its watchpoints as well
     fn data_fault(&mut self, vcpu: &mut Vcpu, word: u32, va: u64, write: bool) -> AfterFault;   // of the instruction `word`, at `pc`
     fn sys_read(&mut self, vcpu: &mut Vcpu, r: SysReg) -> Option<u64>;                  // None: undefined
     fn sys_write(&mut self, vcpu: &mut Vcpu, r: SysReg, v: u64) -> Option<Next>;
@@ -948,6 +949,15 @@ and `STTR`**: ring 0 would reach it, and so a kernel copy from user memory could
 - The vCPU comes back to the runtime behind each. So no exit of such a unit is linked, no lookup table leads to one, and the host does nothing by itself behind what leaves it (`Frame::ALONE`). None is kept in the file or made better.
 - Others pay nothing for it: that MDSCR_EL1.SS is set stands in the word that has PSTATE, which `ERET` looks at for IL anyway. An exception leads to EL1 with PSTATE.D set, where steps are off, and leaves the bit in the
   context until `to_step` takes it away: only the runtime runs a vCPU whose context has it.
+
+**Breakpoints and watchpoints in registers are for EL0 alone**, and a vCPU at EL0 has `points` in its context while some are on. Units of that context are made for it, so all others stay as they are. Its way out of
+them is as in a step: by the runtime (`Frame::ALONE`), and nothing of them is kept in the file or made better.
+- Registers are a vCPU's own, and units are everybody's. So units of that context end in front of each address where **any** vCPU has a breakpoint (`Cache::break_at`), and whoever adds one drops those that go on past it, and
+  has the ones refused that are being made. A unit may begin there, but no link and no table leads to it. So each vCPU comes to its own runtime there, and stops if the breakpoint is its own.
+- A debugger writes these registers at each change of thread. The cache hears only of an address that the vCPU's last ones didn't have.
+- A page with a watched address is in none of the vCPU's own x86 tables (`Shadow::keep_apart`), for EL1 neither. So each access to it faults and is done by hand, and there EL0's is compared with the addresses, before anything is read
+  or written. Other vCPUs have the page as always. It is said again each time that the vCPU comes to EL0, as the tables may be others by then.
+- `ERET` pays nothing: the bit in PSTATE's word that says that there are steps says it for these too. An `ERET` that finds it goes by the runtime.
 
 **PAN is SMAP**, and no part of `Ctx`: plain loads and stores are the same code either way.
 - `Private.pan` is the truth and AC follows it, but for the stretches below. Every entry into EL1 code sets AC if the field is 0. It also does if the vCPU goes on **where it was**, in the same unit
