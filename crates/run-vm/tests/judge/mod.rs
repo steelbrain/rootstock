@@ -8,6 +8,8 @@ use abi::Span;
 use bare::{LOAD, Program, RAM, RAM_LEN, differences};
 use run_vm::{End, Machine, Outcome};
 use std::fmt::Write;
+use std::fs::OpenOptions;
+use std::io::Write as _;
 use std::iter::repeat;
 
 /// What is in the lines in which the monitor differs on purpose (docs/plan.md, section 6): the stack
@@ -136,6 +138,34 @@ fn without_ends(text: &str) -> String {
         .collect()
 }
 
+/// Adds a line to the file that `ROOTSTOCK_BLIND` names if the monitor looked: which test it was, and how often it forgot which `ic`s there
+/// were. `cargo xtask vm --checks` adds them up, as nobody reads what a test that passes has said.
+pub(crate) fn note_forgotten(log: &str) {
+    let Some(file) = std::env::var_os("ROOTSTOCK_BLIND").filter(|file| !file.is_empty()) else {
+        return;
+    };
+    if let Some(times) = forgotten(log) {
+        let thread = std::thread::current();
+        let line = format!("{times} {}\n", thread.name().unwrap_or("?"));
+        let file = OpenOptions::new().create(true).append(true).open(file);
+        // At once, as other tests write there too.
+        file.unwrap().write_all(line.as_bytes()).unwrap();
+    }
+}
+
+/// How often the monitor forgot all `ic`s, by what it said last. `None` from one that doesn't look.
+fn forgotten(log: &str) -> Option<u64> {
+    let last = log.lines().rfind(|line| line.contains("checks: BLIND: "));
+    let times = last.map(|line| {
+        let words = line.split_whitespace().zip(line.split_whitespace().skip(1));
+        let counts = words.filter(|&(_, next)| next == "times");
+        counts
+            .filter_map(|(count, _)| count.parse::<u64>().ok())
+            .sum()
+    });
+    times.or_else(|| log.contains("checks: ").then_some(0))
+}
+
 /// Where a program's run is not what the chip's was, as text. `is_wide`: its kernel has 48 bits of address.
 pub(crate) fn judge(program: &Program, outcome: &Outcome, is_wide: bool) -> Option<String> {
     let mut text = String::new();
@@ -149,6 +179,7 @@ pub(crate) fn judge(program: &Program, outcome: &Outcome, is_wide: bool) -> Opti
         writeln!(text, "{difference}").unwrap();
     }
     // From a monitor that looks: `cargo xtask vm --checks`.
+    note_forgotten(&outcome.log);
     for line in outcome.log.lines().filter(|line| line.contains("checks: ")) {
         println!("{line}");
         if line.contains("WRONG") {

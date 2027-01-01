@@ -44,7 +44,7 @@ use crate::said::{self, Place, Said};
 use crate::start::boot;
 use crate::vcpus::{self, El};
 use crate::x86::rdtsc;
-use crate::{code, guest, store};
+use crate::{code, guest, heap, layout};
 use again::Came;
 
 pub(crate) mod again;
@@ -231,6 +231,8 @@ impl Checks {
             log!(
                 "checks: cpu {cpu} compared {pages} pages, {borrowed} of them of a region that only others have mapped, {pairs} returns, {spaces} spaces and {units} units, and made {again} parts of units again, {elsewhere} lay elsewhere; {said} may differ by what memory says now, {unknown} might by what an earlier start knew and {forgotten} could by what this one has forgotten: {wrong} wrong; {without} times a vCPU had no memory to make a unit again; of {entries} entries {left_out} unchecked, as the check before had taken long"
             );
+            let forgot = SAID.lock().forgot();
+            tell_of_forgotten(forgot);
             for (why, times) in SAID.lock().open().filter(|&(_, times)| times != 0) {
                 log!(
                     "checks: all vCPUs: {times} times other words or an entry elsewhere, but {why}"
@@ -456,12 +458,12 @@ impl Checks {
     /// EL0's `ic ivau` for the line of a physical address, which is worked off by the time that its `dsb` ends.
     pub(crate) fn names(&mut self, pa: u64) {
         /// More than any program names between two `dsb`s, but for one that tries.
-        const MOST: usize = 1 << 10;
+        const MOST: usize = 1 << 14;
         let began = cache().now();
         if self.named.len() < MOST && self.named.try_reserve(1).is_ok() {
             self.named.push((Place::line(pa), began));
         } else {
-            SAID.lock().dropped(Place::All, began, began, false);
+            remember(Place::All, began, began, false);
         }
     }
 
@@ -473,14 +475,42 @@ impl Checks {
     }
 }
 
+/// Whether what was said may be remembered. Not [`crate::store::has_room_to_spare`]: a busy guest leaves less than that for minutes, in which no unit
+/// that stays wrongly would be found. What is remembered takes some 6 MiB at most.
+fn has_room() -> bool {
+    const LEFT: u64 = 3 << 20;
+    heap::left() * layout::PAGE > LEFT
+}
+
 /// An `ic` is worked off that began behind the moment `began`.
 pub(crate) fn dropped(place: Place, began: Moment) {
-    let (ended, room) = (cache().now(), store::has_room_to_spare());
-    SAID.lock().dropped(place, began, ended, room);
+    let (ended, room) = (cache().now(), has_room());
+    remember(place, began, ended, room);
+}
+
+/// Says it at the first one forgotten too, as a machine may end before a vCPU says how much it has compared.
+fn remember(place: Place, began: Moment, ended: Moment, room: bool) {
+    let (before, forgot) = {
+        let mut said = SAID.lock();
+        let before = said.forgot();
+        said.dropped(place, began, ended, room);
+        (before, said.forgot())
+    };
+    if before == [0; 2] {
+        tell_of_forgotten(forgot);
+    }
+}
+
+/// `cargo xtask vm --checks` looks for this line.
+fn tell_of_forgotten([full, without]: [u64; 2]) {
+    if full + without != 0 {
+        log!(
+            "checks: BLIND: all ics forgotten {full} times as there were too many and {without} times for want of memory: a unit that should have gone by one of them is not found"
+        );
+    }
 }
 
 /// The marks that a `tlbi` is for are taken: `number` is the [cache's](cache::Cache::tlbi), and `cpu` the only vCPU that it is for.
 pub(crate) fn unmapped(number: u64, op: Op, cpu: Option<usize>) {
-    let room = store::has_room_to_spare();
-    SAID.lock().unmapped(number, op, cpu, room);
+    SAID.lock().unmapped(number, op, cpu, has_room());
 }

@@ -40,7 +40,8 @@ const NOT_WITH_COUNTS: &str = "what_was_hot_in_one_start_is_known_at_the_next";
 /// `--part 1/4`, behind that and alone, is the first of four shares of all this, for machines side by side: of each monitor's tests a fourth.
 /// Every share builds all of them, as nothing but tests takes long.
 ///
-/// The tests that start Linux are left out if `ROOTSTOCK_LINUX` names no kernels to start. The last line says so.
+/// The tests that start Linux are left out if `ROOTSTOCK_LINUX` names no kernels to start. The last line says so, or with `--checks` and
+/// `--better` in how many machines the checks were blind.
 ///
 /// Without `tests` there is a second monitor beside the first, of the profile that users get: more is inlined there, so
 /// its functions take other parts of the stacks. [`ON_DIST`] runs on that one too, and each function's part has a limit. That one has the
@@ -78,6 +79,10 @@ pub(crate) fn run(root: &Path, tests: &[&str]) -> ExitCode {
         }
         _ => (None, tests),
     };
+    let looks = features.contains("checks") || features.contains("better");
+    // What the machines say of what they could not see, a line each.
+    let blind = target.join(format!("blind-{}", std::process::id()));
+    let _ = fs::remove_file(&blind);
     // An empty one names none either: for whoever wants to be without them where it is set.
     let linux = std::env::var_os("ROOTSTOCK_LINUX").filter(|from| !from.is_empty());
     let is_all = tests.is_empty();
@@ -139,6 +144,14 @@ pub(crate) fn run(root: &Path, tests: &[&str]) -> ExitCode {
             .env(
                 "ROOTSTOCK_CHECKS",
                 if features.contains("checks") { "1" } else { "" },
+            )
+            .env(
+                "ROOTSTOCK_BLIND",
+                if looks {
+                    blind.as_os_str()
+                } else {
+                    "".as_ref()
+                },
             )
             .current_dir(root);
         nextest
@@ -226,11 +239,47 @@ pub(crate) fn run(root: &Path, tests: &[&str]) -> ExitCode {
             checksum(&Path::new(&from).join("initramfs.cpio"))
         ),
     }
+    if looks {
+        let told = fs::read_to_string(&blind).unwrap_or_default();
+        let _ = fs::remove_file(&blind);
+        eprintln!("{}", how_blind(&told));
+    }
     if passed {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
     }
+}
+
+/// What the checks could not see, by the lines that run-vm's tests wrote: for each machine how often it forgot which `ic`s there were, and the
+/// test's name.
+fn how_blind(told: &str) -> String {
+    let machines = told.lines().filter_map(|line| line.split_once(' '));
+    let machines: Vec<(u64, &str)> = machines
+        .filter_map(|(times, name)| Some((times.parse().ok()?, name)))
+        .collect();
+    let all = machines.len();
+    let mut blind: Vec<_> = machines
+        .into_iter()
+        .filter(|&(times, _)| times != 0)
+        .collect();
+    if all == 0 {
+        return "BLIND: no machine said that it compared anything".to_owned();
+    }
+    if blind.is_empty() {
+        return format!("xtask: none of {all} machines with checks forgot an ic");
+    }
+    blind.sort_unstable_by(|a, b| b.cmp(a));
+    let names: Vec<String> = blind
+        .iter()
+        .take(5)
+        .map(|(times, name)| format!("{name} {times} times"))
+        .collect();
+    format!(
+        "BLIND: {} of {all} machines with checks forgot all ics at times, and a unit that should have gone by one of them is not found there: {}",
+        blind.len(),
+        names.join(", ")
+    )
 }
 
 /// An ignored test of run-vm.
@@ -340,6 +389,18 @@ pub(crate) fn succeeded(what: &str, status: io::Result<std::process::ExitStatus>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_run_says_in_how_many_machines_the_checks_were_blind() {
+        assert!(how_blind("").starts_with("BLIND: no machine"));
+        assert_eq!(
+            how_blind("0 a\n0 b\n"),
+            "xtask: none of 2 machines with checks forgot an ic"
+        );
+        let some = how_blind("0 a\n3 b\n12 c\n");
+        assert!(some.starts_with("BLIND: 2 of 3 machines"), "{some}");
+        assert!(some.ends_with(": c 12 times, b 3 times"), "{some}");
+    }
 
     #[test]
     fn a_test_says_whether_it_runs_in_qemu_and_one_that_does_not_is_told() {

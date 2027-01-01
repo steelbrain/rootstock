@@ -1340,6 +1340,7 @@ mod tests {
     /// Whether a monitor that looks, by `cargo xtask vm --checks`, has found nothing wrong. A guest may go on all the same where one has, and
     /// what a test that passes has said is shown nowhere but with `--success-output=immediate`: then this says how much was compared.
     fn is_right(outcome: &Outcome) -> bool {
+        judge::note_forgotten(&outcome.log);
         // Four from `lay` on are parts of units that nobody could compare. Those of an earlier start may lie elsewhere, as an idle vCPU makes units
         // anew by which ways branches went, and that nobody knows any more: where other kernels have filled the file, that can be a
         // quarter of all. A fault that moves instructions isn't seen in these.

@@ -21,12 +21,13 @@ use mmu::Op;
 pub(crate) const LINE: u64 = 64;
 /// The bytes of all that goes with one of EL1's: the monitor drops what was made from the whole page.
 const PAGE: u64 = 1 << 12;
-/// Of so many lines or pages it is known when the last `ic` for them was.
-const PLACES: usize = 1 << 15;
+/// Of so many lines or pages it is known when the last `ic` for them was. A program that makes code all the time names 100,000 lines in a few
+/// seconds.
+const PLACES: usize = 1 << 17;
 /// So many `tlbi`s are known, the last ones.
 const TLBIS: usize = 1 << 12;
 /// The same of the `ic`s for all code.
-const FOR_ALL: usize = 16;
+const FOR_ALL: usize = 1 << 12;
 
 /// What an `ic` is for.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -125,6 +126,8 @@ pub(crate) struct Said {
     tlbis_from: u64,
     /// How often each [`Why`] was so.
     open: [u64; Why::ALL.len()],
+    /// How often all `ic`s were forgotten as there were too many, and how often for want of memory.
+    forgot: [u64; 2],
 }
 
 /// How many bytes a page has.
@@ -147,6 +150,7 @@ impl Said {
             next: 0,
             tlbis_from: 0,
             open: [0; Why::ALL.len()],
+            forgot: [0; 2],
         }
     }
 
@@ -155,6 +159,7 @@ impl Said {
         if !room || self.ics.len() == PLACES {
             self.ics.clear();
             self.ics_from = ended;
+            self.forgot[usize::from(!room)] += 1;
         }
         if !room {
             return;
@@ -253,6 +258,12 @@ impl Said {
         Err(why)
     }
 
+    /// How often all `ic`s were forgotten as there were too many, and how often for want of memory. A unit that stays wrongly behind one of
+    /// these is not found.
+    pub(crate) fn forgot(&self) -> [u64; 2] {
+        self.forgot
+    }
+
     /// How often what was so.
     #[cfg_attr(test, expect(dead_code, reason = "its user is not in the tests"))]
     pub(crate) fn open(&self) -> impl Iterator<Item = (&'static str, u64)> {
@@ -298,7 +309,7 @@ mod tests {
     use mmu::Op;
     use unit::Ctx;
 
-    use super::{Marked, PLACES, Place, Said, TLBIS, Why};
+    use super::{LINE, Marked, PLACES, Place, Said, TLBIS, Why};
 
     /// A page of 16 KiB.
     const PAGE: Key = Key {
@@ -399,6 +410,19 @@ mod tests {
         }
     }
 
+    /// As many as a program names that makes code for some seconds.
+    #[test]
+    fn a_unit_from_before_an_ic_is_found_behind_a_hundred_thousand_others() {
+        let mut said = after(Place::page(0x8000));
+        for n in 0..100_000 {
+            let line = Place::line(0x10_0000 + n * LINE);
+            said.dropped(line, Moment(30), Moment(40), true);
+        }
+        let ic = said.has_dropped(&PAGE, &unit(5, 0), Moment(50));
+        assert_eq!(ic, Ok(Place::page(0x8000)));
+        assert_eq!(said.forgot(), [0, 0]);
+    }
+
     #[test]
     fn what_there_is_no_room_for_may_have_been() {
         let mut said = after(Place::page(0x8000));
@@ -411,6 +435,7 @@ mod tests {
             );
         }
         assert!(said.ics.len() <= PLACES);
+        assert_eq!(said.forgot(), [1, 0]);
         let mut looks = |since| said.has_dropped(&PAGE, &unit(since, 0), Moment(50));
         assert_eq!(looks(5), Err(Why::IcForgotten));
         assert_eq!(looks(40), Err(Why::NoIc));
