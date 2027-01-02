@@ -27,21 +27,16 @@ const LINUX: &str = "linux_";
 const IN_QEMU: &str = "; in QEMU too";
 const NOT_IN_QEMU: &str = "; not in QEMU: ";
 
-/// The test that a monitor which counts is not asked, as it can't pass: it tells of what was hot in earlier starts like one that makes second
-/// versions, but makes none and looks for nothing hot.
-const NOT_WITH_COUNTS: &str = "what_was_hot_in_one_start_is_known_at_the_next";
-
 /// Builds the monitor with its self-tests and the ARM programs of `bare`, and runs the ignored tests of run-vm on them.
 /// `tests` go to nextest as they are: a filter, or its options. But for a first `--counts`: then the monitor counts what
 /// leaves translated code, and the tests that start Linux show it. With `--checks` it compares what vCPUs may enter with
-/// ARM's tables instead, and the ARM programs fail where it finds something wrong. With `--better` it does that too, and makes second
-/// versions of all code that runs, which no other monitor makes yet. With `--work` units count the ARM instructions they do.
+/// ARM's tables instead, and the ARM programs fail where it finds something wrong. With `--work` units count the ARM instructions they do.
 ///
 /// `--part 1/4`, behind that and alone, is the first of four shares of all this, for machines side by side: of each monitor's tests a fourth.
 /// Every share builds all of them, as nothing but tests takes long.
 ///
-/// The tests that start Linux are left out if `ROOTSTOCK_LINUX` names no kernels to start. The last line says so, or with `--checks` and
-/// `--better` in how many machines the checks were blind.
+/// The tests that start Linux are left out if `ROOTSTOCK_LINUX` names no kernels to start. The last line says so, or with `--checks`
+/// in how many machines the checks were blind.
 ///
 /// Without `tests` there is a second monitor beside the first, of the profile that users get: more is inlined there, so
 /// its functions take other parts of the stacks. [`ON_DIST`] runs on that one too, and each function's part has a limit. That one has the
@@ -61,7 +56,6 @@ pub(crate) fn run(root: &Path, tests: &[&str]) -> ExitCode {
     let (features, tests) = match tests {
         ["--counts", rest @ ..] => ("--features=selftest,counts", rest),
         ["--checks", rest @ ..] => ("--features=selftest,checks", rest),
-        ["--better", rest @ ..] => ("--features=selftest,better", rest),
         ["--work", rest @ ..] => ("--features=selftest,work", rest),
         _ => (SELFTEST, tests),
     };
@@ -79,7 +73,7 @@ pub(crate) fn run(root: &Path, tests: &[&str]) -> ExitCode {
         }
         _ => (None, tests),
     };
-    let looks = features.contains("checks") || features.contains("better");
+    let looks = features.contains("checks");
     // What the machines say of what they could not see, a line each.
     let blind = target.join(format!("blind-{}", std::process::id()));
     let _ = fs::remove_file(&blind);
@@ -108,10 +102,6 @@ pub(crate) fn run(root: &Path, tests: &[&str]) -> ExitCode {
         }
     }
     let in_qemu = left_out.len();
-    let counts = features.contains("counts");
-    if counts {
-        left_out.push(NOT_WITH_COUNTS.to_owned());
-    }
     // The programs' kernel is one with 48 bits of address there, and their file has the same name.
     let target_wide = target.join("wide");
     let [programs, wide_programs] =
@@ -136,10 +126,6 @@ pub(crate) fn run(root: &Path, tests: &[&str]) -> ExitCode {
             .env(
                 "ROOTSTOCK_LINUX_EXAMPLE",
                 target.join("release/examples/linux"),
-            )
-            .env(
-                "ROOTSTOCK_BETTER",
-                if features.contains("better") { "1" } else { "" },
             )
             .env(
                 "ROOTSTOCK_CHECKS",
@@ -227,9 +213,6 @@ pub(crate) fn run(root: &Path, tests: &[&str]) -> ExitCode {
     };
     if in_qemu != 0 {
         eprintln!("NOT RUN: {in_qemu} tests that say that they don't run in QEMU");
-    }
-    if counts {
-        eprintln!("NOT RUN: {NOT_WITH_COUNTS}, which asks for second versions of hot code");
     }
     match linux {
         None => eprintln!("NOT RUN: Linux, as ROOTSTOCK_LINUX isn't set"),

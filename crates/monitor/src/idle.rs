@@ -318,7 +318,7 @@ pub(crate) fn breathe() {
 ///
 /// It asks for memory at some hundred places, in ways that can't be refused. How much it takes hangs on what programs do, and others take from the
 /// heap meanwhile. So whether there is enough can be asked before, but not be promised.
-#[cfg(any(feature = "better", feature = "selftest"))]
+#[cfg(feature = "selftest")]
 pub(crate) fn or_give_up<T>(run: impl FnOnce() -> T) -> T {
     IDLE.may_end.set(true);
     let result = run();

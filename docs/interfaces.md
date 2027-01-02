@@ -837,7 +837,7 @@ blocks of 4096 bytes have a head each, written in turns. Then come a table that 
 ### An optimized second version of hot code
 
 macOS spends 80 % of its time in 250 pages of 16 KiB, in 145,000 of their ARM words, and they are the same for all apps: by 473,000 cycle samples of five apps that were opened twice, menus and rest. So a start's
-quick translation stays what it is, and those few pages get a second version, made while a vCPU has nothing to do. It is off until macOS is measured to gain by it (`better::IS_ON`), and a monitor without the feature `better` is built without the optimizer, `xlate::better`: so a change of that leaves the units in users' files as good as they were. Monitors with the feature `better`, those of `cargo xtask vm --better`, have it always, with every page hot from its first sample on.
+quick translation stays what it is, and those few pages get a second version, made while a vCPU has nothing to do. No monitor does that (`better::IS_ON`), and it is on its way out ([plan.md](plan.md)).
 
 **What is known of a page's code** is its notes: up to 512 bytes for a page and a context, kept in the file beside the units (`Kept::profile`, `Kept::profiled`; the last one counts), by the page's digest. To the store they are bytes. They begin with a version of their own and
 lie in batches with an identity of their own, as they say something of the ARM code and nothing of our translator: another build reads them too. They may be lost at any time. Nothing but speed ever depends on them: a wrong note is no wrong answer.

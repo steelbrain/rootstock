@@ -4,16 +4,11 @@ use alloc::vec::Vec;
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 
-use cache::{Image, Key};
-use runtime::PAGE_WORDS;
-#[cfg(feature = "better")]
-use unit::Unit;
-#[cfg(feature = "better")]
-use xlate::better::{Improve, No};
-
 use crate::hot::{self, Fate};
 use crate::path::{self, Code};
 use crate::{code, follow, guest, host, idle, log, shares, start, store, x86};
+use cache::{Image, Key};
+use runtime::PAGE_WORDS;
 
 /// Between two goes of a way.
 pub(crate) const BREAK: u16 = u16::MAX;
@@ -41,15 +36,8 @@ pub(crate) fn has_room() -> bool {
     !HAS_ENDED.load(Relaxed) && store::leaves(NEEDS)
 }
 
-/// The same for the optimizer, for a path of so many steps. The one that took the most in the tests of Linux had 1,700, and took 3.3 MiB for a
-/// moment. This asks for twice as much for each. Others may take of it meanwhile: then it gives up, by `idle::or_give_up`.
-#[cfg(feature = "better")]
-fn has_room_for(steps: usize) -> bool {
-    const A_STEP: u64 = 4 << 10;
-    store::leaves(A_STEP * steps as u64)
-}
-/// Whether any is made, and whether samples are taken at all. Off for users until macOS is measured to gain by it.
-pub(crate) const IS_ON: bool = IS_FORCED;
+/// Whether any is made, and whether samples are taken at all. Never: what is left of it here goes.
+pub(crate) const IS_ON: bool = false;
 /// The same, for the memory that this monitor has.
 pub(crate) fn is_on() -> bool {
     IS_ON && HAS_MEMORY.load(Relaxed)
@@ -68,10 +56,10 @@ pub(crate) fn begin(rest: u64) {
 }
 /// The optimizer, its settings and the CPU's features, as one number: another one may make something of what this one can't.
 pub(crate) static MADE_BY: AtomicU64 = AtomicU64::new(0);
-/// Whether all that runs at all is to run in better code as soon as can be, for the tests: `cargo xtask vm --better`.
-pub(crate) const IS_FORCED: bool = cfg!(feature = "better");
+/// Whether all that runs at all is to run in better code as soon as can be. Nothing asks for that any more.
+pub(crate) const IS_FORCED: bool = false;
 /// Whether the log has what became of all samples and ways.
-pub(crate) const TELLS: bool = cfg!(any(feature = "counts", feature = "better"));
+pub(crate) const TELLS: bool = cfg!(feature = "counts");
 
 /// What was made and what runs in it, for the log.
 pub(crate) struct Told {
@@ -510,71 +498,7 @@ fn copy(pages: &[Key], to: &mut Vec<u32>) {
     }
 }
 
-/// A monitor as users have it is built without the optimizer. It never comes here, as none [is on](IS_ON).
-#[cfg(not(feature = "better"))]
+/// The optimizer is gone. Nobody comes here, as none [is on](IS_ON).
 fn improve(_: &[u32], _: &[Key], _: &[u16], _: bool) -> Result<Image, Fate> {
     Err(Fate::OtherNo)
-}
-
-/// Makes the region that goes that way through the pages, whose words these are.
-#[cfg(feature = "better")]
-fn improve(words: &[u32], pages: &[Key], path: &[u16], loops: bool) -> Result<Image, Fate> {
-    let &[entry, ..] = path else {
-        return Err(Fate::NoLoop);
-    };
-    let (mut tagged, mut its) = (Vec::new(), Vec::new());
-    for (first, key) in (0..).step_by(PAGE_WORDS).zip(pages) {
-        host::cache().tagged(key.frame & !3, &mut its);
-        tagged.extend(its.iter().map(|word| first + word));
-    }
-    let first = pages[0].va_page;
-    let places: Vec<i64> = pages
-        .iter()
-        .map(|key| key.va_page.wrapping_sub(first).cast_signed())
-        .collect();
-    let asked = Improve {
-        words,
-        pages: &places,
-        entry: entry.into(),
-        ctx: pages[0].ctx,
-        tagged: &tagged,
-        plan: host::plan(),
-        path,
-        loops,
-        // The tests are to run in all that can be made.
-        must_pay: !IS_FORCED,
-        breathe: &idle::breathe,
-    };
-    if !has_room_for(path.len()) {
-        return Err(Fate::NoRoom);
-    }
-    let mut unit = Unit::default();
-    let improved = idle::or_give_up(|| xlate::better::improve(&asked, &mut unit));
-    match improved {
-        Ok(()) => Image::new(&unit, words).map_err(|_| Fate::OtherNo),
-        Err(no) => {
-            if TELLS {
-                let word = match no {
-                    No::First(word) | No::Turn(word) | No::Head(word) | No::Nowhere(word) => word,
-                    _ => 0,
-                };
-                let raw = words.get(word as usize).copied().unwrap_or(0);
-                log::log!(
-                    "better: none: {no:x?} {raw:08x} in {:x?}, {} pages, path of {}",
-                    pages[0],
-                    pages.len(),
-                    path.len()
-                );
-            }
-            Err(match no {
-                No::First(_) => Fate::First,
-                No::Turn(_) => Fate::Turn,
-                No::Changing => Fate::Changing,
-                No::Head(_) => Fate::Head,
-                No::Nowhere(_) => Fate::Nowhere,
-                No::Slower => Fate::Slower,
-                _ => Fate::OtherNo,
-            })
-        }
-    }
 }
