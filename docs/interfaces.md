@@ -349,7 +349,7 @@ The state is ARM's at every row all the same: an exception in the loop shows the
 | `Hvc` in EL1 | Only for what the unit does not answer itself: `hvc #0` with one of `el1::psci::OFTEN` in W0, by which macOS sets keys at each switch between programs, is X0 = 0 and nothing else, as nothing here has a key |
 | `FloatTrapped` | The same, for every instruction with a V register and MRS and MSR of FPCR and FPSR, in a unit whose `Ctx` has `fp_trapped`: CPACR_EL1.FPEN |
 | `SysRead`, `SysWrite` | A system register that is more than a word of `Vcpu`; also FPSR, a write of FPCR, and `MSR` of an immediate |
-| `Quick` | `ICC_IAR0`, `ICC_IAR1`, `ICC_EOIR0`, `ICC_EOIR1` and `ICC_SGI1R`, which each interrupt of a kernel takes several of. `ecx` has the register's number, bits 20 to 5 of the word. The host may do it and return, with the value in `rax` and every register but the scratch ones kept; then `Private.pending` has `el1::LOOK` if an interrupt waits behind it, and an SGI is as much behind the vCPU's earlier stores as by the long way. If not, it has changed nothing, and the runtime takes it for `SysRead` or `SysWrite`. Also a write of `CNTV_TVAL` that the unit does not do itself |
+| `Quick` | `ICC_IAR0`, `ICC_IAR1`, `ICC_EOIR0`, `ICC_EOIR1` and `ICC_SGI1R`, which each interrupt of a kernel takes several of. `ecx` has the register's number, bits 20 to 5 of the word. The host may do it and return, with the value in `rax` and every register but the scratch ones kept; then `Private.pending` has `el1::LOOK` if an interrupt waits behind it, and an SGI is as much behind the vCPU's earlier stores as by the long way. If not, it has changed nothing, and the runtime takes it for `SysRead` or `SysWrite`. Also a write of `CNTV_TVAL` that the unit does not do itself. Also a `TLBI` by address for all vCPUs (`el1::is_quick_tlbi`), whose bits are the operation and `unit::QUICK_SYS`: the host may do it there if no code is at its addresses (`Cache::has_none_at`), as the unit goes on right behind it. If it has done it only in part, or an interrupt came meanwhile, the runtime takes it for `Tlbi` and has all of it done again, which changes nothing more |
 | `Tlbi`, `Ic`, `Dc`, `At` | Maintenance |
 | `DsbIsh` | Where queued maintenance must be finished: if `Shown.unfinished` says so; `DMB` is emitted inline, and `ISB` is nothing (rule 7) |
 | `Wfi`, `Wfe`, `Sev`, `Yield` | Waiting |
@@ -645,6 +645,8 @@ impl Cache {
     pub fn unmark(&self, spaces: Option<&RangeInclusive<SpaceId>>, va: RangeInclusive<u64>) -> Moment;
     /// The same, but the vCPU that does the TLBI keeps its marks if its tables, those of the space that it goes by, still lead to all that is named.
     pub fn unmark_by(&self, sender: Option<Sender<'_>>, spaces: Option<&RangeInclusive<SpaceId>>, va: RangeInclusive<u64>) -> Moment;   // Sender { cpu, look }
+    /// Whether such a TLBI has nothing to do, as no code is at these addresses. Without a lock.
+    pub fn has_none_at(&self, va: &RangeInclusive<u64>) -> bool;
     /// All that was found in these spaces at these addresses is forgotten, by every vCPU or by one: a TLBI of an ASID or of everything, one of a vCPU for itself alone, or other tables for the space.
     pub fn forget(&self, cpu: Option<usize>, spaces: RangeInclusive<SpaceId>, va: RangeInclusive<u64>) -> Moment;
     pub fn go_to(&self, cpu: usize, space: SpaceId);                         // the vCPU goes by what it has found in that space, from now on. It is in no code, and EL0's return stack is empty
