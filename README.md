@@ -87,7 +87,7 @@ that CPU. Programs that mostly make system calls or start others run at 30 % to 
 - With a program such as Chrome open, dragging and scrolling in macOS can stutter, more so with more virtual processors than the CPU has fast cores. When a
   large program is started for the first time, all of macOS can stand still for a moment.
 - Debuggers in a guest have watchpoints (`watch` in gdb), but a program is slow while it uses memory near a watched address: each access to the same page of memory is done by hand.
-  On arm64 hosts they have neither watchpoints nor single steps. All of it was tried in Linux, not in macOS.
+  On arm64 hosts they have neither watchpoints nor single steps.
 - In macOS, programs for Intel Macs don't run, as they need Rosetta.
 - The host's time-stamp counter has to be steady. Where Linux keeps time by something else, as on some laptops, the
   monitor refuses to start and says so.
