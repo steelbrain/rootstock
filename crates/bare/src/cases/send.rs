@@ -9,7 +9,7 @@
 //! the wrong one shows in the sum.
 //!
 //! Each is timed twice: when it has run for a while, and after the vCPU has slept now and then, which a monitor may use
-//! for work on what runs most.
+//! to make its code anew.
 use core::arch::{asm, global_asm};
 use core::array::from_fn;
 

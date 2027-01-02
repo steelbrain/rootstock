@@ -844,8 +844,7 @@ fn notes() -> Result<(), &'static str> {
 }
 
 /// Twelve starts with a file of 1 GiB. Each uses the same pages, of 130 MB, and four vCPUs make 200 MB of others without a pause, for a
-/// disk that takes 1 GB a second. The first start makes some units with more care, and what is known of their pages, which no later one
-/// asks for.
+/// disk that takes 1 GB a second. The first start also makes units of some pages that no later one asks for, and notes what is known of them.
 fn full() -> Result<(), &'static str> {
     const USED: u64 = 20_000;
     const DEAR: std::ops::Range<u64> = 1 << 32..(1 << 32) + 5_000;
@@ -871,7 +870,7 @@ fn full() -> Result<(), &'static str> {
             }
             let profile = Profile::new(&[1; 500]).ok_or("a profile has room")?;
             for number in DEAR {
-                kept.add_optimized(page(number), Ctx(0), &unit);
+                kept.add(page(number), Ctx(0), 0, &unit);
                 kept.profiled(page(number), Ctx(0), &profile);
                 while !kept.rest(number, 1_000) && !disk.ready() {}
             }

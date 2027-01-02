@@ -10,7 +10,7 @@
 //! [rest](cache::Rests) for some turns. A machine that is busy, or off soon, never gets to the end of one, so each
 //! [begins at another page](cache::Round).
 //!
-//! With what is new of a page its quick units in the file are made [once more](runtime::renew), so that what never runs is out of the way
+//! With what is new of a page its units in the file are made [once more](runtime::renew), so that what never runs is out of the way
 //! at the next start. Those of this run stay as they are.
 //!
 //! None of it is needed, so it stands back where the heap is nearly full. An allocation that fails ends the monitor.
@@ -27,7 +27,6 @@ use cache::Cache;
 use cache::store::{PageDigest, Profile};
 use cache::{Key, Rests, Round};
 use runtime::renew::{Page, Renewed, is_worth, renew};
-use unit::Words;
 use unit::notes::Notes;
 
 use crate::{guest, hearing, host, idle, log, start, store, x86};
@@ -221,21 +220,21 @@ impl Own {
         }
     }
 
-    /// Keeps what they say, and makes the units of the page anew by that where it is worth it. All that is known of its ways now. `None`: the
-    /// page has gone, or the heap has no room for this.
-    fn look_at(&mut self, key: &Key) -> Option<[Words; 2]> {
+    /// Keeps what they say, and makes the units of the page anew by that where it is worth it.
+    fn look_at(&mut self, key: &Key) {
         if !store::has_room_to_spare() {
-            return None;
+            return;
         }
         SINCE.looked.fetch_add(1, Relaxed);
         let words = guest::words(key, &mut self.words);
-        let (digest, mut notes) = known(key, words)?;
+        let Some((digest, mut notes)) = known(key, words) else {
+            return;
+        };
         let (cache, kept, before) = (host::cache(), host::kept(), notes.known());
         let is_new = cache.ways(key, words, &mut notes, &mut idle::breathe);
         self.rests.looked(key, is_new);
-        let ways = notes.all_ways(words);
         if !is_new {
-            return Some(ways);
+            return;
         }
         idle::breathe();
         let what = if is_worth(before, notes.known()) {
@@ -245,7 +244,7 @@ impl Own {
                 va_page: key.va_page,
                 ctx: key.ctx,
                 tagged: &self.tagged,
-                ways: &ways,
+                ways: &notes.all_ways(words),
             };
             let translator = self.translator.get_or_insert_with(host::translator);
             // A page that has gone gets these when it comes back, and the checks have to know what they were made with.
@@ -279,12 +278,11 @@ impl Own {
             kept.profiled(digest, key.ctx, &profile);
         }
         came(what, before == 0);
-        Some(ways)
     }
 }
 
 /// The digest of a page, and what was known of how its code runs. `None`: it has gone.
-pub(crate) fn known(key: &Key, words: &[u32]) -> Option<(PageDigest, Notes)> {
+fn known(key: &Key, words: &[u32]) -> Option<(PageDigest, Notes)> {
     let digest = host::cache().digest(key)?;
     let known = host::kept().profile(digest, key.ctx);
     let known = known.and_then(|known| Notes::decode(known.bytes(), words));

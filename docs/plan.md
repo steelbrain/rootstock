@@ -45,7 +45,7 @@ threads. Linux starts with 17, 18, 24 and 32 and uses them all.
 | SVE, SME, the performance monitor, memory tags | Not offered to the guest | Linux and macOS run without |
 | Devices | The VMM's: QEMU, or `run-vm` in tests | They have nothing to do with the CPU |
 | The guest | Unchanged | It is what we are for |
-| A second, optimizing translation of hot code | No. It was built, was never on for users, and is being taken out. Our branch `second-versions-kept`, which is not published, has all of it | Real programs were slower with it in 12 of 12 comparisons on 28 December 2026 ([measurements](measurements.md)) |
+| A second, optimizing translation of hot code | No. It was built, was never on for users, and has been taken out. Our branch `second-versions-kept`, which is not published, has all of it | Real programs were slower with it in 12 of 12 comparisons on 28 December 2026 ([measurements](measurements.md)) |
 
 ## 2. The pieces
 

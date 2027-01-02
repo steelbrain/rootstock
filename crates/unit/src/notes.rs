@@ -1,34 +1,21 @@
 //! What is known of how a page's code runs: [`Notes`]. They are kept with the page across starts, and only the speed of what is made
 //! with them depends on them.
 use alloc::vec::Vec;
-use core::array::from_fn;
-use core::cmp::Reverse;
 
 use crate::Words;
 
 /// So many bytes [`Notes::encode`] gives at most.
 pub const MOST_BYTES: usize = 512;
-/// ARM words of a piece, for which there is one number of samples.
-pub const PIECE: usize = 32;
-/// Pieces in a page.
-pub const PIECES: usize = 4096 / PIECE;
 /// What the first byte says. Counted up by any change of the form.
-const FORM: u8 = 3;
+const FORM: u8 = 4;
+/// What the monitors up to 0.1.0-beta.8 wrote. Behind the ways it had more, which nobody asks for any more.
+const BEFORE: u8 = 3;
 
 /// Of a page in one context.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Notes {
     /// Which ways each of the page's [conditional branches](is_conditional) has taken, by the order of their words.
     ways: Vec<Ways>,
-    /// How often a sample was in each piece.
-    samples: [u8; PIECES],
-    /// Ways through hot code that begin in the page and that no second version was faster on, the newest first: a hash of each and of the
-    /// optimizer that found it so.
-    pub refused: Vec<u32>,
-    /// Where calls of hot code led, by BL or BLR: to the first words of functions, whatever lay between.
-    pub jumps: Vec<Jump>,
-    /// The other way round: by the first words of functions, the calls that led there.
-    pub callers: Vec<Jump>,
 }
 
 /// The ways of a conditional branch that were taken.
@@ -37,65 +24,6 @@ pub struct Ways {
     /// To the next word.
     pub on: bool,
     pub jumped: bool,
-}
-
-/// A word of the page and those that it goes with.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Jump {
-    pub word: u16,
-    /// Up to [`Jump::TARGETS`] and how often each was met, the most usual one first.
-    pub to: Vec<(Target, u16)>,
-}
-
-impl Jump {
-    pub const TARGETS: usize = 4;
-
-    fn times(&self) -> u32 {
-        self.to.iter().map(|&(_, times)| u32::from(times)).sum()
-    }
-
-    /// Notes in a list how often these were met with a word in this start, up to now: to say it again with more changes only that. What
-    /// was known and is not among them counts half.
-    pub fn met(list: &mut Vec<Jump>, word: u16, now: &[(Target, u16)]) {
-        let its = list.iter().position(|jump| jump.word == word);
-        let its = its.unwrap_or_else(|| {
-            let to = Vec::new();
-            list.push(Jump { word, to });
-            list.len() - 1
-        });
-        let to = &mut list[its].to;
-        for (known, times) in &mut *to {
-            let is_same = |(target, _): &&(Target, u16)| target.is_at(known);
-            match now.iter().find(is_same) {
-                Some(&(target, more)) => (*known, *times) = (target, more.max(*times)),
-                None => *times /= 2,
-            }
-        }
-        for &(target, times) in now {
-            if !to.iter().any(|(known, _)| known.is_at(&target)) {
-                to.push((target, times));
-            }
-        }
-        to.retain(|&(_, times)| times != 0);
-        to.sort_by_key(|&(_, times)| Reverse(times));
-        to.truncate(Jump::TARGETS);
-    }
-}
-
-/// A word of a page that lies so many pages from the one that the notes are of.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Target {
-    /// All libraries slide together, and so does a kernel with all of its parts.
-    pub page: i32,
-    /// The lower half of the page's hash: whether it is that page.
-    pub digest: u32,
-    pub word: u16,
-}
-
-impl Target {
-    fn is_at(&self, other: &Target) -> bool {
-        (self.page, self.word) == (other.page, other.word)
-    }
 }
 
 /// Whether the instruction is B.cond, BC.cond, CBZ, CBNZ, TBZ or TBNZ.
@@ -118,19 +46,12 @@ pub const fn jumps_by(word: u32) -> Option<i32> {
 }
 
 impl Notes {
-    /// So many of [`Notes::refused`] are kept.
-    pub const REFUSED: usize = 24;
-
     /// Of a page of which nothing is known yet.
     #[must_use]
     pub fn new(words: &[u32]) -> Notes {
         let branches = words.iter().filter(|&&word| is_conditional(word));
         Notes {
             ways: branches.map(|_| Ways::default()).collect(),
-            samples: [0; PIECES],
-            refused: Vec::new(),
-            jumps: Vec::new(),
-            callers: Vec::new(),
         }
     }
 
@@ -175,83 +96,19 @@ impl Notes {
         self.ways.iter().map(known).sum()
     }
 
-    /// The samples of the piece that `word` of the page is in.
-    #[must_use]
-    pub fn samples(&self, word: usize) -> u8 {
-        self.samples.get(word / PIECE).copied().unwrap_or(0)
-    }
-
-    /// Adds the samples that each piece got. If one has too many for its number, all are halved, so what was hot long ago is
-    /// forgotten in time.
-    pub fn met(&mut self, samples: &[u16; PIECES]) {
-        let sums: [u32; PIECES] = from_fn(|n| u32::from(self.samples[n]) + u32::from(samples[n]));
-        let most = sums.iter().max().map_or(0, |&most| most);
-        let halved = (0..).find(|&halved| most >> halved < 256).unwrap_or(0);
-        // What was met at all stays more than nothing.
-        self.samples =
-            sums.map(|sum| (sum >> halved) as u8 | u8::from(sum != 0 && sum >> halved == 0));
-    }
-
-    /// The bytes to keep. If they are too many, the refusals go first, the oldest before the others, then of the calls what was seen least,
-    /// and the ways last.
+    /// The bytes to keep. If they are too many, the ways are left out.
     #[must_use]
     pub fn encode(&self) -> Vec<u8> {
-        let mut refused = self.refused.clone();
-        refused.truncate(Notes::REFUSED);
-        let mut lists = [self.jumps.clone(), self.callers.clone()];
-        for list in &mut lists {
-            list.sort_by_key(|one| Reverse(one.times()));
-            // More have no place anyway, and their number is to fit in a byte.
-            list.truncate(MOST_BYTES / 15);
-        }
-        loop {
-            let bytes = self.bytes(&self.ways, &refused, &lists);
-            if bytes.len() <= MOST_BYTES {
-                return bytes;
-            }
-            let least = |list: &Vec<Jump>| list.last().map_or(u32::MAX, Jump::times);
-            let [jumps, callers] = &mut lists;
-            let list = if least(jumps) < least(callers) {
-                jumps
-            } else {
-                callers
-            };
-            if refused.pop().is_none() && list.pop().is_none() {
-                return self.bytes(&[], &[], &[const { Vec::new() }; 2]);
-            }
-        }
-    }
-
-    fn bytes(&self, ways: &[Ways], refused: &[u32], lists: &[Vec<Jump>; 2]) -> Vec<u8> {
-        let mut to = Vec::with_capacity(2 * MOST_BYTES);
+        let fits = 3 + self.ways.len().div_ceil(4) <= MOST_BYTES;
+        let ways = if fits { &*self.ways } else { &[] };
+        let mut to = Vec::with_capacity(3 + ways.len().div_ceil(4));
         to.push(FORM);
         to.extend((ways.len() as u16).to_le_bytes());
-        for four in ways.chunks(4) {
-            to.push(four.iter().rev().fold(0, |bits, ways| {
+        to.extend(ways.chunks(4).map(|four| {
+            four.iter().rev().fold(0, |bits, ways| {
                 bits << 2 | u8::from(ways.jumped) << 1 | u8::from(ways.on)
-            }));
-        }
-        let met = (0u8..)
-            .zip(self.samples)
-            .filter(|&(_, samples)| samples != 0);
-        to.push(met.clone().count() as u8);
-        to.extend(met.flat_map(|(piece, samples)| [piece, samples]));
-        to.push(refused.len() as u8);
-        to.extend(refused.iter().flat_map(|one| one.to_le_bytes()));
-        for list in lists {
-            to.push(list.len() as u8);
-            for jump in list {
-                to.extend(jump.word.to_le_bytes());
-                let targets = &jump.to[..jump.to.len().min(Jump::TARGETS)];
-                to.push(targets.len() as u8);
-                for (target, times) in targets {
-                    to.extend(target.page.to_le_bytes());
-                    to.extend(target.digest.to_le_bytes());
-                    to.extend(target.word.to_le_bytes());
-                    to.extend(times.to_le_bytes());
-                }
-            }
-        }
+            })
+        }));
         to
     }
 
@@ -259,67 +116,21 @@ impl Notes {
     /// were left out or are another page's.
     #[must_use]
     pub fn decode(bytes: &[u8], words: &[u32]) -> Option<Notes> {
-        let mut from = Bytes(bytes);
-        if from.byte()? != FORM {
+        let (&[FORM | BEFORE, low, high], rest) = bytes.split_first_chunk()? else {
             return None;
-        }
+        };
+        let known = usize::from(u16::from_le_bytes([low, high]));
+        let bytes = rest.get(..known.div_ceil(4))?;
         let mut notes = Notes::new(words);
-        let known = usize::from(from.half()?);
-        let mut ways = Vec::with_capacity(known + 3);
-        for _ in 0..known.div_ceil(4) {
-            let bits = from.byte()?;
-            let way = |n: usize| bits >> n & 1 != 0;
-            ways.extend([0, 2, 4, 6].map(|n| Ways {
-                on: way(n),
-                jumped: way(n + 1),
-            }));
-        }
         if known == notes.ways.len() {
-            ways.truncate(known);
-            notes.ways = ways;
-        }
-        for _ in 0..from.byte()? {
-            let (piece, samples) = (from.byte()?, from.byte()?);
-            *notes.samples.get_mut(usize::from(piece))? = samples;
-        }
-        for _ in 0..from.byte()? {
-            notes.refused.push(from.take().map(u32::from_le_bytes)?);
-        }
-        for list in [&mut notes.jumps, &mut notes.callers] {
-            for _ in 0..from.byte()? {
-                let word = from.half()?;
-                let mut to = Vec::with_capacity(Jump::TARGETS);
-                for _ in 0..from.byte()? {
-                    let target = Target {
-                        page: from.take().map(i32::from_le_bytes)?,
-                        digest: from.take().map(u32::from_le_bytes)?,
-                        word: from.half()?,
-                    };
-                    to.push((target, from.half()?));
+            for (four, bits) in notes.ways.chunks_mut(4).zip(bytes) {
+                for (n, ways) in four.iter_mut().enumerate() {
+                    let way = |at: usize| bits >> at & 1 != 0;
+                    (ways.on, ways.jumped) = (way(2 * n), way(2 * n + 1));
                 }
-                list.push(Jump { word, to });
             }
         }
         Some(notes)
-    }
-}
-
-/// Bytes that are read from the front.
-struct Bytes<'a>(&'a [u8]);
-
-impl Bytes<'_> {
-    fn take<const N: usize>(&mut self) -> Option<[u8; N]> {
-        let (first, rest) = self.0.split_first_chunk()?;
-        self.0 = rest;
-        Some(*first)
-    }
-
-    fn byte(&mut self) -> Option<u8> {
-        self.take().map(|[byte]| byte)
-    }
-
-    fn half(&mut self) -> Option<u16> {
-        self.take().map(u16::from_le_bytes)
     }
 }
 
@@ -345,14 +156,6 @@ mod tests {
         (0..4096).map(word).collect()
     }
 
-    fn target(page: i32, word: u16) -> Target {
-        Target {
-            page,
-            digest: 1 << 31 | u32::from(word),
-            word,
-        }
-    }
-
     fn full(words: &[u32]) -> Notes {
         let mut notes = Notes::new(words);
         for n in 0..notes.ways.len() {
@@ -363,17 +166,6 @@ mod tests {
             assert_eq!(notes.went(n, ways), ways != Ways::default());
             assert!(!notes.went(n, ways), "once is enough");
         }
-        notes.met(&from_fn(|n| u16::from(n % 4 == 0) * n as u16));
-        notes.refused = (0..10).map(|n| u32::MAX - 1000 * n).collect();
-        let to = |n: u16| (target(-300_000, 4 * n), 100 - n);
-        notes.jumps = vec![Jump {
-            word: 99,
-            to: (0..4).map(to).collect(),
-        }];
-        notes.callers = vec![Jump {
-            word: 4095,
-            to: vec![(target(7, 4094), 1)],
-        }];
         notes
     }
 
@@ -439,71 +231,30 @@ mod tests {
     }
 
     #[test]
-    fn what_was_seen_least_goes_first_and_the_ways_last() {
+    fn too_many_ways_are_left_out() {
         // So many branches take 1,024 bytes.
         let words = vec![CBZ; 4096];
-        let notes = full(&words);
-        let back = Notes::decode(&notes.encode(), &words).unwrap();
-        assert_eq!(back.samples, notes.samples);
-        assert_eq!(back.ways(0), Some(Ways::default()));
-        assert!(back.refused.is_empty() && back.jumps.is_empty() && back.callers.is_empty());
-
-        let words = page();
-        let mut notes = full(&words);
-        notes.refused = (0..2000).collect();
-        let back = Notes::decode(&notes.encode(), &words).unwrap();
-        assert_eq!((&back.ways, &back.jumps), (&notes.ways, &notes.jumps));
-        let left = back.refused.len() as u32;
-        assert!(left > 10 && left <= Notes::REFUSED as u32);
-        assert!(back.refused.into_iter().eq(0..left), "the newest stay");
+        let bytes = full(&words).encode();
+        assert_eq!(Notes::decode(&bytes, &words), Some(Notes::new(&words)));
     }
 
+    /// As bytes, and not as `encode` packs them today.
     #[test]
-    fn of_calls_and_callers_those_met_least_go_first() {
-        let words = page();
-        let mut notes = full(&words);
-        let one = |word: u16| Jump {
-            word,
-            to: vec![(target(1, word), word)],
-        };
-        notes.jumps = (1..50).map(|n| one(2 * n)).collect();
-        notes.callers = (0..50).map(|n| one(2 * n + 1)).collect();
-        let bytes = notes.encode();
-        assert!((MOST_BYTES - 15..=MOST_BYTES).contains(&bytes.len()));
-        let back = Notes::decode(&bytes, &words).unwrap();
-        assert!(back.refused.is_empty());
-        let mut left: Vec<u16> = back
-            .jumps
-            .iter()
-            .chain(&back.callers)
-            .map(|its| its.word)
-            .collect();
-        left.sort_unstable();
-        let least = 100 - left.len() as u16;
-        assert!(left.len() > 10 && left.into_iter().eq(least..100));
-    }
-
-    #[test]
-    fn what_is_met_no_more_gives_way() {
-        let mut list = Vec::new();
-        let [a, b] = [target(1, 2), target(-1, 2)];
-        Jump::met(&mut list, 5, &[(a, 6), (b, 2)]);
-        // The same start says it again, with more.
-        Jump::met(&mut list, 5, &[(a, 8), (b, 9)]);
-        assert_eq!(list[0].to, [(b, 9), (a, 8)]);
-        // A page has got other code.
-        let other = Target { digest: 3, ..a };
-        Jump::met(&mut list, 5, &[(other, 1)]);
-        assert_eq!(list[0].to, [(other, 8), (b, 4)]);
-        (0..3).for_each(|_| Jump::met(&mut list, 5, &[(other, 1)]));
-        assert_eq!(list[0].to, [(other, 8)]);
-        let many: Vec<_> = (0..9).map(|n| (target(n, 0), n as u16 + 1)).collect();
-        Jump::met(&mut list, 6, &many);
-        assert_eq!(
-            list[1].to.iter().map(|its| its.1).collect::<Vec<_>>(),
-            [9, 8, 7, 6]
-        );
-        assert_eq!((list.len(), list[0].word), (2, 5));
+    fn what_beta_8_wrote_is_read() {
+        let words = [B_NE, CBZ, NOP, TBNZ, B_NE, CBZ];
+        let ways = [3, 5, 0, 0b00_11_10_01, 0b10];
+        // Samples of a piece, no refusals, no calls and a caller.
+        let more = [1, 7, 200, 0, 0, 1, 99, 0, 0];
+        let notes = Notes::decode(&[&ways[..], &more].concat(), &words).unwrap();
+        let known = [0, 1, 2, 3, 4].map(|n| notes.ways(n).map(|its| (its.on, its.jumped)));
+        let were = [
+            (true, false),
+            (false, true),
+            (true, true),
+            (false, false),
+            (false, true),
+        ];
+        assert_eq!(known, were.map(Some));
     }
 
     #[test]
@@ -522,20 +273,5 @@ mod tests {
             }
         }
         assert_eq!(Notes::decode(&[FORM + 1], &words), None);
-    }
-
-    #[test]
-    fn samples_are_halved_together_and_none_is_forgotten_at_once() {
-        let mut notes = Notes::new(&[]);
-        let mut samples = [0; PIECES];
-        (samples[0], samples[1], samples[2]) = (200, 100, 1);
-        let mut add = |samples: &_| {
-            notes.met(samples);
-            [0, 32, 64, 96].map(|word| notes.samples(word))
-        };
-        assert_eq!(add(&samples), [200, 100, 1, 0]);
-        assert_eq!(add(&samples), [200, 100, 1, 0]);
-        samples[0] = u16::MAX;
-        assert_eq!(add(&samples), [128, 1, 1, 0]);
     }
 }

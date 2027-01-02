@@ -113,8 +113,7 @@ mod tests {
         }
     }
 
-    /// The units in a translation file that were made as somebody needed them, by its batches: `cache`'s `store.rs` has their form. What
-    /// was made with more care, and what is known of pages, is not in it.
+    /// The units in a translation file, by its batches: `cache`'s `store.rs` has their form. What is known of pages is not in it.
     #[derive(Default)]
     struct Translated {
         /// So many bytes of the batches were read.
@@ -137,7 +136,7 @@ mod tests {
         }
 
         fn take(&mut self, bytes: &[u8]) -> Result<(usize, usize), String> {
-            const QUICK: u8 = 0;
+            const UNITS: u8 = 0;
             const ANEW: u8 = 3;
             let (mut len, mut again) = (0, 0);
             while let Some(head) = bytes.get(self.read..self.read + 80) {
@@ -158,7 +157,7 @@ mod tests {
                     let from = end;
                     end += number(row, 20);
                     let kind = row[28];
-                    if kind != QUICK && kind != ANEW {
+                    if kind != UNITS && kind != ANEW {
                         continue;
                     }
                     let odd = || format!("the batch at {batch}: its record {n} is no units");
@@ -175,13 +174,13 @@ mod tests {
                         taken += unit.bytes().len();
                         let words: Vec<u32> = unit.entries().collect();
                         let had = words.iter().all(|word| there.contains(word));
-                        again += usize::from(kind == QUICK && had);
+                        again += usize::from(kind == UNITS && had);
                         there.extend(words);
                     }
                     if taken != record.len() || taken == 0 {
                         return Err(odd());
                     }
-                    len += if kind == QUICK { taken } else { 0 };
+                    len += if kind == UNITS { taken } else { 0 };
                 }
                 self.read = end.next_multiple_of(4096);
             }
@@ -219,10 +218,10 @@ mod tests {
         log.contains("of the translation file: ") && !log.contains("NOT ALL units")
     }
 
-    /// How many records of units a translation file has more than once, by the same bytes for the same page. A region may be written again: it is
-    /// made along the way that is hot now, which may be the one before the last.
+    /// How many records of units a translation file has more than once, by the same bytes for the same page. Those that
+    /// were made anew don't count, as they may be what the page had before.
     fn written_twice(path: &Path) -> usize {
-        const NOT: [u8; 3] = [2, 3, 4];
+        const NOT: [u8; 2] = [2, 3];
         let bytes = batches(path);
         let number = |at: usize| {
             let four = bytes.get(at..at + 4).map(|four| four.try_into().unwrap());

@@ -324,10 +324,6 @@ const OTHERS: &[(&str, &[&str])] = &[
         &["cache/placed.rs MOST_SLOTS"],
     ),
     (
-        "Whoever makes a region ends it there, and goes on from it by a jump",
-        &["cache/store/regions.rs REGION_PAGES"],
-    ),
-    (
         "A table that is longer is read each time, and the guest is told that there are none",
         &["cache/runs.rs PARTS_OF_TABLE"],
     ),
@@ -378,9 +374,7 @@ const OTHERS: &[(&str, &[&str])] = &[
         "What does not go to the file for it, or leaves it, is made again by the next start. The file's own tally says how much and why",
         &[
             "cache/store/kept.rs has_room",
-            "cache/store/kept.rs has_room",
             "cache/store/kept.rs is_all",
-            "cache/store/kept.rs most_waiting",
             "cache/store/kept.rs most_waiting",
             "cache/store/kept.rs most_waiting",
             "cache/store/kept.rs waiting",

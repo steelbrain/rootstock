@@ -65,7 +65,7 @@ impl Random {
         ways
     }
 
-    /// Where units are to end for a second version that begins there: at the places that are known, and seldom at others.
+    /// Where units are to end wherever that is, as at a breakpoint: at the places that are known, and seldom at others.
     fn splits(&mut self, known: &Words) -> Words {
         let mut splits = known.clone();
         if self.below(4) == 0 {

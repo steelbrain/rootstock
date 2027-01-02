@@ -47,7 +47,7 @@ pub fn is_worth(before: u32, now: u32) -> bool {
     now.checked_ilog2() > before.checked_ilog2()
 }
 
-/// Makes the quick units that are kept of a page once more, and has the new ones take their places. `breathe` is called before each
+/// Makes the units that are kept of a page once more, and has the new ones take their places. `breathe` is called before each
 /// is made.
 pub fn renew(
     kept: &Kept<'_>,

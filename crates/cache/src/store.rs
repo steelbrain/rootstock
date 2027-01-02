@@ -10,7 +10,7 @@
 //! | Records | One after the other: units made from a page in a context, each as [`Image`] has it, or what is known of the page |
 //!
 //! Of the newest batches alone a start reads where the records are, from the listings of them, as the `table` has the rows of the others.
-//! A record is read and checked when its page first runs. What a batch has of a page's quick units is one unit, if it is made from the
+//! A record is read and checked when its page first runs. What a batch has of a page's units is one unit, if it is made from the
 //! same words and not too large.
 //! A batch of another identity, one that is torn or damaged, and a damaged record are passed over:
 //! their pages are translated again. A file of zeros is a store with nothing in it.
@@ -33,7 +33,6 @@ mod kept;
 mod last;
 #[cfg(not(target_os = "none"))]
 mod memory;
-mod regions;
 mod ring;
 mod sums;
 mod table;
@@ -47,7 +46,6 @@ use core::array::from_fn;
 use core::fmt;
 use core::mem::replace;
 use core::ops::Range;
-use core::slice;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use unit::Ctx;
@@ -62,7 +60,6 @@ pub use kept::{Act, All, Kept, Room, Sink, Tally};
 pub use last::Begins;
 #[cfg(not(target_os = "none"))]
 pub use memory::InMemory;
-pub use regions::Region;
 pub use ring::{AT as HEADS_AT, Head};
 use ring::{Blocks, Ring};
 pub use sums::PageDigest;
@@ -210,29 +207,24 @@ impl fmt::Display for Differs {
     }
 }
 
-/// What a record is. One that this monitor doesn't know is passed over.
+/// What a record is. One that this monitor doesn't know is passed over. The numbers 1 and 4 are taken: monitors up to
+/// 0.1.0-beta.8 had them for units made a second time, which was off for users.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Kind {
     /// The units that were made when somebody needed them.
-    Quick,
-    /// One unit that was made with more care.
-    Optimized,
+    Units = 0,
     /// A [`Profile`]. It is good for any monitor, so it is in a batch of its own, whose identity is always [`PROFILES`].
-    Profile,
-    /// As [`Kind::Quick`], and in place of all the page's quick ones before it.
-    Anew,
-    /// A [`Region`], in a record of the page that it is entered in.
-    Region,
+    Profile = 2,
+    /// As [`Kind::Units`], and in place of all the page's units before it.
+    Anew = 3,
 }
 
 impl Kind {
     const fn of(code: u8) -> Option<Kind> {
         match code {
-            0 => Some(Kind::Quick),
-            1 => Some(Kind::Optimized),
+            0 => Some(Kind::Units),
             2 => Some(Kind::Profile),
             3 => Some(Kind::Anew),
-            4 => Some(Kind::Region),
             _ => None,
         }
     }
@@ -308,53 +300,40 @@ struct OfPage {
     start: Option<u32>,
     /// When it last got something.
     age: u64,
-    quick: Vec<Image>,
-    /// They stand for all quick ones that were written before.
+    units: Vec<Image>,
+    /// They stand for all that were written before.
     anew: bool,
-    optimized: Vec<Image>,
-    regions: Vec<Region>,
     profile: Option<Profile>,
 }
 
 impl OfPage {
     /// As in [`Batch`].
     fn records(&self) -> usize {
-        usize::from(!self.quick.is_empty())
-            + self.optimized.len()
-            + self.regions.len()
-            + usize::from(self.profile.is_some())
+        usize::from(!self.units.is_empty()) + usize::from(self.profile.is_some())
     }
 
     fn len(&self) -> usize {
-        let units = self.quick.iter().chain(&self.optimized);
-        let units: usize = units.map(|unit| unit.bytes().len()).sum();
-        let regions: usize = self.regions.iter().map(regions::len).sum();
-        units + regions + self.profile.as_ref().map_or(0, |its| its.0.len())
+        let units: usize = self.units.iter().map(|unit| unit.bytes().len()).sum();
+        units + self.profile.as_ref().map_or(0, |its| its.0.len())
     }
 }
 
 impl Batch {
-    /// Adds a unit made from the page with this digest. False, and nothing changes, if there is no memory for it.
+    /// Adds a unit made from the page with this digest. False, and nothing changes, if there is no memory for it. Each unit that is made
+    /// comes here, under a lock that all vCPUs want, so the others of its page aren't looked at.
     pub fn add(&mut self, page: PageDigest, ctx: Ctx, unit: &Image) -> bool {
-        self.put_unit((page, ctx), unit, |its| &mut its.quick)
+        let its = self.page((page, ctx));
+        let before = its.records();
+        let done = push(&mut its.units, unit);
+        let records = its.records() - before;
+        self.records += records;
+        self.len += if done { unit.bytes().len() } else { 0 };
+        done
     }
 
-    /// The same for one that was made with more care.
-    fn add_optimized(&mut self, page: PageDigest, ctx: Ctx, unit: &Image) -> bool {
-        self.put_unit((page, ctx), unit, |its| &mut its.optimized)
-    }
-
-    /// Adds one that is entered in this page, in place of what was to be written for the same entry.
-    fn add_region(&mut self, page: PageDigest, ctx: Ctx, region: Region) {
-        self.put((page, ctx), |its| {
-            its.regions.retain(|other| !regions::is_for(other, &region));
-            its.regions.push(region);
-        });
-    }
-
-    /// From now on these are the quick units of a page, and those that were written before are not.
+    /// From now on these are the units of a page, and those that were written before are not.
     fn renew(&mut self, page: PageDigest, ctx: Ctx, units: Vec<Image>) {
-        self.put((page, ctx), |its| (its.quick, its.anew) = (units, true));
+        self.put((page, ctx), |its| (its.units, its.anew) = (units, true));
     }
 
     /// Adds what is known of a page, in place of what was to be written of it.
@@ -370,22 +349,6 @@ impl Batch {
         its.age = self.ages;
         its.start = None;
         its
-    }
-
-    /// Each unit that is made comes here, under a lock that all vCPUs want, so the others of its page aren't looked at.
-    fn put_unit(
-        &mut self,
-        page: (PageDigest, Ctx),
-        unit: &Image,
-        to: impl FnOnce(&mut OfPage) -> &mut Vec<Image>,
-    ) -> bool {
-        let its = self.page(page);
-        let before = its.records();
-        let done = push(to(its), unit);
-        let records = its.records() - before;
-        self.records += records;
-        self.len += if done { unit.bytes().len() } else { 0 };
-        done
     }
 
     fn put<T>(&mut self, page: (PageDigest, Ctx), act: impl FnOnce(&mut OfPage) -> T) -> T {
@@ -425,14 +388,9 @@ impl Batch {
                 let since = replace(its, before);
                 its.age = since.age;
                 if since.anew {
-                    (its.quick, its.anew) = (Vec::new(), true);
+                    (its.units, its.anew) = (Vec::new(), true);
                 }
-                its.quick.extend(since.quick);
-                its.optimized.extend(since.optimized);
-                for region in since.regions {
-                    its.regions.retain(|other| !regions::is_for(other, &region));
-                    its.regions.push(region);
-                }
+                its.units.extend(since.units);
                 its.profile = since.profile.or(its.profile.take());
             });
         }
@@ -453,8 +411,7 @@ impl Batch {
         false
     }
 
-    /// The bytes it takes in memory, or about as many as it takes in the file at most: there, the quick units of a page are
-    /// one.
+    /// The bytes it takes in memory, or about as many as it takes in the file at most: there, the units of a page are one.
     #[must_use]
     pub fn size(&self) -> usize {
         (HEADER + self.records * INDEX_ROW + self.len).next_multiple_of(ALIGN)
@@ -462,10 +419,7 @@ impl Batch {
 
     /// How many units it has, and pages of which something is known.
     fn count(&self) -> u64 {
-        let of = |its: &OfPage| {
-            let units = its.quick.len() + its.optimized.len() + its.regions.len();
-            units + usize::from(its.profile.is_some())
-        };
+        let of = |its: &OfPage| its.units.len() + usize::from(its.profile.is_some());
         self.pages_with.values().map(of).sum::<usize>() as u64
     }
 
@@ -499,21 +453,11 @@ impl Batch {
                 rows.extend(record.row(start));
                 records.push(record);
             };
-            if !its.quick.is_empty() {
+            if !its.units.is_empty() {
                 let from = bytes.len();
-                join(&its.quick, &mut bytes);
-                let kind = [Kind::Quick, Kind::Anew][usize::from(its.anew)];
-                record(&bytes, from, kind, &its.quick);
-            }
-            for unit in &its.optimized {
-                let from = bytes.len();
-                bytes.extend(unit.bytes());
-                record(&bytes, from, Kind::Optimized, slice::from_ref(unit));
-            }
-            for region in &its.regions {
-                let from = bytes.len();
-                regions::write(region, &mut bytes);
-                record(&bytes, from, Kind::Region, &[]);
+                join(&its.units, &mut bytes);
+                let kind = [Kind::Units, Kind::Anew][usize::from(its.anew)];
+                record(&bytes, from, kind, &its.units);
             }
             if let Some(profile) = &its.profile {
                 let from = bytes.len();
@@ -535,25 +479,18 @@ impl Batch {
     fn outdate(&mut self, page: &(PageDigest, Ctx), word: u32) {
         if let Some(its) = self.pages_with.get_mut(page) {
             let before = (its.records(), its.len());
-            for units in [&mut its.quick, &mut its.optimized] {
-                units.retain(|unit| !unit.uses(word));
-            }
+            its.units.retain(|unit| !unit.uses(word));
             self.records = self.records - before.0 + its.records();
             self.len = self.len - before.1 + its.len();
         }
     }
 
-    /// The quick units that it has of a page, and those that were made with more care, in the order they came.
-    fn units(&self, page: &(PageDigest, Ctx)) -> [&[Image]; 2] {
-        let its = self.pages_with.get(page);
-        its.map_or([&[], &[]], |its| [&its.quick[..], &its.optimized])
+    /// The units that it has of a page, in the order they came.
+    fn units(&self, page: &(PageDigest, Ctx)) -> &[Image] {
+        self.pages_with.get(page).map_or(&[], |its| &its.units)
     }
 
-    fn regions(&self, page: &(PageDigest, Ctx)) -> &[Region] {
-        self.pages_with.get(page).map_or(&[], |its| &its.regions)
-    }
-
-    /// Whether the page's quick units before those here count no more.
+    /// Whether the page's units before those here count no more.
     fn is_anew(&self, page: &(PageDigest, Ctx)) -> bool {
         self.pages_with.get(page).is_some_and(|its| its.anew)
     }
@@ -1079,7 +1016,7 @@ pub fn torn(file: &dyn File) -> (usize, Vec<Torn>) {
     (count, torn)
 }
 
-/// Goes over the units of a file but for those of [regions](Region), by whatever translator. For whoever counts what units are like.
+/// Goes over the units of a file, by whatever translator. For whoever counts what units are like.
 ///
 /// The caller knows that a monitor of the same sources wrote it: a program can't tell, as [`image::MADE_OF`] also says for which target and with
 /// which settings the compiler made it. Most units of other sources are left out as broken, but some may be read as what they aren't.
@@ -1091,7 +1028,7 @@ pub fn units(file: &dyn File, mut each: impl FnMut(&Image)) {
             at += 1;
             continue;
         };
-        let has_units = |kind| matches!(kind, Kind::Quick | Kind::Anew | Kind::Optimized);
+        let has_units = |kind| matches!(kind, Kind::Units | Kind::Anew);
         for (record, _) in index.records(at) {
             if record.kind().is_some_and(has_units)
                 && let range = record.range()
@@ -1252,6 +1189,7 @@ pub(crate) struct Bytes<'a>(pub(crate) &'a [u8]);
 
 #[cfg(test)]
 mod tests {
+    use core::slice;
     use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
     use alloc::sync::Arc;
@@ -1477,11 +1415,7 @@ mod tests {
             let mut unit = full(0);
             unit.code.extend(vec![0x90; 16 * n]);
             let (page, unit) = (PageDigest(n as u64 % 3), image(&unit));
-            if n % 4 == 0 {
-                batch.add_optimized(page, Ctx(0), &unit);
-            } else {
-                batch.add(page, Ctx(0), &unit);
-            }
+            batch.add(page, Ctx(0), &unit);
             let its = batch.pages_with.values();
             let sums = its.fold((0, 0), |sums, its| {
                 (sums.0 + its.records(), sums.1 + its.len())
