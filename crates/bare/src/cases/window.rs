@@ -45,7 +45,7 @@ extern "C" fn main() {
 }
 
 /// Where the monitor has a vCPU's registers for programs, if it says so.
-fn window(of: u64) -> Option<u64> {
+pub(crate) fn window(of: u64) -> Option<u64> {
     forget();
     let at: u64;
     // SAFETY: it changes this register alone, or raises an exception, whose handler keeps all.

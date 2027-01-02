@@ -11,6 +11,7 @@ mod ahead;
 mod alive;
 mod all;
 mod apps;
+mod asks;
 mod atomics;
 mod back;
 mod begin;
@@ -137,6 +138,7 @@ pub(crate) fn run(number: usize, name: &str) {
         "page" => page::run(),
         "pairs" => pairs::run(),
         "parts" => parts::run(),
+        "asks" => asks::run(),
         "window" => window::run(),
         "products" => products::run(),
         "tiny" => tiny::run(),
@@ -170,6 +172,7 @@ pub(crate) fn run(number: usize, name: &str) {
 /// What the other vCPUs do once started.
 pub(crate) fn other(number: usize, name: &str) -> ! {
     match name {
+        "asks" => asks::other(number),
         "atomics" => atomics::other(),
         "back" => back::other(number),
         "clash" => clash::other(),

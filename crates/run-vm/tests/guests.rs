@@ -1045,6 +1045,14 @@ mod tests {
         }
     }
 
+    /// Where the monitor has a vCPU's registers, a program without memory has a fault by each kind of access, and one that is given memory finds it at
+    /// once, on all vCPUs.
+    #[test]
+    #[ignore = "needs /dev/kvm, the monitor and the ARM programs: cargo xtask vm; not in QEMU: it has no wide machine"]
+    fn each_kind_of_access_asks_whether_it_goes_to_the_monitor() {
+        is_all_right(&wide_case("asks", Wide::Always), 4);
+    }
+
     /// Each vCPU's registers are where its own programs can write them, and may be the kernel's at any moment. So no other vCPU's program may come there.
     #[test]
     #[ignore = "needs /dev/kvm, the monitor and the ARM programs: cargo xtask vm; not in QEMU: it has no wide machine"]

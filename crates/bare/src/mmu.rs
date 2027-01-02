@@ -168,6 +168,11 @@ impl Tables {
     /// they are missing.
     pub(crate) fn place(&self, va: u64, level: u32) -> *mut u64 {
         assert!(is_free(va), "{va:#x} may be the monitor's");
+        self.place_anywhere(va, level)
+    }
+
+    /// The same for an address where the monitor may be.
+    pub(crate) fn place_anywhere(&self, va: u64, level: u32) -> *mut u64 {
         let mut table = self.root;
         for above in FIRST..level {
             let entry = self.index(table, va, above);

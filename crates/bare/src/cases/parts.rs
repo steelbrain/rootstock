@@ -54,6 +54,28 @@ const WRITES: [u32; 8] = [
     0xd400_0001,
 ];
 
+/// Pairs and vectors of 16 bytes from an address on, each loaded, and then stored and loaded: as above, for both of their words.
+const BORDERS: [u32; 18] = [
+    0xa940_1805, // ldp x5, x6, [x0]
+    0xeb04_00bf, // cmp x5, x4
+    0xfa44_00c0, // ccmp x6, x4, #0, eq
+    0x9a83_0463, // cinc x3, x3, ne
+    0x3dc0_0000, // ldr q0, [x0]
+    0x4e18_3c06, // mov x6, v0.d[1]
+    0xeb04_00df, // cmp x6, x4
+    0x9a83_0463, // cinc x3, x3, ne
+    0xa900_1004, // stp x4, x4, [x0]
+    0xa940_1805,
+    0xeb04_00bf,
+    0xfa44_00c0,
+    0x9a83_0463,
+    0x3d80_0000, // str q0, [x0]
+    0x8b02_0000, // add x0, x0, x2
+    0xf100_0421, // subs x1, x1, #1
+    0x54ff_fe01, // b.ne to the first
+    0xd400_0001,
+];
+
 pub(crate) fn run() -> ! {
     climb(Granule::K4, main)
 }
@@ -68,7 +90,11 @@ extern "C" fn main() {
         // SAFETY: memory of ours.
         unsafe { reach::<u64>(at).write_volatile(WORD) };
     }
-    let codes = [(CODE_AT, &READS[..]), (CODE_AT + 64, &WRITES[..])];
+    let codes = [
+        (CODE_AT, &READS[..]),
+        (CODE_AT + 64, &WRITES[..]),
+        (CODE_AT + 128, &BORDERS[..]),
+    ];
     for (at, code) in codes {
         for (n, word) in code.iter().enumerate() {
             // SAFETY: as above.
@@ -77,6 +103,8 @@ extern "C" fn main() {
     }
     maintain!("dc cvau", reach::<u8>(block + CODE_AT) as u64);
     maintain!("dc cvau", reach::<u8>(block + CODE_AT + 64) as u64);
+    maintain!("dc cvau", reach::<u8>(block + CODE_AT + 128) as u64);
+    maintain!("dc cvau", reach::<u8>(block + CODE_AT + 192) as u64);
     maintain!("ic ialluis");
     // Each table has 512 entries for the same.
     let table = |entry: u64| {
@@ -110,6 +138,8 @@ extern "C" fn main() {
         }
         frame.x[3]
     };
+    let over = ask(CODE_AT + 128, PROGRAMS * PART - 8, 2, PART);
+    say!("over the border to where the monitor is: {over} of 6 words wrong");
     let wrong = ask(CODE_AT + 64, PART + BLOCK * 77 + 8, 511, PART);
     say!("one word written and read in each part but the first: {wrong} of 511 wrong");
     let words = PART >> 20;
