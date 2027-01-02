@@ -2837,7 +2837,6 @@ impl Cache {
         // asks for the new one, and nobody else has two of these locks.
         names.split[1] += 1;
         inner.renumber(&key, number, new);
-        self.retire_regions(inner);
         inner.check_leaves(number, &key, &[], false);
         let (mut run, mut to) = (runs.run(number)?, runs.run(new)?);
         let by = run.pages.take(&key)?;
@@ -2976,7 +2975,6 @@ impl Cache {
         names.split[1] += 1;
         names.followed += 1;
         inner.renumber(&key, from, into);
-        self.retire_regions(inner);
         inner.check_leaves(from, &key, &[], false);
         let left = {
             let (mut run, mut to) = (runs.run(from)?, runs.run(into)?);
@@ -3476,10 +3474,6 @@ impl Inner {
         }
         let level = level(key.ctx);
         let page = self.pages.get(key);
-        assert!(
-            page.is_none_or(|page| page.regions.is_empty()),
-            "a region has {key:x?} as it leaves the run"
-        );
         let still = page.map_or(&[][..], |page| &page.starts);
         for start in gone.iter().chain(still) {
             let mut links = self.linked_to(start.slot);
@@ -3523,7 +3517,6 @@ impl Inner {
     /// soon as anything says that it is of that run: nothing may lead from there to pages that he hasn't found. Until then only those come
     /// who have the mark of `from`, for whom gates are as right as jumps.
     pub(crate) fn renumber(&mut self, key: &Key, from: u32, to: u32) {
-        self.cut_regions(key);
         let level = level(key.ctx);
         // Few are left, as they went some at a time before.
         self.thin(key, usize::MAX, true);

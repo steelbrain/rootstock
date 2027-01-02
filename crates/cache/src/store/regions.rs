@@ -7,7 +7,9 @@ use image::Image;
 use image::reader::{Reader, Short};
 
 use super::PageDigest;
-use crate::REGION_PAGES;
+
+/// How many pages it may have words of.
+pub(super) const REGION_PAGES: usize = 8;
 
 /// A unit of several pages. Of each page it says how many bytes it is from the first one, which is where the unit is entered, and what
 /// is in it.

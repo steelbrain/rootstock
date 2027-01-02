@@ -788,7 +788,6 @@ impl<'a> Runtime<'a> {
                         _ => self.cache.known(&key, &mut self.ends),
                     }
                     *self.splits = Words::NONE;
-                    self.cache.splits(frame, &mut self.splits);
                     self.cache.breaks(&key, &mut self.splits);
                     if self.steps {
                         // A branch to itself leaves as well.
@@ -858,11 +857,6 @@ impl<'a> Runtime<'a> {
                                 (digest, words),
                                 unit.as_ref(),
                             );
-                            if self.place_regions(vcpu, host, &key, kept, digest) {
-                                // The way here may be another one now, and so may what was found.
-                                *exit = None;
-                                continue;
-                            }
                         }
                         self.has_code();
                         return Ok(Ok(found));
@@ -961,55 +955,6 @@ impl<'a> Runtime<'a> {
         if are_there {
             host.part(Part::Place, || self.cache.link_page(&key));
         }
-    }
-
-    /// Has the units of several pages that this start or an earlier one made with this page, if the others are there too. Whether
-    /// there was one to look at.
-    fn place_regions(
-        &self,
-        vcpu: &Vcpu,
-        host: &mut impl Host,
-        key: &Key,
-        kept: &Kept<'_>,
-        digest: PageDigest,
-    ) -> bool {
-        let regions = host.part(Part::Find, || kept.regions(digest, key.ctx));
-        if regions.is_empty() {
-            return false;
-        }
-        let (mut words, mut one) = (Vec::new(), Box::new([0; PAGE_WORDS]));
-        for (pages, image) in &regions {
-            let here = pages.iter().filter(|(_, its)| *its == digest);
-            for (by, _) in here {
-                let since = self.cache.now();
-                let first = key.va_page.wrapping_sub(by.cast_unsigned());
-                words.clear();
-                let mut page_at = |&(by, its): &(i64, PageDigest)| {
-                    let va_page = first.wrapping_add_signed(by);
-                    let page = host.code_page(vcpu, va_page).ok()?;
-                    let key = Key {
-                        frame: cache::frame(page.frame, page.words),
-                        va_page,
-                        ctx: key.ctx,
-                    };
-                    // It says no more than where to look, but most that are others end here.
-                    if self.cache.digest(&key) != Some(its) {
-                        return None;
-                    }
-                    host.copy_code(vcpu, &page, &mut one).ok()?;
-                    words.extend_from_slice(&one[..page.words]);
-                    Some(key)
-                };
-                let keys: Option<Vec<Key>> = pages.iter().map(&mut page_at).collect();
-                if let Some(keys) = keys
-                    && image.is_of(&words)
-                {
-                    // It is there to be faster, and refused if one of its pages has just gone or there is much to free first.
-                    let _ = self.cache.place_region(&keys, since, image, self.addresses);
-                }
-            }
-        }
-        true
     }
 
     /// It goes on now, after it has got some.
@@ -1191,8 +1136,6 @@ impl<'a> Runtime<'a> {
                         self.frame.rip = rip.wrapping_add(behind);
                     }
                     let way = self.stub(vcpu, host, translator, stub, &mut at);
-                    let quick = at.origin.region.is_none();
-                    assert!(quick || way.is_some(), "a region has a stub that returns");
                     self.exits.keep(at);
                     way
                 }
@@ -1242,10 +1185,6 @@ impl<'a> Runtime<'a> {
                         without_address(vcpu, host, (word, reach), added)
                     };
                     let way = match answer {
-                        // The registers have gone to places where a region has something else.
-                        AfterFault::Next(Next::Resume) if origin.region.is_some() => {
-                            Some(self.anew(origin.pc))
-                        }
                         AfterFault::Next(Next::Resume) => {
                             self.frame.rip = origin.mended(rip);
                             None
@@ -1416,7 +1355,7 @@ impl<'a> Runtime<'a> {
     fn behind(&self, origin: &Origin) -> Behind {
         let pc = origin.pc.wrapping_add(4);
         // Others were done together with it, and they are still to do.
-        let alone = origin.row.len == 1 && origin.region.is_none();
+        let alone = origin.row.len == 1;
         let behind = alone.then(|| {
             // SAFETY: as in `origin`, which found this one since the vCPU left.
             unsafe { self.cache.behind(origin) }
@@ -1625,9 +1564,6 @@ impl<'a> Runtime<'a> {
     /// The ARM CPU's state at the start of the instruction `origin`.
     fn take(&mut self, vcpu: &mut Vcpu, origin: &Origin, moves: &Moves) {
         moves.store(&mut vcpu.cpu, &mut self.frame, origin.row.flags);
-        if let Some(region) = &origin.region {
-            registers::make(region, &mut vcpu.cpu, &self.frame, origin.row.flags);
-        }
         vcpu.cpu.pc = origin.pc;
     }
 
@@ -1904,7 +1840,6 @@ fn clear(unit: &mut Unit) {
     unit.entries.clear();
     unit.side.clear();
     unit.maps.clear();
-    unit.is_region = false;
     unit.low.clear();
     unit.exits.clear();
     unit.relocs.clear();

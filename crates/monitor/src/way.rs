@@ -1482,13 +1482,8 @@ fn short_interrupt(way: &Way, f: &mut traps::Frame, el: El) -> Option<Back> {
     if host.is_behind(vcpu) || alone::is_anothers(host.number()) {
         return None;
     }
-    // Nobody goes on in a region's middle, and to know its row takes memory, and so a lock.
-    // SAFETY: the vCPU was in the unit, and has let go of nothing since.
-    if unsafe { host::cache().is_region(f.rip) } {
-        return None;
-    }
     let due = host.attend(vcpu)?;
-    // SAFETY: as above.
+    // SAFETY: the vCPU was in the unit, and has let go of nothing since.
     let origin = unsafe { host::cache().origin(f.rip) }?;
     let done = f.rip - origin.start;
     if done >= origin.row.commit.into() {

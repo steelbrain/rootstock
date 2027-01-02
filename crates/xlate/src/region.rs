@@ -1448,7 +1448,7 @@ mod tests {
         // The way back to it, from its middle.
         assert_eq!(reach(2, &[1]), (vec![2, 3, 4], vec![2]));
         assert_eq!(reach(2, &[1, 3, 4]), (vec![2], vec![2]));
-        // Where a second version begins, its own unit is left too.
+        // Where there is a breakpoint, its own unit is left too.
         assert_eq!(of(0, &[], &[2]), (vec![0, 1], vec![0], 0));
         assert_eq!(of(1, &[1], &[1]), (vec![1, 2, 3, 4], vec![1], 1));
         assert_eq!(of(2, &[], &[2]), (vec![2, 3, 4], vec![2], 1));

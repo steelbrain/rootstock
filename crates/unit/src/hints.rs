@@ -45,7 +45,7 @@ pub struct Hints<'a> {
     /// Where units of the page are entered already. This one ends in front of these and leaves what follows to them, in the
     /// middle of a loop too: the unit that is entered there has all of the loop, if nobody was before it.
     pub ends: &'a Words,
-    /// Where a second version of the code is to be entered: the unit ends in front of these as well,
+    /// Where a debugger has a breakpoint for a program: the unit ends in front of these as well, whoever is entered there,
     /// and a branch to its own first word leaves it if that is one of them.
     pub splits: &'a Words,
     /// Which ways the page's conditional branches have been seen to take, a bit for each: on to the next word, and to where

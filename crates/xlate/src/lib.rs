@@ -152,10 +152,6 @@ fn translate_with(
         emitter.shorten_jumps();
     }
     emitter.run(emit);
-    for exit in &mut out.exits {
-        let word = u32::try_from(exit.target / 4);
-        exit.stays = word.is_ok_and(|word| request.splits.has(word));
-    }
     buffers.region.take_back(region);
 }
 

@@ -1,7 +1,7 @@
 //! Whether a vCPU ever runs code that an ARM CPU could not run there any more, in every order of the vCPUs' steps, or
 //! in as many as there is time for.
 //!
-//! The runtime, the code cache, [`codes`](crate::codes), `regions` and `spaces` are the real ones. Around them are a
+//! The runtime, the code cache, [`codes`](crate::codes), and `spaces` are the real ones. Around them are a
 //! guest with a few pages and programs, where a unit does nothing but say what comes next in its vCPU's list
 //! ([`guest`]); the order, by [`turns`]; and what each CPU's TLB may hold, by [`tlb`], which knows nothing of all the
 //! rest. What the vCPUs do is in [`histories`]: each that once was wrong, and random ones. One that goes wrong is made
@@ -11,7 +11,7 @@
 //! an address than before, that a `dsb` waits for one, that a change comes as one looks for its code. What a history lacks
 //! by its nature it says itself, with the reason.
 //!
-//! After a change to spaces, regions, drops, moments or the runtime's way to a unit, try each history in other orders than
+//! After a change to spaces, drops, moments or the runtime's way to a unit, try each history in other orders than
 //! the last time, and random ones for ten minutes:
 //!
 //! ```sh

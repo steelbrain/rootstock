@@ -184,7 +184,7 @@ fn many_tables(n: u64) -> (Bench, Own) {
 /// What is done, and the steps for each of so many things.
 type Act = (&'static str, fn(&Steps, u64) -> u64);
 
-const ACTS: [Act; 10] = [
+const ACTS: [Act; 9] = [
     ("a page comes to a run", |steps, n| {
         let b = roomy();
         (0..n).for_each(|at| b.put(nth(at)));
@@ -265,20 +265,6 @@ const ACTS: [Act; 10] = [
             b.cache.give_back_taken(0, &mut own);
         })
     }),
-    (
-        "a region is placed, and goes with one of its pages",
-        |steps, n| {
-            let (b, _) = one_run(n);
-            let pages = [nth(0), nth(1)];
-            let region = regions::region(0, 4096, 64);
-            steps.of(|| {
-                let placed = b.cache.place_region(&pages, b.cache.now(), &region, &b.at);
-                placed.unwrap();
-                let mut inner = b.cache.inner.lock();
-                b.cache.put_to_sleep(&mut inner, pages[1]);
-            })
-        },
-    ),
     ("a TLBI of an ASID for one vCPU", |steps, n| {
         let (b, _) = many_tables(n);
         let its = SpaceId::own(9, 0)..=SpaceId::own(9, 1);

@@ -66,8 +66,8 @@ impl<'a> Group<'a> {
         let mut group = Group {
             parts: Vec::new(),
             words: vec![0; WORDS],
-            used: Words::of_pages(1),
-            entries: Words::of_pages(1),
+            used: Words::of_page(),
+            entries: Words::of_page(),
             code: if can_join(&view) { 0 } else { MOST },
         };
         group.add(image, view);
@@ -127,7 +127,7 @@ impl<'a> Group<'a> {
         let (mut maps, mut ids) = (Vec::new(), Vec::new());
         let (mut exits, mut relocs) = (Vec::new(), Vec::new());
         let mut low = Vec::new();
-        let mut kept = Words::of_pages(1);
+        let mut kept = Words::of_page();
         for view in parts() {
             let grains = code.len().next_multiple_of(GRAIN as usize);
             // `int3`: nothing goes there.
@@ -147,7 +147,6 @@ impl<'a> Group<'a> {
             for way_out in view.exits() {
                 let host = base + way_out.host;
                 let to = usize::try_from(way_out.word).ok();
-                let to = to.filter(|_| !way_out.stays);
                 match to.and_then(|to| hosts.get(to)) {
                     None | Some(&NOWHERE) => exits.push(way(Way { host, ..way_out })),
                     Some(to) => {
@@ -166,7 +165,6 @@ impl<'a> Group<'a> {
             words: &self.words,
             rows,
             maps: &maps,
-            trail: &[],
             low: &low,
             entries: &entries,
             exits: &exits,
@@ -227,7 +225,6 @@ mod tests {
                 }
             }),
             v: [Home::Slot; 32],
-            made: Vec::new(),
         };
         let maps = [random.below(4), random.below(4) + 4].map(map).to_vec();
         let mut unit = Unit {
@@ -244,12 +241,7 @@ mod tests {
                     code[4..].fill(0);
                     let word = i64::from(random.below(3 * NEAR)) - i64::from(NEAR);
                     let (host, target) = (host + 3, word * 4);
-                    let stays = random.below(3) == 0;
-                    unit.exits.push(Exit {
-                        host,
-                        target,
-                        stays,
-                    });
+                    unit.exits.push(Exit { host, target });
                 }
                 1 => unit.relocs.push(Reloc::Stub {
                     at: host + 2,
@@ -323,9 +315,7 @@ mod tests {
             displacement.fill(0);
             let out = one.exits.iter().find(|out| out.host == host);
             match entry {
-                Some(entry) if !exit.stays => {
-                    out.is_none() && (host + 5).wrapping_add(to) == entry.host
-                }
+                Some(entry) => out.is_none() && (host + 5).wrapping_add(to) == entry.host,
                 _ => out.is_some_and(|out| *out == Exit { host, ..*exit }),
             }
         });

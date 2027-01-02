@@ -22,20 +22,19 @@ use unit::{Ctx, Row};
 use crate::area::{Entries, Entry, fetch, load_16, store_16};
 use crate::chunks::CHUNK;
 use crate::orders::step;
-use crate::regions::Region;
-use crate::x86::{EXIT_CALL, EXIT_LEN, Guesses, REGION_FRONT, SHUT_LEN};
-use crate::{Area, Found, InRegion, Key, NONE, Origin, State, UnitId, level};
+use crate::x86::{EXIT_CALL, EXIT_LEN, Guesses, SHUT_LEN};
+use crate::{Area, Found, Key, NONE, Origin, State, UnitId, level};
 use image::entered::Entered;
 use image::{GRAIN, Named, Notes};
 
 pub(crate) struct Placed {
     /// Of its page: a [`Key`], without the gap that has at its end.
     pub(crate) frame: u64,
-    place: Place,
+    va_page: u64,
     pub(crate) ctx: Ctx,
     /// Offset in the area.
     pub(crate) at: u32,
-    /// The bytes of the unit's own code, and [`IS_REGION`].
+    /// The bytes of the unit's own code.
     code: u32,
     /// [`Notes`].
     pub(crate) notes: Bytes,
@@ -45,25 +44,6 @@ pub(crate) struct Placed {
     /// Its page's words were its own in a copy that was begun behind this moment.
     #[cfg(feature = "checks")]
     pub(crate) since: AtomicU64,
-}
-
-/// There is less code than that.
-const IS_REGION: u32 = 1 << 31;
-
-/// Few units are regions, so a pointer of its own would be 8 bytes in each unit for nothing.
-union Place {
-    va_page: u64,
-    /// With [`IS_REGION`], from a box: all of its pages. Its own is the first one.
-    region: NonNull<Region>,
-}
-
-impl Drop for Placed {
-    fn drop(&mut self) {
-        if let Some(region) = self.region_at() {
-            // SAFETY: `new` had it from a box, and nobody has a reference by now.
-            drop(unsafe { Box::from_raw(region.as_ptr()) });
-        }
-    }
 }
 
 // There may be a million of them. What a monitor with `checks` has beside is for that alone.
@@ -147,37 +127,28 @@ impl Drop for Bytes {
 }
 
 impl Placed {
-    /// `code`: where its own begins in the area, and how long it is. A region's page is the first of its pages.
+    /// `code`: where its own begins in the area, and how long it is.
     pub(crate) fn new(
         key: Key,
         (at, len): (u32, u32),
         notes: Box<[u8]>,
-        region: Option<Box<Region>>,
         #[cfg(feature = "checks")] image: &crate::Image,
     ) -> Placed {
-        assert!(len < IS_REGION, "a unit has 2 GiB of code");
         let Key {
             frame,
             va_page,
             ctx,
         } = key;
-        let (code, place) = match region {
-            None => (len, Place { va_page }),
-            Some(region) => {
-                let region = NonNull::from(Box::leak(region));
-                (len | IS_REGION, Place { region })
-            }
-        };
         Placed {
             frame,
-            place,
+            va_page,
             ctx,
             at,
-            code,
+            code: len,
             notes: Bytes::new(notes),
             #[cfg(feature = "checks")]
             image: image.clone(),
-            // Until somebody says so, nothing is known of it. A region's words are not compared with those of its pages.
+            // Until somebody says so, nothing is known of it.
             #[cfg(feature = "checks")]
             since: AtomicU64::new(u64::MAX),
         }
@@ -185,36 +156,18 @@ impl Placed {
 
     /// The bytes of the unit's own code.
     pub(crate) fn code_len(&self) -> u32 {
-        self.code & !IS_REGION
-    }
-
-    /// What it has beside if it is a region.
-    pub(crate) fn region(&self) -> Option<&Region> {
-        // SAFETY: from the box that `new` had, which goes with `self`, and nothing changes it.
-        self.region_at().map(|region| unsafe { region.as_ref() })
-    }
-
-    fn region_at(&self) -> Option<NonNull<Region>> {
-        if self.code & IS_REGION == 0 {
-            return None;
-        }
-        // SAFETY: with this bit it is a region's.
-        Some(unsafe { self.place.region })
+        self.code
     }
 
     pub(crate) fn va_page(&self) -> u64 {
-        match self.region() {
-            Some(region) => region.va_page(),
-            // SAFETY: that of any other unit.
-            None => unsafe { self.place.va_page },
-        }
+        self.va_page
     }
 
     /// Its page.
     pub(crate) fn key(&self) -> Key {
         Key {
             frame: self.frame,
-            va_page: self.va_page(),
+            va_page: self.va_page,
             ctx: self.ctx,
         }
     }
@@ -245,30 +198,20 @@ impl Placed {
 
     /// Where its memory begins, in which there is a gate in front of the code.
     pub(crate) fn memory(&self) -> u32 {
-        if self.region().is_some() {
-            self.at - REGION_FRONT
-        } else {
-            self.at / GRAIN * GRAIN
-        }
+        self.at / GRAIN * GRAIN
     }
 
     /// What its allocations take.
     pub(crate) fn kept(&self) -> usize {
-        let region = self.region().map_or(0, |_| Region::KEPT);
+        let notes = kept(self.notes.whole());
         #[cfg(feature = "checks")]
-        let region = region + self.image.kept_to_compare();
-        kept(self.notes.whole()) + region
+        let notes = notes + self.image.kept_to_compare();
+        notes
     }
 
     /// The address of a word, counted from its page on.
     pub(crate) fn address(&self, word: i32) -> u64 {
         self.va_page().wrapping_add_signed(i64::from(word) * 4)
-    }
-
-    /// The page that a word of it is in, and the word's address.
-    fn place_of(&self, word: u32) -> (Key, u64) {
-        let its = self.region().and_then(|region| region.place_of(word));
-        its.unwrap_or_else(|| (self.key(), self.key().pc(word)))
     }
 }
 
@@ -591,9 +534,9 @@ impl Shared {
         slot: u32,
         unit: &Placed,
         notes: &Notes<'_>,
-        Named { row, map, made }: Named,
+        Named { row, map }: Named,
     ) -> Option<Origin> {
-        let (key, pc) = unit.place_of(row.word);
+        let key = unit.key();
         Some(Origin {
             unit: UnitId {
                 slot,
@@ -604,11 +547,7 @@ impl Shared {
             start: self.areas[level(unit.ctx)].area.run(unit.at + row.host),
             map,
             low: notes.low.at(row.host),
-            region: made.map(|made| InRegion {
-                first: unit.va_page(),
-                made,
-            }),
-            pc,
+            pc: key.pc(row.word),
             instruction: notes.source.word(row.word),
         })
     }
@@ -627,7 +566,7 @@ pub(crate) struct Units {
 /// What is known of a unit takes this, beside its notes.
 pub(crate) const KEPT: usize = image::rounded(size_of::<Held>());
 
-/// What the allocations of a unit with these [notes](to_keep) take, but for what a [region](Region::KEPT) has beside.
+/// What the allocations of a unit with these [notes](to_keep) take.
 pub(crate) fn kept(notes: &[u8]) -> usize {
     KEPT + image::block(notes)
 }
@@ -725,11 +664,7 @@ impl Units {
     /// Where a unit's memory begins, and how long it is. `has_gates`: vCPUs have marks.
     pub(crate) fn memory_of(&self, slot: u32, has_gates: bool) -> (u32, u32) {
         let (unit, stubs) = (self.of(slot), self[slot].stubs());
-        let shut = if has_gates && unit.region().is_none() {
-            SHUT_LEN
-        } else {
-            0
-        };
+        let shut = if has_gates { SHUT_LEN } else { 0 };
         let from = unit.memory();
         let code = unit.at - from + unit.code_len();
         (from, code + stubs.iter().sum::<u32>() + shut)
@@ -809,11 +744,7 @@ impl Units {
         if !held.is_null() {
             // SAFETY: this is the only `Units`, and it is borrowed mutably. No vCPU is in the unit, so none reads it.
             let unit = unsafe { &mut (*held).unit };
-            assert!(unit.region().is_none(), "a region is of many pages");
-            (unit.frame, unit.ctx) = (key.frame, key.ctx);
-            unit.place = Place {
-                va_page: key.va_page,
-            };
+            (unit.frame, unit.va_page, unit.ctx) = (key.frame, key.va_page, key.ctx);
         }
     }
 
@@ -910,14 +841,6 @@ impl Units {
         };
         Some((id, unit.notes().row(inside)?.row))
     }
-
-    /// The page and the address of the word that the code at a host address is of: the last one, if it is of several.
-    pub(crate) fn last_word_at(&self, host: u64) -> Option<(Key, u64)> {
-        // SAFETY: only this `Units` takes units out, and it is borrowed.
-        let (_, unit, inside) = unsafe { self.shared.at(host) }?;
-        let row = unit.notes().row(inside)?.row;
-        Some(unit.place_of(row.word + u32::from(row.len) - 1))
-    }
 }
 
 /// Of a slot without a unit.
@@ -971,17 +894,6 @@ impl Left {
         self.0.origin(slot, unit, &notes, notes.row(inside)?)
     }
 
-    /// Whether the code there is a region's.
-    ///
-    /// # Safety
-    ///
-    /// As for [`Left::origin`].
-    pub(crate) unsafe fn is_region(&self, host: u64) -> bool {
-        // SAFETY: the caller's word.
-        let at = unsafe { self.0.at(host) };
-        at.is_some_and(|(_, unit, _)| unit.notes().trail.is_region())
-    }
-
     /// The unit of a slot.
     ///
     /// # Safety
@@ -1016,7 +928,7 @@ impl Left {
         }
         // SAFETY: by its generation it is the unit that has the address, and so the caller's.
         let placed = unsafe { slot.unit() }?;
-        Some(placed.place_of(word))
+        Some((placed.key(), placed.key().pc(word)))
     }
 
     /// The first byte of the unit's code.

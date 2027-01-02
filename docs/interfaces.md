@@ -242,7 +242,7 @@ pub struct Request<'a> {
     pub ctx: Ctx,
     pub tagged: &'a [u16],    // words that have met addresses with a tag, or zeros and infinities that x86 has another answer to
     pub ends: &'a Words,      // words of the page, a bit each, that its units are entered at already
-    pub splits: &'a Words,    // words that end a unit wherever they are: a region is entered there, and nobody makes one
+    pub splits: &'a Words,    // words that end a unit wherever they are, and however it is entered: a debugger has a breakpoint there
     pub ways: Option<[&'a Words; 2]>, // the conditional branches that were seen to go on, and those that were seen to jump
     pub plan: &'a Plan,
     pub limit: u32,           // ARM instructions at most
@@ -262,9 +262,8 @@ pub struct Unit {
     pub entries: Vec<EntryPoint>,     // { word: u32, host: u32 }, each entered in the plan with flags Saved
     pub side: Vec<Row>,               // sorted by host offset
     pub maps: Vec<RegisterMap>,       // the register maps that rows name, beside the plan
-    pub exits: Vec<Exit>,             // { host: u32, target: i64, stays: bool }: direct branches that leave, a `jmp`, `call` or conditional jump by 4 bytes each, patchable: host is the opcode's last byte, and host + 1 is 4-aligned
+    pub exits: Vec<Exit>,             // { host: u32, target: i64 }: direct branches that leave, a `jmp`, `call` or conditional jump by 4 bytes each, patchable: host is the opcode's last byte, and host + 1 is 4-aligned
     pub relocs: Vec<Reloc>,
-    pub is_region: bool,              // of several pages: nobody goes on in its middle
     pub low: Vec<Low>,                // { first: u32, last: u32, register: u8, from_64: bool }: the zeros that a vCPU must have to go on at the rows that begin from first to last
 }
 pub enum Reloc { GuestPc { at: u32, add: i64 }, Stub { at: u32, id: Stub }, Known { at: u32, id: u32 }, Site { at: u32 } }
@@ -375,11 +374,6 @@ read to the translator adds it here, with what compares it. There are three kind
 | `tagged`, `ends`, `splits`, `ways` | where a tag is taken off, where the unit ends, what stands aside | nothing: form only |
 | whether a load of SHA-512's rounds could fault | the rounds as one instruction | the load itself, which faults if it can't be done |
 | `Ctx`, the page size, what the CPU can do | the code | they are part of the key, and of the number that the translation file is for |
-| *regions only:* the words behind it that write the flags | flags that are not made | they are in `used` |
-| *regions only:* the path that was seen | which way is followed | each branch on it is done, and leaves the region if it goes another way |
-| *regions only:* where a branch to a register, or a return, led | the way on | the code compares the address, unless the region itself did the call |
-| *regions only:* that memory still has a value that the region loaded or stored, how an address is aligned, whether a pointer is signed | what is left out behind it | the code tests it, and again each turn of a loop |
-| *regions only:* its other pages, their distance, and that they may be executed | code of several pages in one | the marks at its gate (section 7) |
 
 What a register holds is never known when a unit is made: it begins with none. Whether data may be read or written is up to the MMU, at each access.
 
@@ -585,8 +579,6 @@ impl Cache {
     /// `compare` and `tagged` take the lock only for a frame that may have been dropped or met a tag, and `digest` only for a page without units.
     pub fn compare(&self, frame: u64, since: Moment, words: &[u32]) -> bool; // false: there was no reason to. After an `ic`, with a copy taken since then: `find` finds again what was made from the same words
     pub fn place(&self, k: Key, walk: impl Into<Walk>, digest: Option<PageDigest>, u: &Image, at: &dyn Addresses) -> Result<(UnitId, u64), PlaceError>;   // the unit, and the address of its first byte. `Err(Later)`: much waits to be freed, and a part of it is; the vCPU takes its interrupts and then asks again
-    /// A unit with words of several pages, which is entered in the first ([below](#regions)). `since` is from before the first word of any of them was read. `Err(Alone)`: one of them sleeps, or no other unit begins there.
-    pub fn place_region(&self, pages: &[Key], since: Moment, u: &Image, at: &dyn Addresses) -> Result<UnitId, PlaceError>;
     /// The rest of a page's units that the translation file has, some at a time, once the first of them that is asked for is there: `is_new` says beforehand that the page has none.
     /// They take no room that others will need, and `link_page` links them to one another. `place_more` is false if the page changed, went or fell asleep since: it gets no more then.
     pub fn is_new(&self, k: &Key) -> bool;
@@ -599,13 +591,6 @@ impl Cache {
     pub unsafe fn pass(&self, host: u64) -> bool;
     pub fn ways(&self, k: &Key, words: &[u32], to: &mut Notes, breathe: &mut impl FnMut()) -> bool;
     pub fn go_by(&self, k: &Key, breathe: &mut impl FnMut());
-    /// For ways through code: whether a unit begins at a word, whether a region does, and which words are linked to which ones of other units (`Lead`). The page and the word of the
-    /// call that a pair of a return stack is from, and where the vCPU that is at a host address came into the unit there. `None`: there is no such unit any more.
-    pub fn is_start(&self, k: &Key, word: u32) -> bool;
-    pub fn has_region(&self, k: &Key, word: u32) -> bool;
-    pub fn leads(&self, k: &Key, breathe: &mut impl FnMut()) -> Vec<Lead>;
-    pub fn call(&self, pair: [u64; 2]) -> Option<(Key, u16)>;
-    pub fn entered(&self, host: u64) -> Option<(Key, u16)>;
     pub fn next_page(&self, after: Option<&Key>) -> Option<Key>;             // for whoever goes over all pages with units, one at a time
     pub fn next_in_turn(&self, turn: &mut Round, number: u64) -> Option<Key>; // the same for whoever seldom has the time for all of them: each turn begins at another page
     pub fn link(&self, exit: ExitId, to: Found) -> bool;                     // checked under the lock: false if either is gone, or rule 4 forbids it
@@ -626,9 +611,6 @@ impl Cache {
     pub fn met_unknown(&self, o: &Origin) -> bool;                           // the same for a branch by a pointer that couldn't be read when the unit was made: true at the first time
     pub fn tagged(&self, frame: u64, to: &mut Vec<u16>);                     // the words of a frame for which that is so, until its bytes change: for `translate`
     pub fn known(&self, k: &Key, to: &mut Words);                            // adds the words that the page's units can be entered at: for `translate`
-    pub fn split_at(&self, k: &Key, word: u16) -> bool;                         // the page's units end in front of the word from now on, and those that go on through it go; false: it is so already
-    pub fn is_split(&self, frame: u64, word: u16) -> bool;                   // whether that was so: no unit of the frame goes past the word
-    pub fn splits(&self, frame: u64, to: &mut Words);                        // adds these words of a frame, and those where a region was placed, until its bytes change: for `translate`
     pub fn look_up(&self, t: Table, pc: u64) -> Option<u64>;                 // the host address that translated code would find in the table; takes no lock
     pub fn enter(&self, t: Table, to: Found) -> bool;               // writes an `Entry`; checked in the same way, as a drop can come between `find` and here
     pub fn drop_frame(&self, frame: u64) -> Moment;                          // the bytes may have changed: IC
@@ -742,7 +724,7 @@ the page stay. It is still asleep then, and `find` asks of it what it asks of ea
 | Marks of a frame: changed bytes, digests, words that met tags; `Kept`'s | They go by frame and digest, and are the same for all |
 
 **Of the words that a unit was made from, the cache keeps their SHA-256 digest** and compares that; of up to 8, the words themselves. `Origin.instruction` is there only for what the CPU or a stub may leave the unit for: system and
-floating-point instructions, any with a `Reloc::Stub` in its row, and the loads and stores of a region; `None` for other arithmetic and branches. A host that shows code reads the memory for those.
+floating-point instructions and any with a `Reloc::Stub` in its row; `None` for other arithmetic and branches. A host that shows code reads the memory for those.
 
 **The word of any other load or store is read again at the fault** (`Host::word`), as few of them ever fault and all of them were a tenth of what the cache kept. It
 is the one that a fetch would find then, in the frame that the unit is from. That is the unit's word unless the guest has written another one and not said so yet, and then ARM lets
@@ -851,27 +833,6 @@ They say which ways have run: two bits for each conditional branch of the page, 
 - A vCPU that the VMM stops comes to that by an interrupt, so the one that works has breathed by then, and touches neither the guest's memory nor the cache until it goes on. At a reset and at the machine's end the monitor ends too, and what is half made with it.
 
 **What a vCPU places is run by others.** Its code, relocations and stubs are written before anybody can come there; then, by a store of 4 aligned bytes, a link or a gate leads to it, and x86 lets no CPU see the second store without the first. The memory may have been code before: it was given back only when every vCPU had been quiet since the last way there was cut. A CPU may still have fetched the old bytes by a wrong guess. So a vCPU that goes into units runs a serializing instruction, `iretq`, if any code was written, or a jump cut or sent to a gate, since it went in last, as both makers' manuals ask for (`Cache::go_in`, and `cache`'s `fresh`, which says too why one that comes there from another unit needs none).
-
-### Regions
-
-<a id="regions"></a>A region is a unit of several pages, entered at one word, with what else its usual way comes to behind that. Nothing makes one any more, and what the cache, the runtime and the file still have for them is on its way out ([plan.md](plan.md)):
-- **Words of up to 8 pages.** `Unit.used`, `entries` and `Row.word` count them through these pages, 4,096 for each, wherever they are: word 4,096 is the first one of the second page. So a word has 16 bits there as in every unit, and `Image::new` takes the copies of the pages one after the other. The first page is the one that the region is entered in. What
-  is counted in bytes, `Exit.target` and `Reloc::GuestPc`, is real, from the start of the first page. The image names each further page: its distance and its `PageDigest`, by which it is looked for. It is good only where all of them are at these distances
-  and have the words it was made from, by one SHA-256 digest of these words of all its pages, as each unit has one of its own.
-- **Every word that its code relies on is in `Unit.used`**, those behind its end too if they are why some flags are not made ([what a unit may rely on](#what-a-unit-may-rely-on)).
-- **It is entered through its gate only**, which tests, with one jump, the marks of all runs that its pages belong to. No link goes straight to it, not from its own page or run either. None is looked at inside: whatever takes a mark for all has its `dsb` wait until no vCPU is in translated code that it has not asked, and one that is
-  asked leaves its unit at the next row (section 9, rules 5 and 7).
-- **These marks also say that its pages are the right ones in this space.** From the moment it is placed it is tied to the pages as the cache knows them, by number and life, and so to their frames, and never to "the page at that distance". Another program may have the first page's frame and another page behind it: its vCPUs have walked to
-  that one, so they can't have the mark of the run that holds the region's second page, nor the one of a run that holds both.
-- **Its shut gate leads to the quick unit's gate**, which asks for the first page alone, and not to the runtime: a program for which it never opens must not leave translated code each time. The runtime knows nothing of it: `find` and `follow` give the quick unit, and only links and the lookup tables' entries for its word lead to its gate. What a
-  vCPU has lost by a TLBI it gets back from the quick unit, whose links to the other pages ask for them.
-- **It is dropped, never put to sleep**, as soon as one of its pages is dropped, put to sleep, moved to another address or given another run, and comes again from the file. The cache lists it with each of its pages.
-- **Rows as every unit has them, so exact state needs nothing new in the monitor.** A row belongs to one ARM instruction, and the rows are in the order in which the ARM CPU would do them on this way. At each place that can fault, or where an interrupt can end an instruction, the map says where every ARM register is. The optimizer writes registers and flags to the vCPU
-  only where it runs out of registers or at a way out, so the map says how to work a value out that is nowhere (`RegisterMap::made`): `Sum { reg, add }`, what a host register has plus a number; `Added(by)`, the same of the register's own place in the vCPU; `Kept { word, add }` of one of the vCPU's scratch words; `Value(i64)`; and `Pc(i32)`, an address so
-  many bytes from the first page. NZCV comes from the operands of a comparison (`FlagsAt::Of`), of one and up to two CCMPs behind it, each with its condition and its own flags (`Chain`), or is in its saved form where an operand would be (`Word`). An operand has a home like a register, or `Register { arm, add }`: what that ARM register has once all of them are
-  worked out, plus a number. Whoever takes the registers from a stop does all this once (`Origin::region`), as with `Smallest` now. Where nobody reads NZCV any more before it is written, a row may say `Saved` and have something else there, as a quick unit's does.
-- **Its words are compared as it is placed**, in the order that rule 6 wants: take `Cache::now`; find every one of its pages at its distance; read their words and compare the SHA-256 digest; then `place_region`, which refuses if a frame of any of these pages was dropped since that `now`, or one of them sleeps.
-- **In the file** its record is of a kind of its own, belongs to the page where it is entered and names the digests of the others. At an entry that both have it comes before a quick unit, whatever the order in the file.
 
 ## 8. Monitor, VM and QEMU (`mmu`, `gic`, `abi`)
 
@@ -1162,7 +1123,7 @@ CPU thread runs an x86 vCPU instead. It owns the KVM (later Hyper-V) calls, the 
    Only links inside a page that goes to sleep stay, as its units come back together. Those that lead out of it are cut too: it may wake in another run.
    **A page comes to a run before the first way leads to its units, and leaves it after the last one is gone.** A vCPU gets a run's mark for the pages that are in it then, between any two steps of whoever has the cache's lock. If a page
    left first, one that has another page there would get the mark, and a link that is still to be cut would lead it into code that it does not have. So `Cache::join` puts the page into the run, takes the marks of the others, and only then says of
-   the units which run they are of. A page that falls asleep or is cut has its regions, table entries and links cut before it is taken out (`Inner::leave`). One that goes to another run has its regions cut and the straight links to it and from it go to gates, and only then do its gates ask for that run and its units say that they are of it: whoever has found the pages there may have its mark before. All that is while it is of both runs and the old one gives nobody its mark without a look at it (`Cache::part_on`). For making room and for units that give way it is the same `cut`.
+   the units which run they are of. A page that falls asleep or is cut has its table entries and links cut before it is taken out (`Inner::leave`). One that goes to another run has the straight links to it and from it go to gates, and only then do its gates ask for that run and its units say that they are of it: whoever has found the pages there may have its mark before. All that is while it is of both runs and the old one gives nobody its mark without a look at it (`Cache::part_on`). For making room and for units that give way it is the same `cut`.
    Tests, and monitors with `checks`, look at this each time a page leaves.
    Other vCPUs may be running a link while it is written, so only its aligned 4-byte displacement ever changes, in one store, to a unit or a gate or back to the stub. The same is so for the mark that a gate asks for.
 5. **No memory of a dropped unit is reused** until every vCPU has called `quiet` since. The drop asks the others by an interrupt. A vCPU interrupted in translated code **leaves its unit at

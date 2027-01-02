@@ -96,7 +96,7 @@ fn homes(map: &RegisterMap) -> impl Iterator<Item = (usize, Option<usize>)> {
     all.filter_map(|(register, (home, first))| match home {
         Home::Reg(host) => Some((register, Some(first + usize::from(*host)))),
         Home::Slot => Some((register, None)),
-        Home::Smallest(_) | Home::Made => None,
+        Home::Smallest(_) => None,
     })
 }
 

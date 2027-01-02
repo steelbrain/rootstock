@@ -114,13 +114,7 @@ mod tests {
             used: std::iter::once(word..word + WORDS).collect(),
             entries: vec![EntryPoint { word, host: 0 }],
             side: (0..WORDS).map(row).collect(),
-            exits: exits
-                .map(|host| Exit {
-                    host,
-                    target: 0,
-                    stays: false,
-                })
-                .into(),
+            exits: exits.map(|host| Exit { host, target: 0 }).into(),
             code,
             ..Unit::default()
         };

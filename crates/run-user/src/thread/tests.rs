@@ -79,7 +79,6 @@ impl Bytes {
         self.0.exits.push(Exit {
             host: self.0.code.len() as u32,
             target: pages * cache::PAGE as i64,
-            stays: false,
         });
         self.then(&[JMP, 0, 0, 0, 0])
     }

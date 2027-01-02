@@ -139,13 +139,9 @@ impl Inner {
         })
     }
 
-    /// Where the code of an address of a unit's page is, if the unit is entered there. That of a region is `None`: nobody comes to it but by
-    /// its gate, and the page's units have the same address.
+    /// Where the code of an address of a unit's page is, if the unit is entered there.
     pub(crate) fn host_at(&self, slot: u32, pc: u64) -> Option<u64> {
         let unit = self.placed.of(slot);
-        if unit.region().is_some() {
-            return None;
-        }
         let word = u32::try_from(pc.wrapping_sub(unit.va_page()) / 4).ok()?;
         let host = unit.entries().of(word)?;
         Some(self.code[level(unit.ctx)].area.run(unit.at + host))
@@ -170,8 +166,7 @@ impl Inner {
             return;
         }
         let unit = self.placed.of(slot);
-        let host = unit.region().is_none().then(|| unit.entries().of(word));
-        if let Some(host) = host.flatten() {
+        if let Some(host) = unit.entries().of(word) {
             let start = Start::new(word, slot, unit.at + host);
             self.lead_to(key, Vec::from([start]), 0);
         }

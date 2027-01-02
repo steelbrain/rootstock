@@ -296,8 +296,6 @@ impl Inner {
                 return;
             };
             let word = ((pc - key.va_page) / 4) as u32;
-            let mut regions = page.regions.iter();
-            leads |= regions.any(|&slot| self.is_way_to_region(slot, pc, host));
             leads |= page.starts.entries().of(word).any(|start| {
                 let way = start.way();
                 let at = way.unwrap_or_else(|Gate(gate)| gate);
@@ -317,9 +315,7 @@ impl Inner {
             let unit = self.placed.of(slot);
             let is_awake = self.pages.get(&unit.key()).is_some_and(|page| !page.asleep);
             let is_known = self.changed.contains_key(&unit.frame);
-            // A region has words of other pages as well.
-            let is_asked =
-                self.placed[slot].is_live() && is_awake && !is_known && unit.region().is_none();
+            let is_asked = self.placed[slot].is_live() && is_awake && !is_known;
             if !is_asked {
                 return None;
             }
@@ -415,9 +411,6 @@ impl Inner {
             let leads = || {
                 let (link, unit) = (self.link_of(level, exit)?, unit);
                 let to = link.to();
-                if self.placed.of(to).region().is_some() {
-                    return Some(self.is_way_to_region(to, pc, host));
-                }
                 let (code, target) = (self.host_at(to, pc)?, self.placed.of(to));
                 let page = self.pages.get(&target.key())?;
                 let is_same = target.key() == unit.key();
@@ -448,11 +441,6 @@ impl Inner {
     fn flaw_in_gates(&self, slot: u32) -> Option<Flaw> {
         let unit = self.placed.of(slot);
         let level = level(unit.ctx);
-        if let Some(region) = unit.region() {
-            let is_right = !self.placed[slot].is_live() || self.is_gate_right(slot) == Some(true);
-            let (pc, host) = (region.pc, self.way_to_region(slot));
-            return (!is_right).then_some(Flaw::Gate { pc, host });
-        }
         let (area, page) = (&self.code[level].area, self.pages.get(&unit.key())?);
         let view = unit.image.view();
         let starts = page.starts.entries();

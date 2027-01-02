@@ -1,7 +1,5 @@
 //! Which host register holds which ARM register while translated code runs.
 
-use alloc::vec::Vec;
-
 use unit::{Home, RegisterMap};
 
 /// The host registers with a fixed task, by number.
@@ -151,7 +149,6 @@ impl Plan {
         let mut map = RegisterMap {
             x: [Home::Slot; 32],
             v: [Home::Slot; 32],
-            made: Vec::new(),
         };
         let general = core::array::from_fn(|n| (x[n], HOST[n]));
         for (arm, host) in general {

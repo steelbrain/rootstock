@@ -3,7 +3,6 @@
 crates/cache/src/extents.rs
 crates/cache/src/frames.rs
 crates/cache/src/guesses.rs
-crates/cache/src/leads.rs
 crates/cache/src/lib.rs
 crates/cache/src/lines.rs
 crates/cache/src/links.rs
@@ -15,7 +14,6 @@ crates/cache/src/pages
 crates/cache/src/pages.rs
 crates/cache/src/parts.rs
 crates/cache/src/queue.rs
-crates/cache/src/regions.rs
 crates/cache/src/runs.rs
 crates/cache/src/stops.rs
 crates/cache/src/ways.rs

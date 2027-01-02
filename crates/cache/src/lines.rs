@@ -93,12 +93,6 @@ impl Cache {
             if let Some(code) = inner.code_at(&key) {
                 code.set_digest(None);
             }
-            for slot in inner.regions_with(&key, |words| lines.have(key.frame, words)) {
-                let is_same = inner.is_region_still(slot, &mut words, &mut read);
-                if !is_same {
-                    inner.cut_region(slot);
-                }
-            }
             named.retain(|&slot| {
                 let (unit, since) = (inner.placed.of(slot), self.moments.now());
                 let is_same = unit
@@ -115,7 +109,6 @@ impl Cache {
                 inner.tagged.remove(key.frame);
                 self.cut(&mut inner, key, Some(&named), Why::Changed);
             }
-            self.retire_regions(&mut inner);
             inner = inner.give_way();
         }
         if let Some(at) = inner.compared.iter().position(|&at| at == lines.at) {

@@ -318,7 +318,6 @@ fn exit(out: &mut Unit, to: u32) {
     out.exits.push(Exit {
         host: out.code.len() as u32,
         target: i64::from(to) * 4,
-        stays: false,
     });
     out.code.extend([JMP, 0, 0, 0, 0]);
 }
@@ -3164,53 +3163,6 @@ fn a_program_runs_as_its_instructions_say_where_each_page_has_to_be_found() {
             limit: 1,
             marking,
             ..DEVICE
-        });
-    }
-}
-
-/// Another page may have the same digest.
-#[test]
-fn a_region_is_placed_only_where_its_words_are() {
-    const PROGRAM: [u32; 2] = [word(ADD, 8, 0), word(SVC, 2, 0)];
-    let mut words = vec![0; PAGE_WORDS];
-    words[..2].copy_from_slice(&PROGRAM);
-    let row = Row {
-        host: 0,
-        word: 0,
-        len: 2,
-        flags: FlagsAt::Saved,
-        map: MapId::PLAN,
-        commit: 0,
-        enter: false,
-    };
-    let mut region = Unit {
-        used: core::iter::once(0..2).collect(),
-        entries: vec![EntryPoint { word: 0, host: 0 }],
-        side: vec![row],
-        ..Unit::default()
-    };
-    exit(&mut region, 0);
-    let digest = PageDigest::of(&words);
-    for is_it in [true, false] {
-        words[1] ^= u32::from(!is_it);
-        let disk = Disk::default();
-        let kept = Kept::open(&disk, IDENTITY, Room::of(8 << 20));
-        let image = Image::new(&region, &words).unwrap();
-        kept.add_region(Ctx(0), &[(0, digest)], &image);
-        let setup = Setup {
-            program: &PROGRAM,
-            device: false,
-            marking: true,
-            ..DEVICE
-        };
-        ready(setup, Some(&kept), |machine, vcpu, runtime, translator| {
-            assert_eq!(runtime.run(vcpu, machine, translator), Stopped::Left);
-            let key = Key {
-                frame: FRAME,
-                va_page: PAGE,
-                ctx: Ctx(0),
-            };
-            assert_eq!(machine.cache.has_region(&key, 0), is_it);
         });
     }
 }

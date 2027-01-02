@@ -4,7 +4,7 @@
 //! save the flags, and `add al, 0x7f` with `sahf` puts them back into EFLAGS without `popf`.
 //! Nobody outside this module takes it apart.
 
-use unit::{Compared, FlagsAt, How, RegisterMap};
+use unit::FlagsAt;
 
 /// NZCV as `MRS x, NZCV` gives it: bits 31 to 28.
 pub type Nzcv = u32;
@@ -88,76 +88,7 @@ pub const fn to_arm(at: FlagsAt, saved: Flags, eflags: u64) -> Nzcv {
             let less = carry != swapped;
             nzcv(less, false, !less, false)
         }
-        // By the operands, which are not here: `of_operands`.
-        FlagsAt::Of { .. } | FlagsAt::Chain { .. } | FlagsAt::Word => saved.to_arm(),
     }
-}
-
-/// What a comparison of these two sets the flags to. `wide`: all 64 bits of them count, and not the lower half.
-#[must_use]
-pub const fn of_operands(how: How, wide: bool, a: u64, b: u64) -> Nzcv {
-    // The lower half where the sign and the carry of 64 bits are its own.
-    let up = if wide { 0 } else { 32 };
-    let (a, b) = (a << up, b << up);
-    let (result, c, v) = match how {
-        How::Sub => (
-            a.wrapping_sub(b),
-            a >= b,
-            a.cast_signed().overflowing_sub(b.cast_signed()).1,
-        ),
-        How::Add => (
-            a.wrapping_add(b),
-            a.overflowing_add(b).1,
-            a.cast_signed().overflowing_add(b.cast_signed()).1,
-        ),
-        How::And => (a & b, false, false),
-    };
-    nzcv(result >> 63 != 0, result == 0, c, v)
-}
-
-/// Whether a condition holds, by its number in ARM's instructions.
-#[must_use]
-pub const fn holds(cond: u8, flags: Nzcv) -> bool {
-    let (n, z) = (flags & N != 0, flags & Z != 0);
-    let (c, v) = (flags & C != 0, flags & V != 0);
-    let first = match cond >> 1 {
-        0 => z,
-        1 => c,
-        2 => n,
-        3 => v,
-        4 => c && !z,
-        5 => n == v,
-        6 => n == v && !z,
-        _ => return true,
-    };
-    first != (cond & 1 != 0)
-}
-
-/// The saved form of what rows have by the values of their operands. `None`: `at` says nothing of these.
-#[must_use]
-pub fn of_values(at: FlagsAt, operands: &[u64; RegisterMap::OPERANDS]) -> Option<Flags> {
-    let mut pairs = operands.as_chunks().0.iter();
-    let mut next = |Compared { how, wide }: Compared| {
-        let [a, b] = pairs.next().copied().unwrap_or_default();
-        of_operands(how, wide, a, b)
-    };
-    let nzcv = match at {
-        FlagsAt::Of { how, wide } => next(Compared { how, wide }),
-        FlagsAt::Chain { first, then } => {
-            let first = next(first);
-            then.into_iter().flatten().fold(first, |flags, link| {
-                let compared = next(link.compared);
-                if holds(link.cond, flags) {
-                    compared
-                } else {
-                    Nzcv::from(link.nzcv) << 28
-                }
-            })
-        }
-        FlagsAt::Word => return Some(Flags(operands[0] as u32)),
-        _ => return None,
-    };
-    Some(Flags::from_arm(nzcv))
 }
 
 /// The flags among EFLAGS that instructions of arithmetic set.
@@ -170,11 +101,7 @@ pub const fn to_eflags(at: FlagsAt, nzcv: Nzcv) -> u64 {
     let (n, z) = (nzcv & N != 0, nzcv & Z != 0);
     let (c, v) = (nzcv & C != 0, nzcv & V != 0);
     let (carry, unordered, zero, sign, overflow) = match at {
-        FlagsAt::Saved
-        | FlagsAt::SavedAnd(_)
-        | FlagsAt::Of { .. }
-        | FlagsAt::Chain { .. }
-        | FlagsAt::Word => return 0,
+        FlagsAt::Saved | FlagsAt::SavedAnd(_) => return 0,
         FlagsAt::Borrow => (!c, false, z, n, v),
         FlagsAt::Carry => (c, false, z, n, v),
         FlagsAt::Logic => (false, false, z, n, false),
@@ -191,7 +118,7 @@ pub const fn to_eflags(at: FlagsAt, nzcv: Nzcv) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use unit::{HostFlags, Then};
+    use unit::HostFlags;
 
     use super::*;
 
@@ -210,71 +137,6 @@ mod tests {
             let saved = Flags::from_arm(arm);
             assert_eq!(to_arm(FlagsAt::Saved, saved, !0), arm);
             assert_eq!(to_arm(FlagsAt::SavedAnd(HostFlags(3)), saved, !0), arm);
-        }
-    }
-
-    #[test]
-    fn operands_say_what_arm_makes_of_them() {
-        const N: Nzcv = super::N;
-        const Z: Nzcv = super::Z;
-        const C: Nzcv = super::C;
-        const V: Nzcv = super::V;
-        let min = 1 << 63;
-        for (how, wide, a, b, flags) in [
-            (How::Sub, true, 5, 5, Z | C),
-            (How::Sub, true, 4, 5, N),
-            (How::Sub, true, min, 1, C | V),
-            (How::Sub, false, 1 << 40 | 7, 7, Z | C),
-            (How::Sub, false, 1 << 31, 1, C | V),
-            (How::Add, true, u64::MAX, 1, Z | C),
-            (How::Add, true, min - 1, 1, N | V),
-            (How::Add, false, 0xffff_ffff, 1, Z | C),
-            (How::And, true, min | 1, min, N),
-            (How::And, false, min, min, Z),
-        ] {
-            assert_eq!(
-                of_operands(how, wide, a, b),
-                flags,
-                "{how:?} {wide} {a:#x} {b:#x}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_comparison_on_a_condition_says_what_arm_makes_of_it() {
-        let compared = |how| Compared { how, wide: true };
-        let link = |cond, nzcv, how| {
-            Some(Then {
-                cond,
-                nzcv,
-                compared: compared(how),
-            })
-        };
-        // cmp a, b; ccmp c, d, #4, ne; ccmn e, f, #1, eq
-        let at = FlagsAt::Chain {
-            first: compared(How::Sub),
-            then: [link(1, 4, How::Sub), link(0, 1, How::Add)],
-        };
-        let of = |operands: &[u64; 6]| of_values(at, operands).map(Flags::to_arm);
-        assert_eq!(
-            of(&[1, 1, 0, 9, 0, 0]),
-            Some(Z),
-            "the second's own, by which the third compares"
-        );
-        assert_eq!(of(&[1, 2, 3, 3, u64::MAX, 1]), Some(Z | C));
-        assert_eq!(of(&[1, 2, 3, 4, 0, 0]), Some(V), "the last one's own");
-        let word = Flags::from_arm(N | V);
-        let operands = [word.0.into(), 1, 2, 3, 4, 5];
-        assert_eq!(
-            of_values(FlagsAt::Word, &operands).map(|flags| flags.0),
-            Some(word.0)
-        );
-        assert!(of_values(FlagsAt::Saved, &operands).is_none());
-        for flags in 0..16 {
-            for cond in 0..14 {
-                let other = holds(cond ^ 1, flags << 28);
-                assert_ne!(holds(cond, flags << 28), other, "{cond} {flags}");
-            }
         }
     }
 

@@ -67,16 +67,11 @@ fn keep(
 }
 
 fn again(kept: &Kept<'_>, words: &[u32], ways: [&[u32]; 2]) -> Renewed {
-    again_split(kept, words, ways, &[])
-}
-
-fn again_split(kept: &Kept<'_>, words: &[u32], ways: [&[u32]; 2], splits: &[u32]) -> Renewed {
     let page = Page {
         words,
         va_page: 0x40_0000,
         ctx: Ctx(0),
         tagged: &[],
-        splits: &only(splits),
         ways: &ways.map(only),
     };
     let digest = PageDigest::of(words);
@@ -139,28 +134,6 @@ fn a_loop_made_again_is_whole_whoever_began_in_its_middle() {
     assert!(!exits.iter().any(|exit| exit.target < 4 * 4), "{exits:?}");
     // Its middle is entered still.
     assert!(unit(2).unwrap().entry(2).is_some());
-}
-
-#[test]
-fn a_loop_made_again_is_left_where_a_region_is_entered() {
-    // sub x0, x0, #1; cbz x1, to the ret; cbnz x0, to 0; ret
-    let words = page(&[0xd100_0400, 0xb400_0041, 0xb5ff_ffc0, RET]);
-    // Without a region it only gets short jumps, which it has from then on.
-    for (splits, is_left) in [(&[][..], false), (&[0], true)] {
-        let file = InMemory::new(1 << 24);
-        let kept = open(&file);
-        keep(&kept, &words, 0, &[], &mut NoPeek).unwrap();
-        let make = || again_split(&kept, &words, [&[1], &[]], splits);
-        assert_eq!(make(), Renewed::Units(1));
-        assert_eq!(make(), Renewed::Same);
-        // The next start has it.
-        assert!(kept.save() && kept.save());
-        let next = open(&file);
-        let new = next.unit(PageDigest::of(&words), Ctx(0), 0, &words);
-        let exits = &new.unwrap().unit().unwrap().exits;
-        let is_exit = exits.iter().any(|exit| exit.target == 0);
-        assert_eq!(is_exit, is_left, "{exits:?}");
-    }
 }
 
 #[test]

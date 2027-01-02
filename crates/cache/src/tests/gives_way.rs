@@ -242,7 +242,6 @@ fn units_that_get_the_slots_of_a_page_that_is_asked_for_its_ways_are_not_taken_f
         Stop,
         GoBy,
         Ways,
-        Leads,
     }
     // The second time that a page is asked to stop lies between the copy of what its unit says and the stops.
     for (ask, when) in [
@@ -250,11 +249,10 @@ fn units_that_get_the_slots_of_a_page_that_is_asked_for_its_ways_are_not_taken_f
         (Ask::Stop, 2),
         (Ask::GoBy, 1),
         (Ask::Ways, 1),
-        (Ask::Leads, 1),
     ] {
         let two = TwoBranches::new();
         let b = &two.b;
-        let [old, new, to] = [key(1, A), key(9, A), key(3, A + PAGE)];
+        let [old, new] = [key(1, A), key(9, A)];
         b.place(old, &two.unit).unwrap();
         let mut others = 0;
         let mut others_do = || {
@@ -268,17 +266,12 @@ fn units_that_get_the_slots_of_a_page_that_is_asked_for_its_ways_are_not_taken_f
             let unit = b.place(new, &two.unit).unwrap();
             assert_eq!([unit.unit.slot][..], had);
             match ask {
-                Ask::Stop | Ask::Leads => {}
+                Ask::Stop => {}
                 Ask::GoBy => assert!(two.stop(&new, &Notes::new(&two.words))),
                 Ask::Ways => {
                     assert!(two.stop(&new, &Notes::new(&two.words)));
                     assert!(two.come(unit, 2));
                 }
-            }
-            if ask == Ask::Leads {
-                let there = b.place(to, &piece(3, 0)).unwrap();
-                let stub = jump(unit.host + 8 * 3 + 3);
-                assert!(b.cache.link(ExitId(stub + 5), there));
             }
         };
         let [on, jumped] = [&Words::NONE; 2];
@@ -299,7 +292,6 @@ fn units_that_get_the_slots_of_a_page_that_is_asked_for_its_ways_are_not_taken_f
                 let is_new = b.cache.ways(&old, &two.words, &mut known, &mut others_do);
                 assert!(!is_new);
             }
-            Ask::Leads => assert_eq!(b.cache.leads(&old, &mut others_do), []),
         }
         assert!(others >= when, "{ask:?}");
     }

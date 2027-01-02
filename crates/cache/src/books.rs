@@ -259,11 +259,10 @@ impl Inner {
             let (is_live, unit) = (self.placed[slot].is_live(), self.placed.of(slot));
             notes += unit.kept();
             unfreed += if is_live { 0 } else { unit.kept() };
-            let is_region = unit.region().is_some();
             let is_listed = listed.contains(&slot);
             assert!(
-                is_listed == (is_live && !is_region),
-                "slot {slot}, live: {is_live}, listed: {is_listed}, region: {is_region}"
+                is_listed == is_live,
+                "slot {slot}, live: {is_live}, listed: {is_listed}"
             );
         }
         assert_eq!(self.units, self.units_there().count(), "units");

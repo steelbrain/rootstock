@@ -95,11 +95,10 @@ fn frames_that_are_given_back_are_forgotten_without_a_list_of_them() {
     b.place(key(7, A), &piece(0, 0)).unwrap();
     let mut inner = b.cache.inner.lock();
     for frame in 0..20_000 {
-        inner.splits.get_or_insert_with(frame, || vec![(1, true)]);
         inner.tagged.get_or_insert_with(frame, || vec![1]);
     }
     let asked = largest(|| inner.forget(&(0..=u64::MAX)));
     // Those of the frame that still has a page stay.
-    assert_eq!((inner.splits.len(), inner.tagged.len()), (1, 1));
+    assert_eq!(inner.tagged.len(), 1);
     assert!(asked < FRAME, "{asked} bytes");
 }

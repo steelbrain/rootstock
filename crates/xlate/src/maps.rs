@@ -213,7 +213,6 @@ const FREE: u16 = u16::MAX;
 const NOWHERE: RegisterMap = RegisterMap {
     x: [Home::Slot; 32],
     v: [Home::Slot; 32],
-    made: Vec::new(),
 };
 
 /// Puts into a map, where it says of `others` something else, where the registers are.

@@ -1,8 +1,6 @@
 //! What the cache knows of x86-64's encoding: displacements, relocations, and the stub of an exit.
 
-use alloc::vec::Vec;
-
-use image::{GRAIN, REGION_PAGES};
+use image::GRAIN;
 use unit::{CALL, JMP, Reloc};
 
 use crate::area::Room;
@@ -49,10 +47,7 @@ pub(crate) const FRONT: u32 = unit::BEGINS_AT;
 pub(crate) const FRONT_GATE_LEN: u32 = 13;
 pub(crate) const SHUT_LEN: u32 = 15;
 
-/// How far into its memory a region begins, right behind its gate. A multiple of 16, as [`FRONT`] is: constants of 16 bytes in the code
-/// are read in ways that fault anywhere else.
-pub(crate) const REGION_FRONT: u32 = 64;
-const _: () = assert!(FRONT % 16 == 0 && REGION_FRONT % 16 == 0);
+const _: () = assert!(FRONT % 16 == 0);
 
 /// The displacement from the end of the 4 bytes at `at` to `to`.
 pub(crate) fn displacement(at: u64, to: u64) -> Option<u32> {
@@ -228,55 +223,7 @@ pub(crate) fn front_gate(
     (front, end)
 }
 
-/// The gate of a region, which is right in front of its `entry`: that is reached if none of the bytes is 0 that are so far from the
-/// state register, and otherwise `shut`, another gate for the same address. The bytes are 0 or 1. So there is one jump, however many there are.
-pub(crate) fn region_gate(entry: u64, flags: &[u32], shut: u64) -> Vec<u8> {
-    let mut code = Vec::with_capacity(REGION_FRONT as usize);
-    if let [flag] = flags {
-        code.extend(GATE_OPCODE); // cmp byte ptr [rbp + disp32], imm8
-        code.extend(flag.to_le_bytes());
-        code.push(0);
-    } else {
-        for (n, flag) in flags.iter().enumerate() {
-            // movzx eax, byte ptr [rbp + disp32], and then and al, byte ptr [rbp + disp32]
-            code.extend(if n == 0 {
-                &REGION_OPCODE[..]
-            } else {
-                &[0x22, 0x85]
-            });
-            code.extend(flag.to_le_bytes());
-        }
-    }
-    code.extend([0x0f, 0x84]); // je
-    code.extend((shut.wrapping_sub(entry) as u32).to_le_bytes());
-    assert_eq!(code.len() as u32, region_gate_len(flags.len()), "a gate");
-    code
-}
-
-/// How a region's gate begins that asks for more than one mark.
-pub(crate) const REGION_OPCODE: [u8; 3] = [0x0f, 0xb6, 0x85];
-
-/// For so many marks.
-const fn region_gate_len(marks: usize) -> u32 {
-    7 + 6 * marks as u32
-}
-
-const _: () = assert!(region_gate_len(REGION_PAGES) <= REGION_FRONT);
-
-/// Where in a [`GRAIN`] the gates of regions begin. No other gate begins at one of these.
-pub(crate) fn region_gates() -> impl Iterator<Item = u32> {
-    (1..=REGION_PAGES).map(|marks| REGION_FRONT - region_gate_len(marks))
-}
-
-/// Where the gate at an offset of an area leads when it is shut, if it is a region's: to the gate of the page's own unit for that address.
-pub(crate) fn beside_region(gate: u32, load: impl FnOnce(u32) -> u32) -> Option<u32> {
-    region_gates().any(|at| at == gate % GRAIN).then(|| {
-        let entry = gate / GRAIN * GRAIN + REGION_FRONT;
-        entry.wrapping_add(load(entry - 4))
-    })
-}
-
-/// Where the gate at an offset of an area leads to, if it is no region's. `load` reads 4 bytes of that. A gate in front of a unit
+/// Where the gate at an offset of an area leads to. `load` reads 4 bytes of that. A gate in front of a unit
 /// lies where no other does.
 pub(crate) fn behind_gate(gate: u32, load: impl FnOnce(u32) -> u32) -> u32 {
     if gate % GRAIN == FRONT - FRONT_GATE_LEN {

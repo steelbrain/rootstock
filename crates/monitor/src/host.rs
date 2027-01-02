@@ -1182,8 +1182,7 @@ impl Monitor {
         };
         let mut words = vec::Vec::new();
         let words = guest::words(&key, &mut words);
-        // A region has a path too, which nobody has kept.
-        if !image.is_of(words) || image.is_region() {
+        if !image.is_of(words) {
             return;
         }
         let number = self.here.number;
@@ -1202,9 +1201,7 @@ impl Monitor {
         cache().tagged(key.frame, &mut tagged);
         let profile = MACHINE.get().kept.profile(digest, key.ctx);
         let notes = profile.and_then(|profile| unit::notes::Notes::decode(profile.bytes(), words));
-        let mut splits = unit::Words::NONE;
-        cache().splits(key.frame, &mut splits);
-        let ways = notes.map(|notes| (notes.all_ways(words), splits));
+        let ways = notes.map(|notes| notes.all_ways(words));
         let mut reads = Reads {
             host: self,
             vcpu,

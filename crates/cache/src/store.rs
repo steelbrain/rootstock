@@ -1353,15 +1353,9 @@ mod tests {
             maps: vec![RegisterMap {
                 x,
                 v: [Home::Reg(31); 32],
-                made: Vec::new(),
             }],
-            exits: vec![Exit {
-                host: 3,
-                target,
-                stays: false,
-            }],
+            exits: vec![Exit { host: 3, target }],
             relocs,
-            is_region: false,
             low: [(0, 3, false), (0, 0, true), (4, 31, true)]
                 .map(|(first, register, from_64)| Low {
                     first,

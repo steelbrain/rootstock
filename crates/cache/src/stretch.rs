@@ -99,7 +99,7 @@ impl Cache {
             } else {
                 Went::ByBlock
             };
-            self.cut_some(&mut inner, &mut slots, how);
+            self.cut_some(&mut inner, &slots, how);
             went += u64::from(inner.unfreed[level] - before);
             inner = inner.give_way();
         }
@@ -139,28 +139,16 @@ impl Cache {
         None
     }
 
-    /// Cuts off units of one page for their room, and regions that begin there.
-    fn cut_some(&self, inner: &mut Inner, slots: &mut Vec<u32>, went: Went) {
+    /// Cuts off units of one page for their room.
+    fn cut_some(&self, inner: &mut Inner, slots: &[u32], went: Went) {
         let Some(&first) = slots.first() else {
             return;
         };
         let key = inner.placed.of(first).key();
-        slots.retain(|&slot| {
-            let is_region = inner.placed.of(slot).region().is_some();
-            // One may have gone with a unit that it is entered at.
-            if is_region && inner.placed[slot].is_live() {
-                inner.cut_region(slot);
-                inner.gone[Why::Code as usize] += 1;
-            }
-            !is_region
-        });
-        self.retire_regions(inner);
-        if !slots.is_empty() {
-            if !inner.has_others(&key, slots) {
-                inner.remember(&key);
-            }
-            self.cut_for(inner, key, Some(slots), Why::Code, Some(went));
+        if !inner.has_others(&key, slots) {
+            inner.remember(&key);
         }
+        self.cut_for(inner, key, Some(slots), Why::Code, Some(went));
     }
 }
 

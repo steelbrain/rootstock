@@ -151,7 +151,6 @@ impl Translate for Small {
         out.exits.push(Exit {
             host: out.code.len() as u32,
             target: i64::from(to.unwrap_or(at as i32)) * 4,
-            stays: false,
         });
         out.code.extend([JMP, 0, 0, 0, 0]);
         out.used.push(entry..at);

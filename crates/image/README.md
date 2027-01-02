@@ -11,7 +11,6 @@ What is here decides what the bytes of the translation file mean, and [`xlate`](
 
 - `src/image.rs`: `Image`, its parts, and a unit made from it again.
 - `src/side.rs`, `src/side/forms.rs`: the rows. `src/side/frequent.rs`: what most of them say, counted as [`cache`](../cache)'s README says. `src/maps.rs`: where registers are. `src/source.rs`: which words it was made from.
-- `src/trail.rs`: the rows of a region, and where the registers are in each.
 - `src/join.rs`: several as one.
 - `src/reader.rs`: numbers and lists in bytes that may be anything. `src/sha256.rs`: the digest of the words.
 

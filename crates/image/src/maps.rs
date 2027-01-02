@@ -77,7 +77,6 @@ fn map_of(homes: &[u8; 64]) -> RegisterMap {
     let mut map = RegisterMap {
         x: [Home::Slot; 32],
         v: [Home::Slot; 32],
-        made: Vec::new(),
     };
     let (x, v) = homes.split_at(32);
     for (to, &code) in map.x.iter_mut().zip(x) {
@@ -204,8 +203,6 @@ fn members(mut bits: u64) -> impl Iterator<Item = usize> {
 /// A home as one byte: the number of a host register stands for itself.
 pub(crate) const fn code_of(home: Home) -> u8 {
     match home {
-        // Only a region has it, and packs its maps by itself.
-        Home::Made => Homes::SLOT,
         Home::Reg(number) => number,
         Home::Slot => Homes::SLOT,
         Home::Smallest(register) => Homes::SMALLEST | register,
@@ -241,7 +238,6 @@ mod tests {
                     Home::Slot
                 }
             }),
-            made: Vec::new(),
         };
         let mut second = first.clone();
         (second.x[0], second.x[31]) = (Home::Slot, Home::Reg(15));
@@ -249,7 +245,6 @@ mod tests {
         let empty = RegisterMap {
             x: [Home::Slot; 32],
             v: [Home::Slot; 32],
-            made: Vec::new(),
         };
         let all = [first, second.clone(), second, empty];
         let mut bytes = Vec::new();

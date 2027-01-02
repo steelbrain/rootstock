@@ -5,7 +5,6 @@
 //! that is linked, or wherever the list says, as a branch to a register does. So a program's code does nothing, and is
 //! wrong only where it is another page's than the vCPU may run. A unit holds two that do the same: the second is for who
 //! comes back to the middle.
-use core::ops::Range;
 use core::ptr::NonNull;
 use core::sync::atomic::Ordering::{Relaxed, SeqCst};
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize};
@@ -16,7 +15,7 @@ use std::vec::Vec;
 
 use cache::{
     Addresses, Area, Asked, Cache, Entry, Found, Gates, Image, Key, Level, Look, MARKS, MarkSet,
-    Moment, OfTable, PlaceError, Says, SiteId, Walks,
+    Moment, OfTable, Says, SiteId, Walks,
 };
 use mmu::{Access, Op, Regime, Registers, Tables};
 use runtime::{
@@ -67,16 +66,10 @@ pub(crate) enum Do {
     /// For all vCPUs, or this one.
     Tlbi(Drop, All),
     Dsb,
-    /// Places a [region](cache::regions) of these two pages, by their frames and addresses, that begins at the first one.
-    Region([(u64, u64); 2]),
-    /// The same of three pages.
-    Wide([(u64, u64); 3]),
-    /// EL0 asks for another unit in place of the one that it is in, which goes alone. In a region it asks for nothing.
+    /// EL0 asks for another unit in place of the one that it is in, which goes alone.
     Met,
     /// Has all units of EL0 go by [where they stopped](Cache::go_by), and stop where any way on begins.
     Stops,
-    /// Has the units of a page [end](Cache::split_at) in front of its second instruction, by its frame and address.
-    Split(u64, u64),
     /// Goes on once this has been said so often.
     Await(usize),
     /// The same, but it sleeps in the monitor until then.
@@ -92,8 +85,8 @@ pub(crate) enum All {
     Here,
 }
 
-/// In place of a program: this is no vCPU of the cache's, but the monitor's own, which nobody waits for. It places regions, splits units and
-/// has them stop while all others run. Such ones are the last of a history.
+/// In place of a program: one without work, who is away, so that nobody waits for it. It has units stop while all others run. Such ones are
+/// the last of a history.
 pub(crate) const HELPS: Program = (0, 1);
 
 /// What a history starts with.
@@ -143,9 +136,6 @@ const STUB_LEN: u32 = 5;
 /// So far behind the others is the stub for a branch that asks.
 const ASKS: u64 = 16;
 
-/// A region has a piece for each page, one behind the other. Each begins with this, how many there are, and which one it is.
-const PIECE: u32 = 32;
-const IN_REGION: u8 = 0x9b;
 const INT3: u8 = 0xcc;
 
 /// `rsp` of an empty return stack, and the bytes of a pair.
@@ -161,20 +151,16 @@ pub(crate) enum Event {
     Waits,
     /// Another vCPU's store to a table or to code, or its `TLBI`, comes while a vCPU looks for the code that it goes to next.
     Overtaken,
-    /// A vCPU goes from one page to the other in a region.
-    InRegion,
     /// It comes to a stop, and by the time that it is let on that was put back, or is there anew.
     Stopped,
     /// A unit goes by [`Do::Met`].
     Met,
     /// A page of code is used at another address than it was made for.
     Moved,
-    /// A drop overtakes who [`HELPS`] with a region.
-    Refused,
 }
 
 /// How many kinds there are, by the last one.
-pub(crate) const EVENTS: usize = Event::Refused as usize + 1;
+pub(crate) const EVENTS: usize = Event::Moved as usize + 1;
 
 struct Guest {
     cpus: Mutex<Cpus>,
@@ -415,18 +401,18 @@ impl<'a> Own<'a> {
     }
 
     /// The unit at the host address `at` is what the vCPU runs now: it must be one that an ARM CPU could run. Returns the ARM
-    /// address and the host's of its start, or of its piece in a region.
+    /// address and the host's of its start.
     fn check(&self, at: u64) -> (u64, u64) {
         // SAFETY: only read. If the cache is wrong, and gave the unit's memory away, this finds another one, or none.
         let origin = unsafe { self.shared.cache.origin(at) };
         let Some(origin) = origin else {
             panic!("vCPU {} runs what is no unit any more", self.number);
         };
-        let host = origin.start - u64::from(origin.row.host % PIECE);
+        let host = origin.start - u64::from(origin.row.host);
         let its_pc = (host + u64::from(ITS_PC)) as *const u64;
         // SAFETY: only read, in the unit.
         let its_pc = unsafe { its_pc.read_volatile() };
-        let second = u64::from(origin.row.host % PIECE == SECOND);
+        let second = u64::from(origin.row.host == SECOND);
         assert_eq!(
             its_pc + second * 4,
             origin.pc,
@@ -534,16 +520,6 @@ impl<'a> Own<'a> {
                 }
             }
         }
-    }
-
-    /// Where the unit's code is, of which there is a piece at `host`, if it is a region.
-    fn region(host: u64) -> Option<Range<u64>> {
-        // SAFETY: only read, in the unit's code, before its jumps.
-        let [is_region, count, n] = unsafe { (host as *const [u8; 3]).read_volatile() };
-        (is_region == IN_REGION).then(|| {
-            let start = host - u64::from(n) * u64::from(PIECE);
-            start..start + u64::from(count) * u64::from(PIECE)
-        })
     }
 
     /// The other vCPUs have nothing more to do.
@@ -658,51 +634,32 @@ impl<'a> Own<'a> {
 
     /// The unit that a jump to `at` gets to, which is that or the gate in front of it. An error is the ARM address behind
     /// a gate that is shut.
-    fn pass(&self, mut at: u64) -> Result<u64, u64> {
-        loop {
-            // SAFETY: a gate's bytes, or a unit's. If the cache is wrong they are others by now, which `check` finds.
-            let byte = |at: u64| unsafe { (at as *const u8).read_volatile() };
-            let has = |at: u64, all: &[u8]| (at..).zip(all).all(|(at, its)| byte(at) == *its);
-            let four = |at: u64| u32::from_le_bytes([0, 1, 2, 3].map(|n| byte(at + n)));
-            let is_marked = |at: u64| {
-                step();
-                self.marks[(four(at) - MARKED) as usize].load(SeqCst) != 0
-            };
-            let (is_open, behind);
-            if has(at, &[0x0f, 0xb6, 0x85]) {
-                // A region's: movzx eax, byte ptr [rbp + the mark's place]; and al, the next one's; je the other gate
-                let mut all = is_marked(at + 3);
-                at += 7;
-                while has(at, &[0x22, 0x85]) {
-                    all &= is_marked(at + 2);
-                    at += 6;
-                }
-                (is_open, behind) = (all, at);
-            } else if has(at, &[0x80, 0xbd]) && byte(at + 6) == 0 {
-                // cmp byte ptr [rbp + the mark's place], 0; jne the unit, or for one right in front of it, je the other part
-                (is_open, behind) = (is_marked(at + 2), at + 7);
-            } else {
-                return Ok(at);
-            }
-            assert_eq!(byte(behind), 0x0f, "a gate");
-            let next = behind + 6;
-            let to = next.wrapping_add_signed(four(behind + 2).cast_signed().into());
-            let (open, shut) = if byte(behind + 1) == 0x84 {
-                (next, to)
-            } else {
-                (to, next)
-            };
-            step();
-            if is_open {
-                return Ok(open);
-            }
-            if !has(shut, &[0x80, 0xbd]) {
-                // SAFETY: mov rax, the address: a part of the gate, written with it.
-                return Err(unsafe { ((shut + 2) as *const u64).read_unaligned() });
-            }
-            // That of the page's own unit.
-            at = shut;
+    fn pass(&self, at: u64) -> Result<u64, u64> {
+        // SAFETY: a gate's bytes, or a unit's. If the cache is wrong they are others by now, which `check` finds.
+        let byte = |at: u64| unsafe { (at as *const u8).read_volatile() };
+        let has = |at: u64, all: &[u8]| (at..).zip(all).all(|(at, its)| byte(at) == *its);
+        let four = |at: u64| u32::from_le_bytes([0, 1, 2, 3].map(|n| byte(at + n)));
+        // cmp byte ptr [rbp + the mark's place], 0; jne the unit, or for one right in front of it, je the other part
+        if !has(at, &[0x80, 0xbd]) || byte(at + 6) != 0 {
+            return Ok(at);
         }
+        step();
+        let is_open = self.marks[(four(at + 2) - MARKED) as usize].load(SeqCst) != 0;
+        let behind = at + 7;
+        assert_eq!(byte(behind), 0x0f, "a gate");
+        let next = behind + 6;
+        let to = next.wrapping_add_signed(four(behind + 2).cast_signed().into());
+        let (open, shut) = if byte(behind + 1) == 0x84 {
+            (next, to)
+        } else {
+            (to, next)
+        };
+        step();
+        if is_open {
+            return Ok(open);
+        }
+        // SAFETY: mov rax, the address: a part of the gate, written with it.
+        Err(unsafe { ((shut + 2) as *const u64).read_unaligned() })
     }
 
     /// Runs units from the one at `frame.rip` on, until one asks for something.
@@ -733,7 +690,6 @@ impl<'a> Own<'a> {
             }
             let (pc, host) = self.check(frame.rip);
             self.go_over(frame.rip);
-            let region = Own::region(host);
             let el1 = vcpu.private.ctx.has(Ctx::EL1);
             if !el1 {
                 let now = if frame.rip == host { pc } else { pc + 4 };
@@ -755,10 +711,7 @@ impl<'a> Own<'a> {
                 }
                 Some(Do::Loop(to)) => to,
                 Some(Do::Bl(to)) if !el1 => {
-                    // Nobody comes back to the middle of a region.
-                    if region.is_none() {
-                        self.push(frame, el1, pc);
-                    }
+                    self.push(frame, el1, pc);
                     to
                 }
                 Some(Do::KernelBl(to)) if el1 => {
@@ -787,7 +740,7 @@ impl<'a> Own<'a> {
                     // SAFETY: the vCPU is in the unit.
                     let origin = unsafe { self.shared.cache.origin(frame.rip) };
                     // Of EL1's own nobody asks for another.
-                    if let Some(origin) = origin.filter(|_| !el1 && region.is_none()) {
+                    if let Some(origin) = origin.filter(|_| !el1) {
                         self.shared.cache.met_unknown(&origin);
                         self.guest.has(Event::Met);
                     }
@@ -845,9 +798,7 @@ impl<'a> Own<'a> {
                 Some(Do::Program(_) | Do::Switch(_)) => return asks(frame, Stub::SysWrite),
                 Some(Do::Tlbi(..)) => return asks(frame, Stub::Tlbi),
                 Some(Do::Dsb) => return asks(frame, Stub::DsbIsh),
-                Some(Do::Sleep(_) | Do::Region(_) | Do::Wide(_) | Do::Stops | Do::Split(..)) => {
-                    return asks(frame, Stub::Wfi);
-                }
+                Some(Do::Sleep(_) | Do::Stops) => return asks(frame, Stub::Wfi),
             };
             if !matches!(next, Some(Do::Loop(_))) {
                 self.list.pop_front();
@@ -866,15 +817,6 @@ impl<'a> Own<'a> {
             if let Some(jump) = jumps.find(|jump| to == pc + jump.1) {
                 // The next one's code, its gate or, if the jump is not linked, a stub that asks for the link.
                 let next = Own::jump(host + u64::from(jump.0));
-                if region.is_some_and(|region| region.contains(&next)) {
-                    // To another page of it. No gate is there.
-                    frame.rip = next;
-                    step();
-                    self.guest.has(Event::InRegion);
-                    let (its_pc, _) = self.check(next);
-                    assert_eq!(its_pc, to, "vCPU {} is elsewhere", self.number);
-                    continue;
-                }
                 if let Some(stub) = Own::called(next) {
                     frame.rip = next + u64::from(STUB_LEN);
                     return Left::Stub(stub);
@@ -882,8 +824,7 @@ impl<'a> Own<'a> {
                 frame.rip = next;
                 continue;
             }
-            // A region of the model has no guesses of its own.
-            if !el1 && branches && region.is_none() {
+            if !el1 && branches {
                 frame.rip = host;
                 match Own::branch(&mut frame.rip, to) {
                     Goes::There => continue,
@@ -928,34 +869,16 @@ impl<'a> Own<'a> {
 struct Helper<'a> {
     guest: &'a Guest,
     shared: &'a Shared,
-    /// That of [`At`].
-    stubs: u64,
-}
-
-fn key_of(&(frame, va_page): &(u64, u64)) -> Key {
-    Key {
-        frame: cache::frame(frame, PAGE_WORDS),
-        va_page,
-        ctx: Ctx(0),
-    }
 }
 
 impl Helper<'_> {
-    /// Whether it was such work, and how that went.
-    fn does(&self, does: &Do) -> Option<Result<(), PlaceError>> {
+    /// Whether it was such work.
+    fn does(&self, does: &Do) -> bool {
         match does {
-            Do::Region(pages) => Some(self.place_region(pages)),
-            Do::Wide(pages) => Some(self.place_region(pages)),
-            Do::Stops => {
-                self.put_stops();
-                Some(Ok(()))
-            }
-            &Do::Split(frame, va_page) => {
-                let _: bool = self.shared.cache.split_at(&key_of(&(frame, va_page)), 1);
-                Some(Ok(()))
-            }
-            _ => None,
+            Do::Stops => self.put_stops(),
+            _ => return false,
         }
+        true
     }
 
     /// All that one does who does nothing else. The cache doesn't know of it.
@@ -969,34 +892,9 @@ impl Helper<'_> {
                     }
                 }
                 Do::Tell | Do::Start => self.guest.tell(does),
-                _ => match self.does(does) {
-                    Some(Err(PlaceError::Overtaken)) => self.guest.has(Event::Refused),
-                    Some(_) => {}
-                    None => unreachable!("{does:?} is a vCPU's to do"),
-                },
+                _ => assert!(self.does(does), "{does:?} is a vCPU's to do"),
             }
         }
-    }
-
-    /// As the monitor does with one from the file, or that it has just made: it may be refused.
-    fn place_region(&self, pages: &[(u64, u64)]) -> Result<(), PlaceError> {
-        let cache = &self.shared.cache;
-        let since = cache.now();
-        let mut words = Vec::new();
-        for &(frame, _) in pages {
-            step();
-            let code = u32::from(self.guest.cpus().code(frame)) << 5;
-            words.resize(words.len() + PAGE_WORDS, SVC | code);
-        }
-        step();
-        let distance = |page: &(u64, u64)| page.1.wrapping_sub(pages[0].1).cast_signed();
-        let distances: Vec<i64> = pages.iter().map(distance).collect();
-        let mut unit = Unit::default();
-        One::region(&distances, &mut unit);
-        let image = Image::new(&unit, &words).expect("a region");
-        let keys: Vec<Key> = pages.iter().map(key_of).collect();
-        let placed = cache.place_region(&keys, since, &image, &At(self.stubs));
-        placed.map(|_| ())
     }
 
     /// As a vCPU without work does it, a page at a time. Each word is said to be a branch to itself.
@@ -1189,10 +1087,8 @@ impl Host for Own<'_> {
             let helper = Helper {
                 guest: self.guest,
                 shared: self.shared,
-                stubs: self.stubs,
             };
-            let done = does.and_then(|does| helper.does(&does));
-            assert!(done.is_some(), "another list");
+            assert!(does.is_some_and(|does| helper.does(&does)), "another list");
             return Next::Resume;
         };
         self.shared.cache.away(self.number);
@@ -1230,48 +1126,6 @@ impl Memory for Own<'_> {
 struct One;
 
 impl One {
-    /// Of the first instructions of some pages, which are so many bytes from the first one. A jump from one to another stays in it.
-    fn region(distances: &[i64], out: &mut Unit) {
-        out.entries.push(EntryPoint { word: 0, host: 0 });
-        for (n, &at) in (0..).zip(distances) {
-            let (piece, first) = (n * PIECE, n * PAGE_WORDS as u32);
-            out.used.push(first..first + 2);
-            let rows = [(0, first), (SECOND, first + 1)];
-            out.side.extend(rows.map(|(host, word)| Row {
-                host: piece + host,
-                word,
-                len: 1,
-                flags: FlagsAt::Saved,
-                map: MapId::PLAN,
-                commit: u16::MAX,
-                enter: false,
-            }));
-            out.code.extend([IN_REGION, distances.len() as u8, n as u8]);
-            for (host, by) in JUMPS {
-                out.code.resize((piece + host) as usize, IN_REGION);
-                let target = at + by.cast_signed();
-                let other = (0..).zip(distances).find(|&(_, &at)| at == target);
-                let to = if let Some((other, _)) = other {
-                    (other * PIECE).wrapping_sub(piece + host + JUMP_LEN)
-                } else {
-                    out.exits.push(Exit {
-                        host: piece + host,
-                        target,
-                        stays: false,
-                    });
-                    0
-                };
-                out.code.push(JMP);
-                out.code.extend(to.to_le_bytes());
-            }
-            out.relocs.push(Reloc::GuestPc {
-                at: piece + ITS_PC,
-                add: at,
-            });
-            out.code.extend([0; 8]);
-        }
-    }
-
     /// Of code that is this word. Where stops may be, the unit has other bytes than those of other code.
     fn unit(entry: u32, word: u32, out: &mut Unit) {
         const NOP: u8 = 0x90;
@@ -1296,7 +1150,6 @@ impl One {
             out.exits.push(Exit {
                 host,
                 target: i64::from(entry) * 4 + by.cast_signed(),
-                stays: false,
             });
             out.code.extend([JMP, 0, 0, 0, 0]);
         }
@@ -1455,11 +1308,7 @@ pub(crate) fn run(history: &History, choice: Choice, all_are_few: bool) -> Went 
         let marks = marks.get(number).map(|marks| marks.0);
         let task = move || {
             let Some(marks) = marks else {
-                let helper = Helper {
-                    guest,
-                    shared,
-                    stubs: link,
-                };
+                let helper = Helper { guest, shared };
                 helper.goes_through(&cpu.1);
                 guest.each[number].idle.store(true, SeqCst);
                 return;

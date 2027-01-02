@@ -1,15 +1,15 @@
 //! The ARM CPU's state between its place in memory and the host's registers.
 
-use cache::{InRegion, Origin};
-use state::{ARITHMETIC, Cpu, Flags, Plan, of_values, to_arm, to_eflags, wide};
-use unit::{FlagsAt, Made, RegisterMap};
+use cache::Origin;
+use state::{ARITHMETIC, Cpu, Flags, Plan, to_arm, to_eflags, wide};
+use unit::FlagsAt;
 
 use crate::Frame;
 
 /// A register map as what there is to copy, in few instructions: every way out of a unit does it, and most ways back in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Moves {
-    /// An ARM register, by its place in [`unit::RegisterMap::x`], and the host's that has it. In a region one of the host's may have several.
+    /// An ARM register, by its place in [`unit::RegisterMap::x`], and the host's that has it.
     general: Few<(u8, u8), 32>,
     /// The same for vector registers, of which many that follow one another are in host registers that do so too.
     vector: Few<Run, 32>,
@@ -126,33 +126,6 @@ impl Moves {
     }
 }
 
-/// What [`Moves::store`] leaves of a stop in a region: registers that are nowhere, and NZCV if it is not made yet.
-pub(crate) fn make(region: &InRegion, cpu: &mut Cpu, frame: &Frame, flags: FlagsAt) {
-    let scratch = cpu.scratch;
-    let of = |made, there: u64, cpu: &mut Cpu| match made {
-        Made::Sum { reg, add } => frame.gpr[usize::from(reg)].wrapping_add_signed(add.into()),
-        Made::Added(by) => there.wrapping_add_signed(by.into()),
-        Made::Kept { word, add } => scratch[usize::from(word)].wrapping_add_signed(add.into()),
-        Made::Register { arm, add } => general(cpu, arm.into()).wrapping_add_signed(add.into()),
-        Made::Value(value) => value.cast_unsigned(),
-        Made::Pc(at) => region.first.wrapping_add_signed(at.into()),
-    };
-    let registers = region.made.iter().filter(|made| made.0 < 32);
-    for &(which, made) in registers {
-        let there = *general(cpu, which.into());
-        *general(cpu, which.into()) = of(made, there, cpu);
-    }
-    let mut operands = [0; RegisterMap::OPERANDS];
-    for &(which, made) in &region.made {
-        if let Some(operand) = operands.get_mut(usize::from(which).wrapping_sub(32)) {
-            *operand = of(made, 0, cpu);
-        }
-    }
-    if let Some(flags) = of_values(flags, &operands) {
-        cpu.flags = flags;
-    }
-}
-
 fn store_flags(cpu: &mut Cpu, flags: FlagsAt, eflags: u64) {
     if flags != FlagsAt::Saved {
         cpu.flags = Flags::from_arm(to_arm(flags, cpu.flags, eflags));
@@ -173,12 +146,9 @@ pub struct Homes {
 impl Homes {
     const NONE: u8 = u8::MAX;
 
-    /// `None`: the vector registers are not where units meet, which `plan` says, or it is a region, which nobody goes on in.
+    /// `None`: the vector registers are not where units meet, which `plan` says.
     #[must_use]
     pub fn of(origin: &Origin, plan: &cache::Homes) -> Option<Homes> {
-        if origin.region.is_some() {
-            return None;
-        }
         let [x, v] = origin.map.as_ref().unwrap_or(plan).halves();
         if v != plan.halves()[1] {
             return None;
@@ -318,9 +288,7 @@ pub fn give(gpr: &mut [u64; 16], cpu: &mut Cpu, plan: &Plan) {
 pub(crate) fn load_flags(frame: &mut Frame, cpu: &Cpu, flags: FlagsAt) -> bool {
     match flags {
         FlagsAt::Saved => return true,
-        FlagsAt::SavedAnd(_) | FlagsAt::Of { .. } | FlagsAt::Chain { .. } | FlagsAt::Word => {
-            return false;
-        }
+        FlagsAt::SavedAnd(_) => return false,
         _ => {}
     }
     frame.eflags = eflags(frame.eflags, cpu, flags);
@@ -341,7 +309,7 @@ pub(crate) fn has_flags(cpu: &Cpu, flags: FlagsAt) -> bool {
     let nzcv = to_arm(FlagsAt::Saved, cpu.flags, 0);
     match flags {
         FlagsAt::Saved => true,
-        FlagsAt::SavedAnd(_) | FlagsAt::Of { .. } | FlagsAt::Chain { .. } | FlagsAt::Word => false,
+        FlagsAt::SavedAnd(_) => false,
         _ => to_arm(flags, cpu.flags, to_eflags(flags, nzcv)) == nzcv,
     }
 }
@@ -468,7 +436,7 @@ mod tests {
     use alloc::vec::Vec;
 
     use state::Features;
-    use unit::{Home, HostFlags, How};
+    use unit::{Home, HostFlags, RegisterMap};
 
     use super::*;
 
@@ -479,45 +447,6 @@ mod tests {
         let (mut cpu, mut frame) = filled(5);
         Moves::of(&cache::Homes::of(&map)).store(&mut cpu, &mut frame, FlagsAt::Saved);
         assert_eq!(cpu.x[..31], [frame.gpr[3]; 31]);
-    }
-
-    #[test]
-    fn a_regions_registers_are_worked_out_from_what_the_stop_has() {
-        const PAGE: u64 = 0x1_0000_4000;
-        let mut map = Plan::new(Features::default()).map;
-        let made = [
-            (0, Made::Sum { reg: 3, add: -16 }),
-            (9, Made::Added(8)),
-            (17, Made::Value(i64::MIN)),
-            (18, Made::Kept { word: 7, add: 1 }),
-            (30, Made::Pc(-4)),
-            (31, Made::Sum { reg: 3, add: 0 }),
-            (32, Made::Register { arm: 31, add: 1 }),
-            (33, Made::Sum { reg: 3, add: 2 }),
-        ];
-        for (arm, _) in &made[..6] {
-            map.x[*arm as usize] = Home::Made;
-        }
-        let (mut cpu, mut frame) = filled(5);
-        let (nine, three) = (cpu.x[9], frame.gpr[3]);
-        cpu.scratch[7] = 41;
-        let flags = FlagsAt::Of {
-            how: How::Sub,
-            wide: true,
-        };
-        Moves::of(&cache::Homes::of(&map)).store(&mut cpu, &mut frame, flags);
-        let region = InRegion {
-            first: PAGE,
-            made: made.to_vec(),
-        };
-        make(&region, &mut cpu, &frame, flags);
-        assert_eq!(cpu.x[0], three.wrapping_sub(16));
-        assert_eq!(cpu.x[9], nine.wrapping_add(8));
-        assert_eq!((cpu.x[17], cpu.x[30]), (1 << 63, PAGE - 4));
-        assert_eq!(cpu.x[18], 42);
-        assert_eq!(cpu.sp, three);
-        // One less than the other: N, and neither Z, C nor V.
-        assert_eq!(to_arm(FlagsAt::Saved, cpu.flags, 0), 1 << 31);
     }
 
     fn plans() -> [Plan; 4] {
@@ -600,7 +529,6 @@ mod tests {
             RegisterMap {
                 x: homes(16),
                 v: homes(32),
-                made: Vec::new(),
             }
         }
     }
@@ -619,7 +547,7 @@ mod tests {
             let is = match *home {
                 Home::Reg(host) => held.gpr[usize::from(host)],
                 Home::Smallest(host) => smallest(&held, host),
-                Home::Slot | Home::Made => *general(&mut before, at),
+                Home::Slot => *general(&mut before, at),
             };
             assert_eq!(*general(&mut cpu, at), is, "X{at} from {home:?}");
         }
@@ -627,7 +555,7 @@ mod tests {
             let is = match *home {
                 Home::Reg(host) => held.v[usize::from(host)],
                 Home::Smallest(host) => [smallest(&held, host), 0],
-                Home::Slot | Home::Made => before.v[at],
+                Home::Slot => before.v[at],
             };
             assert_eq!(cpu.v[at], is, "V{at} from {home:?}");
         }
@@ -658,7 +586,6 @@ mod tests {
             let map = RegisterMap {
                 x: [home; 32],
                 v: [home; 32],
-                made: Vec::new(),
             };
             check(&map, 2);
         }

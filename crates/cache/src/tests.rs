@@ -23,7 +23,6 @@ mod gives_way;
 #[cfg(target_os = "linux")]
 mod growth;
 mod lines;
-mod regions;
 mod requests;
 mod room;
 mod users;
@@ -224,11 +223,7 @@ pub(crate) fn piece(word: u32, target: i64) -> Unit {
                 ..row
             },
         ],
-        exits: vec![Exit {
-            host: 3,
-            target,
-            stays: false,
-        }],
+        exits: vec![Exit { host: 3, target }],
         ..Unit::default()
     }
 }
@@ -2682,24 +2677,6 @@ fn the_digest_of_a_page_with_units_takes_no_lock() {
 }
 
 #[test]
-fn a_page_is_found_by_its_address_and_half_its_digest() {
-    let b = bench();
-    let since = b.cache.now();
-    let unit = image(&piece(0, 0));
-    for frame in [1, 2] {
-        let digest = Some(PageDigest(3 << 32 | frame));
-        let placed = b.cache.place(key(frame, A), since, digest, &unit, &b.at);
-        assert!(placed.is_ok());
-    }
-    let at = |va: u64, digest: u32| b.cache.page_at(EL0, va, digest);
-    assert_eq!([at(A, 1), at(A, 2)], [Some(key(1, A)), Some(key(2, A))]);
-    assert_eq!([at(A, 3), at(B, 1), at(A + 4, 1)], [None; 3]);
-    assert_eq!(b.cache.page_at(Ctx::EL1, A, 1), None);
-    b.change(1);
-    assert_eq!(at(A, 1), None);
-}
-
-#[test]
 fn the_first_mapping_larger_than_a_page_or_a_part_is_walked_to_twice() {
     // How large, where the other vCPU's page is, and an address without code.
     for (bits, beside, data) in [
@@ -4885,7 +4862,6 @@ impl TwoBranches {
         let exit = Exit {
             host: 8 * 3 + 3,
             target: 4 * 0x1003,
-            stays: false,
         };
         let b = bench();
         b.cache.quiet(0);
@@ -5815,7 +5791,7 @@ fn pages_that_sleep_make_room_before_all_others() {
         b.cache
             .inner
             .lock()
-            .cut(&pages[gone], None, false, None, &b.cache.moments);
+            .cut(&pages[gone], None, None, &b.cache.moments);
         let now: Vec<u64> = left();
         assert_eq!(now, rest);
     }
@@ -6509,7 +6485,6 @@ fn slots_and_exits_are_used_again() {
     unit.exits.push(Exit {
         host: 11,
         target: 0,
-        stays: false,
     });
     for _ in 0..10 {
         for frame in 0..3 {
@@ -6729,18 +6704,45 @@ fn only_a_units_own_code_has_rows() {
 }
 
 #[test]
-fn a_pair_of_a_return_stack_names_the_call_in_front_of_it() {
-    let b = bench();
-    let key = key(1, A);
-    let found = b.place(key, &piece(0, 0)).unwrap();
-    let call = |at: u64, word: u32| b.cache.call([found.host + at, key.pc(word)]);
-    // The host's call ends where the first row does.
-    assert_eq!(call(3, 1), Some((key, 0)));
-    assert_eq!(call(8, 2), Some((key, 1)));
-    // Another unit has the memory by now, or it never was a pair.
-    assert_eq!(call(3, 2), None);
-    assert_eq!(call(0, 1), None);
-    assert_eq!(b.cache.call([0, 1]), None);
+fn a_vcpu_that_goes_in_takes_in_every_kind_of_code_that_another_has_written() {
+    let (b, _) = marking();
+    let takes_in = || b.cache.fresh.take_in(2);
+    takes_in();
+    let mut unit = piece(4, 0);
+    unit.entries.push(EntryPoint { word: 5, host: 3 });
+    let its = key(4, FAR);
+    b.place(its, &unit).unwrap();
+    assert!(takes_in() && !takes_in(), "a unit");
+    let ways = [4, 5].map(|word| b.find(&its, word).unwrap());
+    takes_in();
+    // One in front of it, and one elsewhere.
+    for way in ways {
+        assert!(b.cache.enter(b.table(), way) && takes_in(), "a gate");
+        assert!(b.cache.enter(b.table(), way) && !takes_in(), "no other one");
+    }
+    b.place(key(5, 2 * FAR), &piece(0, 0)).unwrap();
+    b.cache.go_in(2);
+    assert!(!takes_in(), "it went in");
+    b.cache.drop_frame(4);
+    assert!(!takes_in(), "nothing was written");
+}
+
+#[cfg(feature = "checks")]
+#[test]
+fn a_flaw_of_a_gate_is_seen() {
+    let (b, _) = marking();
+    let found = b.place(key(1, A), &piece(0, 0)).unwrap();
+    assert!(b.cache.enter(b.table(), found));
+    let way = lookup(b.table(), A).host;
+    let flaw = || b.cache.look_over_all(&b.at);
+    assert_eq!(flaw(), None);
+    // It asks for another mark.
+    let mut inner = b.cache.inner.lock();
+    let area = &mut inner.code[0].area;
+    let at = (way - b.at.0) as u32 + 2;
+    area.copy(at, &[area.bytes(at, 1)[0].wrapping_add(1)]);
+    drop(inner);
+    assert!(matches!(flaw(), Some((_, Flaw::Gate { host, .. })) if host == way));
 }
 
 #[test]
@@ -6748,11 +6750,7 @@ fn the_origin_of_code_is_its_instruction_and_where_the_registers_are() {
     let b = bench();
     let mut unit = piece(6, 0);
     let homes = [Home::Reg(3); 32];
-    unit.maps = vec![RegisterMap {
-        x: homes,
-        v: homes,
-        made: Vec::new(),
-    }];
+    unit.maps = vec![RegisterMap { x: homes, v: homes }];
     unit.side[1].map = MapId(1);
     let mut words = WORDS;
     words[7] = 0xd503_201f;
@@ -6953,36 +6951,6 @@ fn a_large_table_is_made_in_parts_with_room_for_others_between_them() {
     assert_eq!((parts, again.at), (4, first.at));
     is_empty(again);
     assert!(b.cache.look_up(again, A).is_none() && b.cache.look_up_second(again, A).is_none());
-}
-
-#[test]
-fn a_region_with_a_stub_that_returns_is_refused() {
-    let map = RegisterMap {
-        x: [Home::Slot; 32],
-        v: [Home::Slot; 32],
-        made: Vec::new(),
-    };
-    let with = |id| Unit {
-        code: vec![0xcc; 16],
-        used: core::iter::once(0..1).collect(),
-        entries: vec![EntryPoint { word: 0, host: 0 }],
-        side: vec![Row {
-            host: 0,
-            word: 0,
-            len: 1,
-            flags: FlagsAt::Saved,
-            map: MapId(1),
-            commit: u16::MAX,
-            enter: false,
-        }],
-        maps: vec![map.clone()],
-        relocs: vec![Reloc::Stub { at: 4, id }],
-        is_region: true,
-        ..Unit::default()
-    };
-    let made = |id| Image::new(&with(id), &[0; 1024]).err();
-    assert_eq!(made(Stub::Lookup), None);
-    assert_eq!(made(Stub::Op(0)), Some(Malformed::Relocs));
 }
 
 #[test]

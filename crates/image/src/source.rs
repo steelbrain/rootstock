@@ -32,14 +32,14 @@ const DIGEST: usize = 32;
 /// So many words take no more than their digest. Half of all units have no more.
 const FEW: usize = DIGEST / 4;
 
-/// Some words of a page, or of those of a region, one after the other.
+/// Some words of a page.
 #[derive(Clone)]
 pub struct Words(Vec<u64>);
 
 impl Words {
-    /// None, of so many pages.
-    pub fn of_pages(pages: usize) -> Words {
-        Words(vec![0; pages * PAGE as usize / 4 / 64])
+    /// None of a page's.
+    pub fn of_page() -> Words {
+        Words(vec![0; PAGE as usize / 4 / 64])
     }
 
     /// Nothing, if the pages have no such word.
@@ -92,9 +92,8 @@ pub fn kept_of(unit: &Unit, words: &[u32]) -> Words {
     };
     let its = |range: &Range<u32>| &words[range.start as usize..range.end as usize];
     let any = |its: &[u32]| {
-        its.iter().fold(false, |any, &word| {
-            any | may_be_asked_for(word, unit.is_region)
-        })
+        its.iter()
+            .fold(false, |any, &word| any | may_be_asked_for(word))
     };
     // Most units have none at all.
     if !unit
@@ -105,12 +104,12 @@ pub fn kept_of(unit: &Unit, words: &[u32]) -> Words {
     {
         return Words(Vec::new());
     }
-    let mut kept = Words::of_pages(words.len().div_ceil(PAGE as usize / 4));
+    let mut kept = Words::of_page();
     for row in &unit.side {
         // Whether one is kept is as good as random, so this is no branch.
         let word = words.get(row.word as usize).copied().unwrap_or_default();
         if let Some(bits) = kept.0.get_mut(row.word as usize / 64) {
-            *bits |= u64::from(may_be_asked_for(word, unit.is_region)) << (row.word % 64);
+            *bits |= u64::from(may_be_asked_for(word)) << (row.word % 64);
         }
     }
     stubs().for_each(|word| kept.add(word));
@@ -326,7 +325,7 @@ fn place(ranges: impl Iterator<Item = (u32, u32)>, word: u32) -> Option<usize> {
     None
 }
 
-/// Whether it is a load or a store of any kind, whose word no unit keeps but a region, or one of a few words: whoever needs it reads it where the
+/// Whether it is a load or a store of any kind, whose word no unit keeps but one of a few words: whoever needs it reads it where the
 /// unit is from, and sees to it that it is still the one.
 #[must_use]
 pub const fn is_read_again(word: u32) -> bool {
@@ -335,26 +334,28 @@ pub const fn is_read_again(word: u32) -> bool {
 
 /// Whether the CPU may leave the code of an instruction where it stands, for a fault or a trap, and its word is kept for that: not that of
 /// integer arithmetic, nor of a branch. Where the translator had such a one done by hand, there is a stub.
-fn may_be_asked_for(word: u32, by_region: bool) -> bool {
-    /// By the highest 8 bits, which also say whether it is [read again](is_read_again). Not of a region first.
-    static MAY: [[bool; 256]; 2] = {
+fn may_be_asked_for(word: u32) -> bool {
+    /// By the highest 8 bits, which also say whether it is [read again](is_read_again).
+    static MAY: [bool; 256] = {
         /// Data processing with an immediate, and with registers.
         const IMMEDIATE: u8 = 0b100;
         const REGISTERS: u8 = 0b101;
-        let mut may = [[true; 256]; 2];
+        let mut may = [true; 256];
         let mut high = 0;
         while high < 256 {
             let byte = high as u8;
             let is_branch = byte >> 2 & 0x1f == 0b00101 // B, BL
                 || matches!(byte & 0x7e, 0b011_0100 | 0b011_0110) // CBZ, TBZ and their opposites
                 || byte == 0b0101_0100; // B.cond
-            may[1][high] = !(is_branch || byte >> 2 & 7 == IMMEDIATE || byte >> 1 & 7 == REGISTERS);
-            may[0][high] = may[1][high] && !is_read_again((high as u32) << 24);
+            may[high] = !(is_branch
+                || byte >> 2 & 7 == IMMEDIATE
+                || byte >> 1 & 7 == REGISTERS
+                || is_read_again((high as u32) << 24));
             high += 1;
         }
         may
     };
-    MAY[usize::from(by_region)][(word >> 24) as usize]
+    MAY[(word >> 24) as usize]
 }
 
 #[cfg(test)]
@@ -425,20 +426,6 @@ mod tests {
         }
         for word in [ADD, MOV, B, CBZ, FADD, MSR, SVC, UDF] {
             assert!(!is_read_again(word));
-        }
-    }
-
-    #[test]
-    fn a_region_keeps_the_words_of_its_loads() {
-        let (words, mut unit) = page();
-        unit.is_region = true;
-        let mut bytes = Vec::new();
-        pack(&mut bytes, &unit.used, &kept_of(&unit, &words), &words);
-        let source = Source::read(&mut Reader(&bytes)).unwrap();
-        let there: Vec<u32> = (0..4096).filter(|&n| source.word(n).is_some()).collect();
-        assert_eq!(there, [5, 7, 9, 90, 92, 93, 94, 96, 97]);
-        for n in there {
-            assert_eq!(source.word(n), Some(words[n as usize]));
         }
     }
 

@@ -223,7 +223,6 @@ fn template() -> Unit {
         RegisterMap {
             x: core::array::from_fn(at),
             v: core::array::from_fn(at),
-            made: Vec::new(),
         }
     };
     Unit {
@@ -236,7 +235,6 @@ fn template() -> Unit {
             .map(|host| Exit {
                 host: host as u32,
                 target: 0,
-                stays: false,
             })
             .into(),
         relocs: vec![
@@ -247,7 +245,6 @@ fn template() -> Unit {
             },
             Reloc::Known { at: 60, id: 0 },
         ],
-        is_region: false,
         low: Vec::new(),
     }
 }

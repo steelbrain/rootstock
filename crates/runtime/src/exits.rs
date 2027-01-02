@@ -143,7 +143,7 @@ mod tests {
     use alloc::vec;
     use alloc::vec::Vec;
 
-    use cache::{Asked, Image, InRegion, Key, Level, Mapping, Moment, UnitId};
+    use cache::{Asked, Image, Key, Level, Mapping, Moment, UnitId};
     use state::Features;
     use unit::{Ctx, EntryPoint, Home, MapId, Row, SpaceId, Unit};
 
@@ -311,21 +311,5 @@ mod tests {
             b.ask(&mut two, host);
         }
         assert_ne!(one.between, two.between);
-    }
-
-    /// The same place in a quick unit may be gone back to: an interrupt in a region ends in the quick unit.
-    #[test]
-    fn a_vcpu_has_no_way_back_into_a_region() {
-        let b = bench();
-        let host = b.place(key(2, 0x8000), 0, 0);
-        // SAFETY: this thread alone uses the cache.
-        let mut stop = unsafe { b.cache.origin(host) }.unwrap();
-        let plan = cache::Homes::of(&b.plan.map);
-        assert!(crate::Homes::of(&stop, &plan).is_some());
-        stop.region = Some(InRegion {
-            first: stop.pc,
-            made: Vec::new(),
-        });
-        assert!(crate::Homes::of(&stop, &plan).is_none());
     }
 }

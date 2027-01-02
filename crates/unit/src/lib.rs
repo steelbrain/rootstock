@@ -120,15 +120,6 @@ pub enum FlagsAt {
     },
     /// In `Cpu.flags`, and these in EFLAGS as well.
     SavedAnd(HostFlags),
-    /// Nowhere: they are what this makes of two values, which [`RegisterMap::made`] has. `wide`: of all 64 bits.
-    Of { how: How, wide: bool },
-    /// Nowhere: the same, and what the CCMP and CCMN behind that make of it. The operands of each follow in [`RegisterMap::made`].
-    Chain {
-        first: Compared,
-        then: [Option<Then>; 2],
-    },
-    /// Nowhere: their saved form is what [`RegisterMap::made`] has in place of the first operand.
-    Word,
 }
 
 impl FlagsAt {
@@ -138,34 +129,6 @@ impl FlagsAt {
         // SAFETY: an enum of this representation begins with its number in a byte.
         unsafe { *core::ptr::from_ref(self).cast::<u8>() }
     }
-}
-
-/// A comparison but for its operands. `wide`: of all 64 bits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Compared {
-    pub how: How,
-    pub wide: bool,
-}
-
-/// CCMP or CCMN: a comparison if a condition holds, and else these flags.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Then {
-    /// By its number in ARM's instructions.
-    pub cond: u8,
-    pub nzcv: u8,
-    pub compared: Compared,
-}
-
-/// What sets the flags.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-pub enum How {
-    /// SUBS.
-    Sub,
-    /// ADDS.
-    Add,
-    /// ANDS.
-    And,
 }
 
 /// Where an ARM register is.
@@ -179,26 +142,6 @@ pub enum Home {
     /// zeros above that. Whoever takes the registers from a stop works it out. A vCPU goes on in a row that
     /// says so only with the host's registers as they were.
     Smallest(u8),
-    /// Nowhere: [`RegisterMap::made`] says how to work it out.
-    Made,
-}
-
-/// How the value of an ARM register is worked out that is nowhere, in a [region](Unit::is_region).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Made {
-    /// What this host register has, plus a number.
-    Sum { reg: u8, add: i32 },
-    /// What its place in `Cpu` has, plus a number. As the result goes to that place, it is worked out once at a stop. An operand of
-    /// NZCV has no place.
-    Added(i32),
-    /// What this word of `Cpu::scratch` has, plus a number.
-    Kept { word: u8, add: i32 },
-    /// What this ARM register has once all of them are worked out, plus a number. For an operand of NZCV alone.
-    Register { arm: u8, add: i32 },
-    /// This number.
-    Value(i64),
-    /// An ARM address so many bytes from the unit's first word.
-    Pc(i32),
 }
 
 /// Where every ARM register is at some point of a unit.
@@ -208,14 +151,6 @@ pub struct RegisterMap {
     pub x: [Home; 32],
     /// V0 to V31.
     pub v: [Home; 32],
-    /// Those that are [`Home::Made`], by their numbers, and then from 32 on for the operands of [`FlagsAt::Of`],
-    /// [`FlagsAt::Chain`] and [`FlagsAt::Word`], of which there are [`RegisterMap::OPERANDS`] at most.
-    pub made: Vec<(u8, Made)>,
-}
-
-impl RegisterMap {
-    /// Those of three comparisons.
-    pub const OPERANDS: usize = 6;
 }
 
 /// A row's register map: [`MapId::PLAN`], or an index into [`Unit::maps`] plus one.
@@ -286,9 +221,6 @@ pub struct Exit {
     pub host: u32,
     /// The ARM address it goes to, in bytes from the request's first word.
     pub target: i64,
-    /// A second version of the code is to be entered there ([`Hints::splits`]): where the units of a page are joined for the file, this
-    /// stays an exit, though the quick code for that address lies in the same unit then.
-    pub stays: bool,
 }
 
 /// Where translated code asks the runtime.
@@ -430,10 +362,6 @@ pub struct Unit {
     pub maps: Vec<RegisterMap>,
     pub exits: Vec<Exit>,
     pub relocs: Vec<Reloc>,
-    /// It is a second version of code that runs often (docs/interfaces.md, section 7). While the vCPU is in it, the ARM registers'
-    /// places in `Cpu` may hold anything: only a row's map says where they are. So whoever takes them from there and stores
-    /// them goes on in other code. All rows have a map of the unit's own, and none is to `enter`.
-    pub is_region: bool,
     /// What a vCPU must have where it goes on at a row that it may [enter](Row::enter), sorted by the first rows. The code knows it from
     /// all the ways to where a loop begins, or from an instruction before.
     pub low: Vec<Low>,
@@ -463,7 +391,7 @@ pub enum Malformed {
     Side,
     /// An exit is outside the code, misaligned, or not a branch by 4 bytes.
     Exits,
-    /// A relocation is outside the code, or a region's to a stub that it [goes on behind](Stub::behind).
+    /// A relocation is outside the code.
     Relocs,
 }
 
@@ -620,7 +548,6 @@ mod tests {
             exits: vec![Exit {
                 host: 3,
                 target: -8,
-                stays: false,
             }],
             ..Unit::default()
         }

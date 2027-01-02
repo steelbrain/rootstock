@@ -23,9 +23,9 @@ use super::{
     MOST_RECORDS, Miss, Opened, PROFILES, PageDigest, Profile, Record, Region, Store, Written, bit,
     regions, translator, wanted,
 };
+use crate::Image;
 use crate::lock::{Guard, Lock, Waits};
 use crate::look::look;
-use crate::{Image, REGION_PAGES};
 use image::{block, join};
 
 /// The file, and what is to be done with it.
@@ -2168,7 +2168,7 @@ impl<'a> Kept<'a> {
 
     /// Keeps a unit made from several pages, in place of an earlier one for the same entry: at hand, and for the file as long as those
     /// that were [made with more care](Kept::add_optimized). `pages` says how many bytes each is from the first one, where the unit is
-    /// entered, and what is in it. None is kept if there are more than [`REGION_PAGES`]. No other call gives such a unit out, and
+    /// entered, and what is in it. None is kept if there are more than 8. No other call gives such a unit out, and
     /// [`Kept::outdate`] doesn't touch it.
     pub fn add_region(&self, ctx: Ctx, pages: &[(i64, PageDigest)], unit: &Image) {
         let mut parted = self.parted.gone();
@@ -2176,7 +2176,7 @@ impl<'a> Kept<'a> {
         let Some((_, page)) = pages.first() else {
             return;
         };
-        if pages.len() > REGION_PAGES || regions::entry(&region).is_none() {
+        if pages.len() > regions::REGION_PAGES || regions::entry(&region).is_none() {
             return;
         }
         if !self.has_room() {
@@ -4157,7 +4157,7 @@ mod tests {
         kept.add_region(Ctx(0), &pages, &made(4));
         kept.add_region(Ctx(0), &pages[..2], &made(8));
         kept.add_region(Ctx(0), &[], &made(4));
-        kept.add_region(Ctx(0), &[(0, PAGE); REGION_PAGES + 1], &made(4));
+        kept.add_region(Ctx(0), &[(0, PAGE); regions::REGION_PAGES + 1], &made(4));
         let last = |target| Vec::from([(pages[..2].to_vec(), target)]);
         assert_eq!(there(&kept, PAGE), last(8));
         assert_eq!(there(&kept, OTHER), last(8));

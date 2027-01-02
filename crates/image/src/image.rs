@@ -21,10 +21,7 @@ use core::ops::Range;
 #[cfg(debug_assertions)]
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
-use unit::{
-    CALL, EntryPoint, Exit, JCC, JMP, Low, Made, Malformed, MapId, RegisterMap, Reloc, Row, Stub,
-    Unit,
-};
+use unit::{CALL, EntryPoint, Exit, JCC, JMP, Low, Malformed, Reloc, Row, Stub, Unit};
 
 use crate::entered::{self, Entered};
 use crate::lows::{self, Lows};
@@ -32,26 +29,13 @@ use crate::maps::{Homes, Maps};
 use crate::reader::{Reader, Short, list, number, pair, varint};
 use crate::side::Side;
 use crate::source::{Source, Words};
-use crate::trail::{self, Trail};
-use crate::{PAGE, REGION_PAGES, maps, side, source};
+use crate::{PAGE, maps, side, source};
 
 /// A row and where the registers are there.
 pub struct Named {
     pub row: Row,
     /// The unit's own map, if the row names one.
     pub map: Option<Homes>,
-    /// [`RegisterMap::made`], if it is a region.
-    pub made: Option<Vec<(u8, Made)>>,
-}
-
-impl Named {
-    fn in_region((row, map): (Row, RegisterMap)) -> Named {
-        Named {
-            row,
-            map: Some(Homes::of(&map)),
-            made: Some(map.made),
-        }
-    }
 }
 
 /// A unit as bytes, checked. Copies share them, and so do the units of one record of the file.
@@ -81,12 +65,10 @@ pub struct Way {
     pub host: u32,
     /// Counted from the page's first word.
     pub word: i32,
-    /// See [`Exit::stays`].
-    pub stays: bool,
 }
 
 impl Image {
-    /// Packs a unit. `words` are its page's, and stay with it. Those of a region's pages follow one another.
+    /// Packs a unit. `words` are its page's, and stay with it.
     ///
     /// # Errors
     ///
@@ -119,13 +101,6 @@ impl Image {
             }))
         })
         .flatten()
-    }
-
-    /// How many pages it has words of. One that has any of others than its own is a region, for `cache::Cache::place_region`.
-    #[must_use]
-    pub fn pages(&self) -> usize {
-        let last = Notes::of(self.view().notes).source.ranges().last();
-        last.map_or(0, |(_, end)| (end as usize).div_ceil(PAGE as usize / 4))
     }
 
     /// Whether it came from the translation file. This start may have written it there all the same.
@@ -170,12 +145,6 @@ impl Image {
         unpack(&self.view())
     }
 
-    /// Whether it was made of [several pages](Unit::is_region).
-    #[must_use]
-    pub fn is_region(&self) -> bool {
-        self.view().notes().trail.is_region()
-    }
-
     /// Whether it was made from this word of its page, among others.
     pub fn uses(&self, word: u32) -> bool {
         self.view().notes().source.uses(word)
@@ -207,11 +176,13 @@ impl Image {
     }
 }
 
-/// Adds a unit to `bytes`. `words` are its page's, or one after the other those of all the pages of a region, and those that it is made
-/// from stay with it.
+/// The words of a page.
+const WORDS: u32 = (PAGE / 4) as u32;
+
+/// Adds a unit to `bytes`. `words` are its page's, and those that it is made from stay with it.
 fn write(bytes: &mut Vec<u8>, unit: &Unit, words: &[u32]) -> Result<(), Malformed> {
     unit.check()?;
-    let most = words.len().min(REGION_PAGES * PAGE as usize / 4);
+    let most = words.len().min(WORDS as usize);
     let ends = |range: &Range<u32>| range.end as usize <= most;
     if !unit.used.iter().all(ends) {
         return Err(Malformed::Used);
@@ -223,26 +194,13 @@ fn write(bytes: &mut Vec<u8>, unit: &Unit, words: &[u32]) -> Result<(), Malforme
         Ok(way(Way {
             host: exit.host,
             word,
-            stays: exit.stays,
         }))
     });
     let exits = exits.collect::<Result<Vec<_>, _>>()?;
 
-    let mut trail = Vec::new();
-    let (mut side, mut maps) = (&unit.side[..], &unit.maps[..]);
-    if unit.is_region {
-        // The runtime would take the registers and go on in it, where their places have something else.
-        let returns =
-            |reloc: &Reloc| matches!(reloc, Reloc::Stub { id, .. } if id.behind().is_some());
-        if unit.relocs.iter().any(returns) {
-            return Err(Malformed::Relocs);
-        }
-        trail::pack(&mut trail, side, maps)?;
-        (side, maps) = (&[], &[]);
-    }
-    let mut rows = side::Packer::new(side.len());
-    rows.add_all(side);
-    let maps: Vec<Homes> = maps.iter().map(Homes::of).collect();
+    let mut rows = side::Packer::new(unit.side.len());
+    rows.add_all(&unit.side);
+    let maps: Vec<Homes> = unit.maps.iter().map(Homes::of).collect();
     let relocs: Vec<_> = unit.relocs.iter().copied().map(reloc_code).collect();
     let entries = unit.entries.iter();
     let entries: Vec<_> = entries.map(|entry| pair(entry.word, entry.host)).collect();
@@ -253,7 +211,6 @@ fn write(bytes: &mut Vec<u8>, unit: &Unit, words: &[u32]) -> Result<(), Malforme
         words,
         rows,
         maps: &maps,
-        trail: &trail,
         low: &unit.low,
         entries: &entries,
         exits: &exits,
@@ -277,8 +234,6 @@ pub struct Parts<'a> {
     pub words: &'a [u32],
     pub rows: side::Packer,
     pub maps: &'a [Homes],
-    /// The rows and maps of a region, which has none of the others.
-    pub trail: &'a [u8],
     /// [`Unit::low`].
     pub low: &'a [Low],
     pub entries: &'a [[u8; 8]],
@@ -292,7 +247,7 @@ impl Parts<'_> {
     pub fn write(self, bytes: &mut Vec<u8>, whole: bool) {
         let start = bytes.len();
         // Of most units, for all that isn't in lists.
-        bytes.reserve(256 + self.rows.bytes() + 16 * self.maps.len() + self.trail.len());
+        bytes.reserve(256 + self.rows.bytes() + 16 * self.maps.len());
         bytes.extend([0; 8]);
         let entries = self.entries.iter().map(|entry| EntryPoint {
             word: number(entry, 0),
@@ -304,11 +259,10 @@ impl Parts<'_> {
         maps::pack(bytes, self.maps.iter().copied());
         // Few units have any, so for the others that takes no byte.
         let has_low = !self.low.is_empty();
-        varint(bytes, (self.trail.len() as u32) << 1 | u32::from(has_low));
+        varint(bytes, u32::from(has_low));
         if has_low {
             lows::pack(bytes, self.low);
         }
-        bytes.extend(self.trail);
         let mut last = 0;
         for reloc in self.relocs.iter().filter(|reloc| reloc[0] == GUEST_PC) {
             let at = number(reloc, 1);
@@ -350,20 +304,14 @@ fn fill(bytes: &mut [u8], at: usize) {
     bytes[at..at + 4].copy_from_slice(&len.to_le_bytes());
 }
 
-/// Of the place in the code, which has less than 2 GiB: the branch stays an exit.
-const STAYS: u32 = 1 << 31;
-
 pub fn way(way: Way) -> [u8; 8] {
-    let stays = if way.stays { STAYS } else { 0 };
-    pair(way.host | stays, way.word.cast_unsigned())
+    pair(way.host, way.word.cast_unsigned())
 }
 
 fn way_of(bytes: [u8; 8]) -> Way {
-    let host = number(&bytes, 0);
     Way {
-        host: host & !STAYS,
+        host: number(&bytes, 0),
         word: number(&bytes, 4).cast_signed(),
-        stays: host & STAYS != 0,
     }
 }
 
@@ -389,12 +337,7 @@ impl<'a> View<'a> {
         let inside = |at: u32, size: u32| at.checked_add(size).is_some_and(|end| end <= len);
         let notes = Notes::read(self.notes).map_err(|Short| Malformed::Side)?;
         let need = |holds: bool, or: Malformed| if holds { Ok(()) } else { Err(or) };
-        need(
-            notes
-                .source
-                .is_sound((REGION_PAGES as u64 * PAGE / 4) as u32),
-            Malformed::Used,
-        )?;
+        need(notes.source.is_sound(WORDS), Malformed::Used)?;
 
         let mut relocs = self.relocs();
         let own = relocs.clone().flatten().filter_map(|reloc| match reloc {
@@ -496,8 +439,6 @@ pub struct Notes<'a> {
     pub source: Source<'a>,
     pub side: Side<'a>,
     pub maps: Maps<'a>,
-    /// The rows if it is a region: it has none in `side`.
-    pub trail: Trail<'a>,
     /// [`Unit::low`].
     pub low: Lows<'a>,
     /// How far each is behind the one before: [`varint`].
@@ -532,18 +473,16 @@ impl<'a> Notes<'a> {
         let source = Source::read(&mut read)?;
         let side = Side::read(&mut read)?;
         let maps = Maps::read(&mut read)?;
-        let len = read.varint()?;
-        let low = if len & 1 != 0 {
-            Lows::read(&mut read)?
-        } else {
-            Lows::default()
+        let low = match read.varint()? {
+            0 => Lows::default(),
+            1 => Lows::read(&mut read)?,
+            _ => return Err(Short),
         };
         Ok(Notes {
             entered,
             source,
             side,
             maps,
-            trail: Trail(read.bytes(len as usize >> 1)?),
             low,
             pcs: read.0,
         })
@@ -566,17 +505,11 @@ impl<'a> Notes<'a> {
 
     /// The row that holds a host offset.
     pub fn row(&self, host: u32) -> Option<Named> {
-        if self.trail.is_region() {
-            return self.trail.locate(host).map(Named::in_region);
-        }
         self.mapped(self.side.locate(host)?)
     }
 
     /// The first row that starts behind it.
     pub fn row_behind(&self, host: u32) -> Option<Named> {
-        if self.trail.is_region() {
-            return self.trail.behind(host).map(Named::in_region);
-        }
         self.mapped(self.side.behind(host)?)
     }
 
@@ -585,11 +518,7 @@ impl<'a> Notes<'a> {
             Some(index) => Some(self.maps.get(index)?),
             None => None,
         };
-        Some(Named {
-            row,
-            map,
-            made: None,
-        })
+        Some(Named { row, map })
     }
 
     /// Where the code has an ARM address.
@@ -652,28 +581,11 @@ fn is_exact(unit: &Unit, words: &[u32], bytes: &[u8]) -> bool {
         source,
         side,
         maps,
-        trail,
         low,
         ..
     } = view.notes();
     if !low.all().eq(unit.low.iter().copied()) {
         return false;
-    }
-    if unit.is_region {
-        // The same map may have several numbers, and is given one.
-        fn of<'a>(maps: &'a [RegisterMap]) -> impl Fn(&Row) -> (Row, Option<&'a RegisterMap>) {
-            let map = |row: &Row| row.map.index().and_then(|index| maps.get(index));
-            move |row| {
-                let named = Row {
-                    map: MapId::PLAN,
-                    ..*row
-                };
-                (named, map(row))
-            }
-        }
-        let (rows, maps) = trail.all();
-        return view.check().is_ok()
-            && (rows.iter().map(of(&maps))).eq(unit.side.iter().map(of(&unit.maps)));
     }
     let rows = &unit.side;
     let word = |row: &Row| {
@@ -697,31 +609,21 @@ fn is_exact(unit: &Unit, words: &[u32], bytes: &[u8]) -> bool {
 /// 8,192.
 pub fn unpack(view: &View<'_>) -> Option<Unit> {
     let notes = view.notes();
-    let (side, maps) = if notes.trail.is_region() {
-        notes.trail.all()
-    } else {
-        let count = notes.maps.count();
-        let maps = (0..count).filter_map(|index| notes.maps.get(index));
-        (
-            listed(notes.side.count(), notes.side.rows())?,
-            listed(count, maps.map(|homes| homes.map()))?,
-        )
-    };
+    let count = notes.maps.count();
+    let maps = (0..count).filter_map(|index| notes.maps.get(index));
     let ranges = notes.source.ranges().map(|(start, end)| start..end);
     let exits = view.exits().map(|way| Exit {
         host: way.host,
         target: i64::from(way.word) * 4,
-        stays: way.stays,
     });
     Some(Unit {
         code: listed(view.code.len(), view.code.iter().copied())?,
         used: listed(notes.source.ranges().count(), ranges)?,
         entries: listed(notes.entered.count(), view.entries())?,
-        side,
-        maps,
+        side: listed(notes.side.count(), notes.side.rows())?,
+        maps: listed(count, maps.map(|homes| homes.map()))?,
         exits: listed(exits.len(), exits)?,
         relocs: listed(view.relocs.len(), view.relocs().flatten())?,
-        is_region: notes.trail.is_region(),
         low: listed(notes.low.all().count(), notes.low.all())?,
     })
 }

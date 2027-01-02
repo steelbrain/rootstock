@@ -591,10 +591,15 @@ fn what_others_free_meanwhile_is_not_thrown_out_once_more() {
 #[test]
 fn units_of_a_page_that_go_at_once_leave_one_list_of_its_entries() {
     const ALL: u32 = PAGE as u32 / 4;
+    const ITS: Key = Key {
+        frame: 0,
+        va_page: A,
+        ctx: Ctx::POINTS,
+    };
     type Act = fn(&Cache);
     let cases: [(&str, Act); 4] = [
         ("room", |c| {
-            c.make_room(&key(0, A), 64 << 10, 0, &mut || false);
+            c.make_room(&ITS, 64 << 10, 0, &mut || false);
         }),
         ("other words", |c| {
             let mut words = WORDS;
@@ -610,8 +615,8 @@ fn units_of_a_page_that_go_at_once_leave_one_list_of_its_entries() {
                 true
             });
         }),
-        ("a split", |c| {
-            assert!(c.split_at(&key(0, A), 401));
+        ("a breakpoint", |c| {
+            c.break_at(0, [Some(ITS.pc(401)), None, None, None, None, None]);
         }),
     ];
     for (what, act) in cases {
@@ -619,7 +624,7 @@ fn units_of_a_page_that_go_at_once_leave_one_list_of_its_entries() {
         b.cache.quiet(0);
         for word in 0..ALL {
             let mut unit = piece(word.min(ALL - 2), 0);
-            if what == "a split" {
+            if what == "a breakpoint" {
                 // From each word of a run on to its end.
                 let end = (word + 1)
                     .next_multiple_of(800)
@@ -627,11 +632,11 @@ fn units_of_a_page_that_go_at_once_leave_one_list_of_its_entries() {
                     .max(word.min(ALL - 2) + 2);
                 unit.used = core::iter::once(word.min(ALL - 2)..end).collect();
             }
-            if b.place(key(0, A), &unit).is_err() {
+            if b.place(ITS, &unit).is_err() {
                 break;
             }
         }
-        let list = |inner: &Inner| inner.pages[&key(0, A)].starts.bytes();
+        let list = |inner: &Inner| inner.pages[&ITS].starts.bytes();
         let inner = b.cache.inner.lock();
         let (before, units, waits) = (list(&inner), inner.units, inner.old_bytes);
         drop(inner);

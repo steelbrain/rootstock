@@ -240,26 +240,6 @@ impl Inner {
             .map(|stub| stub + EXIT_CALL)
     }
 
-    /// Where the branches of a unit go that have guesses: the place of each in the unit's code, the exit, and the address.
-    pub(crate) fn guessed(&self, slot: u32) -> Vec<(u32, u32, u64)> {
-        let unit = self.placed.of(slot);
-        let area = &self.code[level(unit.ctx)].area;
-        let mut found = Vec::new();
-        for at in self.sites_of(slot) {
-            let id = area.load(at + EXIT_LINK);
-            if id == NO_LINK {
-                continue;
-            }
-            for (block, n) in self.sites.all[id].guesses() {
-                let half = |at: u32| u64::from(area.load(block + Guesses::pc(n) + at));
-                let place = displacement_of(area, at) - unit.at;
-                let exit = block + Guesses::stub(n) + EXIT_CALL;
-                found.push((place, exit, half(0) | half(4) << 32));
-            }
-        }
-        found
-    }
-
     /// Of those that asked, their numbers.
     pub(crate) fn asked(&self, slot: u32) -> impl Iterator<Item = u32> {
         let area = &self.code[level(self.placed.of(slot).ctx)].area;

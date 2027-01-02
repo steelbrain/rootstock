@@ -14,7 +14,6 @@ pub mod reader;
 pub mod sha256;
 pub mod side;
 pub mod source;
-pub mod trail;
 
 pub use image::*;
 pub use join::join;
@@ -23,7 +22,5 @@ include!(concat!(env!("OUT_DIR"), "/made_of.rs"));
 
 /// The largest ARM page.
 pub const PAGE: u64 = 16384;
-/// How many pages a region may have words of, and so of how many runs.
-pub const REGION_PAGES: usize = 8;
 /// Everything is placed at a multiple of this and takes a multiple of it: a cache line.
 pub const GRAIN: u32 = 64;

@@ -730,7 +730,7 @@ fn a_fault_of_a_later_constant_is_not_told_as_the_first_ones() {
 /// Where each unit begins, and the first word of the rounds that it does together.
 type MadeUnits = Vec<(u32, Option<u32>)>;
 
-/// The translator where a unit ends in front of a word, as others have been entered there, or second versions are to be.
+/// The translator where a unit ends in front of a word, as others have been entered there, or there is a breakpoint.
 struct Ending {
     translator: Translator,
     ends: Words,

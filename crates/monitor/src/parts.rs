@@ -144,8 +144,8 @@ fn ended(all: &Unit, part: Range<u32>) -> Words {
     words
 }
 
-/// Which ways branches went, and which words end each unit: an idle vCPU makes units anew by that.
-pub(crate) type Seen = ([Words; 2], Words);
+/// Which ways branches went: an idle vCPU makes units anew by that.
+pub(crate) type Seen = [Words; 2];
 
 /// What was known of a page as a unit of it was made: [`Hints`], as lists.
 #[derive(Clone, PartialEq, Eq)]
@@ -439,15 +439,14 @@ impl<'a> Guess<'a> {
         let tagged = &[self.tagged, &[]][..1 + usize::from(!self.tagged.is_empty())];
         let mut its = came;
         // By a vCPU that needed it, or by an idle one.
-        let plain = (None, &Words::NONE);
-        let anew = self.ways.map(|([on, to], splits)| (Some([on, to]), splits));
-        for (ways, splits) in core::iter::once(plain).chain(anew) {
+        let anew = self.ways.map(|[on, to]| Some([on, to]));
+        for ways in core::iter::once(None).chain(anew) {
             for tagged in tagged {
                 for ends in ends() {
                     let hints = Hints {
                         tagged,
                         ends,
-                        splits,
+                        splits: &Words::NONE,
                         ways,
                     };
                     its = match again(&hints) {

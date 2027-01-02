@@ -214,7 +214,6 @@ fn unit(page: usize, n: usize) -> Image {
             .map(|(host, target)| Exit {
                 host: host as u32,
                 target,
-                stays: false,
             })
             .collect(),
         relocs: vec![

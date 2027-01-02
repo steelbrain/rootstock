@@ -55,21 +55,10 @@ impl Slots {
     /// stub may have been called with one there (docs/interfaces.md, section 3). It goes on step by step, and so comes here again
     /// at the start of the next unit.
     pub(crate) fn spoil(&self, cpu: &mut Cpu, frame: &Frame, plan: &Plan, origin: &Origin) {
-        // A region has other things in these places, which it wants back.
-        if origin.region.is_some() {
-            return;
-        }
         let starts = frame.rip == origin.start;
         let at = origin.row.flags;
         let map = origin.map.map(|homes| homes.map());
-        if !matches!(
-            at,
-            FlagsAt::Saved
-                | FlagsAt::SavedAnd(_)
-                | FlagsAt::Of { .. }
-                | FlagsAt::Chain { .. }
-                | FlagsAt::Word
-        ) {
+        if !matches!(at, FlagsAt::Saved | FlagsAt::SavedAnd(_)) {
             if starts {
                 cpu.flags = Flags::from_arm(!to_arm(at, cpu.flags, frame.eflags));
             } else if let Some(left) = &self.0 {
