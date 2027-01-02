@@ -10,7 +10,7 @@ and `STTR`**: ring 0 would reach it, and so a kernel copy from user memory could
   `low_end` is 2^47 from then on. An EL1 access to such a page faults now, and the monitor does it through its own walk.
 - `low_end` goes with the tables in use: the host sets it at every entry into units. The tables are this vCPU's alone, and it writes them outside of units, so nobody else is told.
 
-**A step is a unit of one instruction**, in a context of its own (`single_step`), which a vCPU has only where MDSCR_EL1.SS counts: at EL0, and at EL1 with KDE set and PSTATE.D clear.
+**A step is a unit of one instruction**, in a context of its own (`Ctx::SINGLE_STEP`), which a vCPU has only where MDSCR_EL1.SS counts: at EL0, and at EL1 with KDE set and PSTATE.D clear.
 - The runtime sees to PSTATE.SS. If it is clear, `Exception::Stepped` comes before anything else. If it is set, the vCPU runs one unit, and the runtime clears it once the instruction is done: before an SVC or HVC is
   told of, as those are done then, and not at all if the instruction has another exception or is to be tried again.
 - The vCPU comes back to the runtime behind each. So no exit of such a unit is linked, no lookup table leads to one, and the host does nothing by itself behind what leaves it (`Frame::ALONE`). None is kept in the file.

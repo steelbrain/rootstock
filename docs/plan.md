@@ -176,8 +176,8 @@ In the order in which it counts:
 
 ### Windows
 
-macOS 27.3 comes to its desktop there, and Linux to a shell, under QEMU with an accelerator of its own (29 December 2026, one PC, an i7-8700B). The monitor is the same file; what differs is the VMM. [windows.md](windows.md) says what runs and what is missing:
-suspending, and memory that is ready before it is touched. Untried are AMD's CPUs, and AMD's and NVIDIA's cards.
+macOS 27.3 comes to its desktop there, and Linux to a shell, under QEMU with an accelerator of its own (29 December 2026, a PC with an i7-8700B). macOS 27.3.1 has run on one with an AMD CPU too, a Ryzen 5 7600, for 95 minutes, as [a contributor reported](https://github.com/steelbrain/qemu-reims-vgpu/pull/38). The monitor is the same file; what differs is the VMM. [windows.md](windows.md) says what runs and what is missing:
+suspending, and memory that is ready before it is touched. AMD's and NVIDIA's cards are untried.
 
 One image of ring 0 ran under the Windows Hypervisor Platform and, byte for byte the same, under KVM on 28 December 2026 ([all numbers](measurements/hosts.md#kvm-and-the-windows-hypervisor-platform)). What the monitor needs is there, and most of it costs 1 to 3 times what KVM's does. Three things don't:
 

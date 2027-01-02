@@ -4,7 +4,7 @@
 
 | | Built | To come |
 |---|---|---|
-| Marks (12.1, 12.2) | One byte for each run and vCPU, for the space that it is in: a switch takes those of one program out and puts those of the other in. That a page is global is noted with the page | Sets behind tables of their own (branch `sets`), if a switch turns out to cost too much |
+| Marks (12.1, 12.2) | One byte for each run and vCPU, for the space that it is in: a switch takes those of one program out and puts those of the other in. That a page is global is noted with the page | Sets behind tables of their own (12.1), if a switch turns out to cost too much |
 | Taking them (12.3), asking (12.4) | Under two short locks, the run's and the vCPU's, with the walks outside of them and a second look. A page that sleeps wakes under the cache's lock | Without that one, once each page has its own (step 7) |
 | Doubt (12.5) | A set in doubt loses all it has found, at once and by whoever does the TLBI. It looks at a run's pages when it next comes there | The same |
 | Runs ([12.12](pages-without-a-space.md)) | Several for the addresses of one last-level table. Pages that don't stand for who asks leave together, for one new run, and whoever has the mark of the old one gets that of the new. The log is under the run's lock | |
@@ -16,7 +16,7 @@
 **Why.** At least 98 % of the lookups and links on a macOS desktop look for code that is there. What is missing is the word that this vCPU may run it, and that is asked for once for each link and each entry, while a TLBI and ARM's tables speak of pages. So it is asked for once for each page.
 
 **The property that everything here serves: no vCPU is ever given what its own walk didn't find.** Every page of code that a vCPU runs, it has found by a walk of its own tables, with the right to execute, since the last TLBI that was for it. No other vCPU's walk counts. What it has found by a global mapping it has found for all spaces, as ARM's TLB has it.
-That holds for the kernel's pages, the libraries' and a program's own, and ends the difference of [plan.md, section 6](../differences.md), by which all vCPUs have one TLB for code.
+That holds for the kernel's pages, the libraries' and a program's own.
 
 ## 12.1 What there is
 
@@ -26,6 +26,8 @@ That holds for the kernel's pages, the libraries' and a program's own, and ends 
 - **A set of marks** goes with each set of x86 tables that a vCPU has (`mmu::Key`: ASID and first table), so with a space, on one vCPU. EL1 has one set for each vCPU, as the high half is one for all spaces.
 - **A gate** is in front of an entry that is reached from another page: `cmp byte [rbp + MARKS + number], 0; jne entry; mov rax, pc; jmp Walk`. Lookup tables and links between pages lead to gates. **Links inside a page are straight.**
   The `cmp` overwrites EFLAGS. **So an entry finds the ARM flags in their saved form**, as every entry does now; whoever changes that has to give the gate another test.
+
+The record of a page, as it is meant to be. What there is now is in [`pages::record`](../../crates/cache/src/pages/record.rs): `life`, the place and `starts` as here, the page's run, and no lock, `good_for`, `asked`, `left` or `leaving` yet.
 
 ```rust
 struct Code {                     // one cache line of what is read without its lock, then the rest

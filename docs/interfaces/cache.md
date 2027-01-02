@@ -8,21 +8,23 @@ impl Image {
     pub fn new(u: &Unit, words: &[u32]) -> Result<Image, Malformed>;         // `words` are its page's
     pub fn is_of(&self, words: &[u32]) -> bool;                              // whether it was made from these
 }
-pub struct Asked { pub key: Key, pub found: Option<Mapping> }             // by which mapping a vCPU's own tables lead to a page, if they do
+pub struct Asked { pub key: Key, pub found: Option<Mapping>, pub entry: Option<Said> }   // by which mapping a vCPU's own tables lead to a page, if they do, and the very word that says so
+pub trait Walks { fn look(&mut self, pages: &mut [Asked]); fn compare(&mut self, looks: &mut [Look]); fn is_called(&mut self) -> bool; }   // the same, for a vCPU that can also say of a whole table whether it is as it was
 pub struct Mapping { pub global: bool, pub bits: u32 }                    // its size is 1 << bits bytes
 impl Cache {
     pub fn now(&self) -> Moment;                                             // taken before the walk and the copy of the page (rule 6)
     pub fn marking(self, sets: Box<[&'static MarkSet]>) -> Cache;            // each vCPU finds pages by itself: these are the marks of each. For all of the monitor's; `run-user` has one program and no marks
     /// The unit and the host address, which this vCPU may enter from now on. `None` if there is no unit, `look` does not find the page, or its bytes may have changed after `since` or wait for `compare`.
     pub fn find(&self, cpu: usize, k: &Key, word: u32, since: Moment, look: impl FnMut(&mut [Asked])) -> Option<Found>;
+    pub fn find_by(&self, cpu: usize, k: &Key, word: u32, since: Moment, walks: &mut dyn Walks) -> Option<Found>;   // need not look at each page that the vCPU had before
     /// The same for a vCPU that no code sent there: where no unit begins, the last entries before it, and the row behind one of them to go on with. That is good as long as a unit that was found.
-    pub fn find_back(&self, cpu: usize, k: &Key, word: u32, since: Moment, look: impl FnMut(&mut [Asked])) -> Option<WayBack>;   // Entry(Found) or Near(Near)
+    pub fn find_back(&self, cpu: usize, k: &Key, word: u32, since: Moment, walks: &mut dyn Walks) -> Option<WayBack>;   // Entry(Found) or Near(Near)
     pub unsafe fn row_near(&self, near: &Near, word: u32) -> Option<(Middle, Origin)>;   // no lock
     pub unsafe fn left_at(&self, origin: &Origin) -> Option<Middle>;   // the same for the row that the vCPU has just left; no lock
     pub unsafe fn again(&self, cpu: usize, place: &Middle) -> bool;   // whether it may go there without a walk: that very unit still stands and the vCPU has its page's mark; no lock
     /// `compare` and `tagged` take the lock only for a frame that may have been dropped or met a tag, and `digest` only for a page without units.
     pub fn compare(&self, frame: u64, since: Moment, words: &[u32]) -> bool; // false: there was no reason to. After an `ic`, with a copy taken since then: `find` finds again what was made from the same words
-    pub fn place(&self, k: Key, walk: impl Into<Walk>, digest: Option<PageDigest>, u: &Image, at: &dyn Addresses) -> Result<(UnitId, u64), PlaceError>;   // the unit, and the address of its first byte. `Err(Later)`: much waits to be freed, and a part of it is; the vCPU takes its interrupts and then asks again
+    pub fn place(&self, k: Key, since: Moment, digest: Option<PageDigest>, u: &Image, at: &dyn Addresses) -> Result<(UnitId, u64), PlaceError>;   // the unit, and the address of its first byte. `Err(Later)`: much waits to be freed, and a part of it is; the vCPU takes its interrupts and then asks again
     /// The rest of a page's units that the translation file has, some at a time, once the first of them that is asked for is there: `is_new` says beforehand that the page has none.
     /// They take no room that others will need, and `link_page` links them to one another. `place_more` is false if the page changed, went or fell asleep since: it gets no more then.
     pub fn is_new(&self, k: &Key) -> bool;
@@ -33,14 +35,14 @@ impl Cache {
     /// They find it without the lock, and only link or enter it if they can have the lock at once, or once some have come there without. `link` and `enter` as well.
     pub unsafe fn follow(&self, cpu: usize, exit: ExitId) -> Option<(u64, Option<Found>)>;
     pub unsafe fn follow_in(&self, cpu: usize, t: Table, pc: u64) -> Option<Found>;
-    pub fn guess(&self, site: SiteId, pc: u64, addrs: &dyn Addresses) -> Option<ExitId>;   // the exit for this address that a branch in a register has remembered, or remembers from now on: to `follow` or link. `None`: look it up
+    pub fn guess(&self, site: SiteId, pc: u64, addresses: &dyn Addresses) -> Option<ExitId>;   // the exit for this address that a branch in a register has remembered, or remembers from now on: to `follow` or link. `None`: look it up
     pub fn table(&self, ctx: Ctx) -> Option<Table>;                          // address and mask for `lookup`: one table for a context, for all vCPUs and programs, made when first asked for. Every drop clears it
     /// The row at a host address, and all of the ARM state's places there; the next row, where an instruction's code ends. They take no lock: a vCPU asks
     /// at every stub and fault, about the unit it left, whose memory rule 5 keeps until it is quiet. Whoever asks for another address must know as much.
     pub unsafe fn origin(&self, host: u64) -> Option<Origin>;
     /// The page now of a unit that `origin` once named for a host address: it may have moved to another address. All else is as it was, so whoever keeps an answer
     /// need not ask again, which takes thousands of instructions. `None`: the address may be another unit's by now.
-    pub unsafe fn still(&self, unit: UnitId) -> Option<Key>;
+    pub unsafe fn still(&self, unit: UnitId, word: u32) -> Option<(Key, u64)>;   // and the ARM address of this word of it
     pub unsafe fn behind(&self, o: &Origin) -> Option<Origin>;              // behind a unit's last instruction there may be other code: compare `pc`
     pub fn met(&self, o: &Origin) -> bool;                                   // an access was done by hand for its tag, or a branch met another pointer; true: the unit is dropped, and others are to do without help
     pub fn met_unknown(&self, o: &Origin) -> bool;                           // the same for a branch by a pointer that couldn't be read when the unit was made: true at the first time
@@ -90,7 +92,7 @@ impl Cache {
     pub fn let_go(&self, m: Moment) -> bool;                                 // nobody is in translated code who has not been quiet since: the `dsb` may return
     pub fn is_behind(&self, cpu: usize, m: Moment) -> bool;                  // this one is there, and has not
     pub fn who_is_behind(&self, m: Moment) -> (u64, Moment);                 // those `let_go` says no for, and the moment each of them is behind until it has let go. After a TLBI by marks: only who lost one, and now and then who keeps a page from being used again. The caller interrupts them all
-    pub fn waiting_by(self, waits: Waits) -> Cache;                          // the name of the vCPU that asks, and a turn of a wait for the one that has a lock, by its name
+    pub fn new_for(user: Level, kernel: Level, cpus: usize, entries: u32, waits: Waits) -> Cache;   // `waits`: the name of the vCPU that asks, and a turn of a wait for the one that has a lock, by its name
     pub fn pause(&self);                                                     // and here, by whoever waits for others in a loop of its own
     pub fn find_host(&self, host: u64) -> Option<(UnitId, Row)>;             // for any address, under the lock; also in a dropped unit, until its memory is used again
 }

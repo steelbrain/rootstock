@@ -37,22 +37,19 @@ A build of 64 files makes 120,000 to 140,000 links anew and would make 11,000: c
 - **A unit is written before anybody can know of it** (built): `place` takes room from what is free, under a short lock of that alone, and writes the code, the relocations and the exits' stubs with no lock. Then it takes the cache's, looks whether the page changed since it was read, gives the exits their numbers and lets the entries be found. A unit that is refused there gives its room back at once. The lock of what is free is the last that anybody takes.
 - **One lock at a time**, so there is no order of locks to keep. Held with interrupts off, never while waiting for another vCPU.
 - Each vCPU has a piece of the code area and of the notes for itself. Only taking a new piece has a lock for all.
-- `Known`'s key loses the space: (address, context) to entry and number, and the mark says whether it may be run.
 
 ## 12.9 What becomes of what there is
 
+Gone already are keys with a space, regions, lookup tables for each space, and the tickets of spaces: a page's place has no space, and programs share a library's page as they share any other. A `TLBI` takes marks (`unmark`, `forget`), and links are straight inside a run ([12.12](#1212-a-mark-for-a-run-of-pages)).
+What is still to go:
+
 | Now | Then |
 |---|---|
-| `Key` with a space; units of a space, of a region, `GLOBAL` | A page's place, without a space |
-| Regions, their parts, members and notes; `Shown.parts`, `second`, `Reloc::Region` | Gone. Programs share a library's page as they share any other |
 | Sleep, waking, `by_age` of sleepers | Gone: a TLBI takes marks and touches no unit. That an `ic` finds the same words again is `good_for`; that what nobody uses makes room first is [12.5](page-marks.md) |
 | Taking over a page from another space | At the same address there is nothing to take. At another one, 12.7 |
-| Lookup tables for each space, `idle`, `drop_tables`; `Gone`, `clear_to` | One table for each vCPU and context. No switch and no TLBI changes it, and there are so few that a drop empties its entries in all of them at once |
-| `drop_mapping`, `drop_spaces` | `unmark(addresses, asid)`, `doubt(asid)` |
+| One lookup table for each context; `Gone` | One table for each vCPU and context. No switch and no TLBI changes it, and there are so few that a drop empties its entries in all of them at once |
 | `drop_frame`, `compare` | `changes`, `good_for`, [12.5](page-marks.md) |
 | `Recent` | `changes` and `life` |
-| Numbers of spaces and their tickets (`Spaces`) | Only a set's `whose` |
-| Rule 4's straight links in one part of a region | Straight inside a page, and nowhere else |
 
 ## 12.10 A gate is one way to ask, a mapping would be another
 
@@ -91,10 +88,10 @@ The five recipes have one `mov` of 8 bytes for it, which is patched when a page 
 - **Open: how many gates are passed in a loop or a fall-through over a page's border.** Such a pair could do with one test for each round. Only if the trial shows it.
 - **Open: a set in doubt with many marks.** One walk is a read or two. At 1,000 marks that may be 20 to 50 us, some hundred times a second on macOS. The count of marks for each such TLBI decides between looking through and keeping aside ([12.5](page-marks.md)).
 - **Open: a process that goes to another vCPU** asks for its pages again there. An ARM CPU has the same misses, at a walk each. Setting the marks of a page's neighbours in the same go, one read each, would take most of it. Only after the count.
-- **Open: the vCPU's one lookup table**, for programs that have different pages at one address: each has the entry written over by the other. The look at the table ([12.4](page-marks.md)) doesn't help there. If the count shows it, programs get tables by a few bits of their ASID. Now all vCPUs share one, so two programs that run at once on two of them write over each other's as well. A miss there costs a look into `Known` for a page whose mark is there, and no walk.
+- **Open: the vCPU's one lookup table**, for programs that have different pages at one address: each has the entry written over by the other. The look at the table ([12.4](page-marks.md)) doesn't help there. If the count shows it, programs get tables by a few bits of their ASID. Now all vCPUs share one, so two programs that run at once on two of them write over each other's as well. A miss there costs a look into the index by address for a page whose mark is there, and no walk.
 
 **How it is checked.** The order model has the property at the top as its rule: a vCPU runs a page only if its *own* TLB could have it. The allowance for what others' TLBs have goes, for all kinds of pages, and whole local flushes are among its histories. It gets a step at each load and store that [12.2](page-marks.md) calls lock-free.
-**This text has a model of its own**, before there is code: [`orders::pages`](../../crates/monitor/src/orders/pages.rs), with a lock for each page and stores that others see late. Each step can be left out there, and some history goes wrong then. A change to [12.3](page-marks.md) to 12.8 or 12.12 goes into it first.
+**This text has a model of its own**, also of what has no code yet: [`orders::pages`](../../crates/monitor/src/orders/pages.rs), with a lock for each page and stores that others see late. Each step can be left out there, and some history goes wrong then. A change to [12.3](page-marks.md) to 12.8 or 12.12 goes into it first.
 Histories to begin with: a mark set by a walk that a TLBI overtook; two TLBIs for one page, the second of which finds no mark while a vCPU is still in the page; the same with a drop for room, a move or an `ic` as the first; doubt set while a set is being looked through; a set taken for another space during a TLBI for the old one; a number given again with a mark still in a set not in use; an `ic` between a unit's copy and its `starts`; a page moved while a vCPU is still in it; an index read just before a move; a vCPU that takes a mark of the page whose loop it is in; code that changed while no program had it; a global page and a TLBI for another ASID.
 The cache's random tests hold the units, links and constants to a plain model, and compare each unit's own address at every run.
 

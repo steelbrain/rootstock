@@ -36,7 +36,7 @@ pub trait Host: Memory {
     fn is_shared(&mut self, vcpu: &Vcpu, va: u64) -> bool;                              // whether all programs have the code there: its mapping is global
     fn target(&self, vcpu: &Vcpu, pc: u64) -> u64;                                      // the PC after a jump to `pc`: without a tag
     fn exception(&mut self, vcpu: &mut Vcpu, e: Exception) -> Next;                     // svc, hvc, brk, undefined, eret, no code at pc, unaligned access, the end of a step, a breakpoint
-    fn to_step(&mut self, vcpu: &mut Vcpu) -> Option<bool>;                             // PSTATE.SS of a vCPU whose context has `single_step`. None: steps are off where it is now, and the bit is gone
+    fn to_step(&mut self, vcpu: &mut Vcpu) -> Option<bool>;                             // PSTATE.SS of a vCPU whose context has `SINGLE_STEP`. None: steps are off where it is now, and the bit is gone
     fn has_stepped(&mut self, vcpu: &mut Vcpu);                                         // clears it
     fn may_stray(&mut self, at: u64) -> bool;                                           // for Left::Astray and any address that no unit has: the program gets an undefined instruction. false: run ends, as for a mistake of ours
     fn breakpoints(&mut self, vcpu: &Vcpu) -> [Option<u64>; 6];                         // of a vCPU whose context has `points`, each time that it comes from the host. The host sees to its watchpoints as well
@@ -80,10 +80,10 @@ pub struct CodePage { pub words: usize, pub frame: u64 }                        
   Loading twice is right for memory, and nothing else can have been: a device's page is in no table of the CPU's, so an access to it has faulted.
   Attending it changes nothing that a unit has asked in an earlier row and still goes by, which is PAN, the context and `low_end`: where an address lies is asked once for all accesses by a base (a build with `checks` ends there if it did).
 - **An `Eret` back to where a fault or an interrupt stopped the vCPU** goes on at the start of that row, with all general registers and the flags as the ARM CPU has them then (`Homes::give`) and the vector registers as they are in the CPU, which
-  is where the plan has them at an `Eret` too. For that the address and the context are the same, the flags some that the row can have (`Homes::have_flags`), and `Cache::again` allows it: it asks what a gate and a lookup table ask, so
+  is where the plan has them at an `Eret` too. For that the address and the context are the same, the flags some that the row can have (`has_flags` in `runtime::registers`), and `Cache::again` allows it: it asks what a gate and a lookup table ask, so
   after a drop, a `TLBI` or a switch to other tables the vCPU goes the long way.
   Only the last step is another one than of any `Eret`. Until then all is done that an `ERET` does: the exclusive monitor is open, so a `STXR` there fails; an interrupt that the new masks let in is taken instead; PAN is as SPSR has it. SPSR.IL,
-  or a mode that there is no way to, ends `enter`. SPSR.SS does nothing by any way, as nothing here steps. The level is `ready`, with its return stack, or `enter` ends with `Left::Back` as above.
+  or a mode that there is no way to, ends `enter`. SPSR.SS counts only while a debugger has something on. Then the `ERET` goes by the runtime, which sets PSTATE.SS, and EL0 is not `ready`. The level is `ready`, with its return stack, or `enter` ends with `Left::Back` as above.
   What else the kernel may have changed without a drop is in the context, so the addresses do not fit then: CPACR_EL1.FPEN, and of FPCR all but what MXCSR has, which follows each write of FPCR and FPSR.
   Interrupts are off from the question to the way in. One that asks for the vCPU in between stops it at the first instruction there, as behind a gate.
 - **FPCR and FPSR are the units' and the runtime's**, as `Cpu` and MXCSR hold them: a host is not asked. xlate's units read both and write FPSR; a write that changes FPCR is the runtime's. FPCR.FZ, FPCR.DN and "FZ16 or AHP" are bits of `Ctx`, which the runtime adds to `Private::ctx`; the

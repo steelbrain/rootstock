@@ -18,7 +18,7 @@ pub trait Peek {                                                      // guest m
 pub fn translate(r: &Request, peek: &mut dyn Peek, out: &mut Unit);   // an unknown word becomes Stub::Undefined
 
 /// What a translation depends on beyond the bytes. A new dependency is a new bit here, never an assumption.
-#[repr(transparent)] pub struct Ctx(pub u32);  // el1, fp_trapped, tbi (TCR_EL1.TBI0: data addresses of the low half have a tag), single_step, points (some breakpoint or watchpoint in registers is on for EL0), three of FPCR, wxn (SCTLR_EL1.WXN: which code may run), page size, the guest's feature set number
+#[repr(transparent)] pub struct Ctx(pub u32);  // el1, fp_trapped, tbi (TCR_EL1.TBI0: data addresses of the low half have a tag), SINGLE_STEP, points (some breakpoint or watchpoint in registers is on for EL0), three of FPCR, wxn (SCTLR_EL1.WXN: which code may run), page size, the guest's feature set number
 
 pub struct Unit {
     pub code: Vec<u8>,
