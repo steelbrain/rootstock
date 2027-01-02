@@ -43,7 +43,7 @@ commands:
            --kernel [NAME...] for what its kernel does beside that of an ordinary machine,
            --where NAME... for what one of these leaves translated code for,
            --whole LINES DIRECTORY for whole programs, or behind --where
-  vm       build the monitor and run its tests on KVM, on a Linux host with /dev/kvm: [--checks | --counts | --work] and
+  vm       build the monitor and run its tests on KVM, on a Linux host with /dev/kvm: [--checks | --counts | --work | --late] and
            then nothing for all of them, [NAME...] for some, or --part K/N for a share of all, for N machines side by side
 ";
 

@@ -20,6 +20,8 @@ counts = ["cache/counts", "regret/counts"]
 work = ["xlate/work"]
 # Compares what vCPUs may enter with ARM's tables.
 checks = ["cache/checks"]
+# The timer comes later than it is asked for, as it may on a busy host and always does on some.
+late = []
 
 [target.'cfg(target_os = "none")'.dependencies]
 a64.workspace = true

@@ -31,6 +31,7 @@ const NOT_IN_QEMU: &str = "; not in QEMU: ";
 /// `tests` go to nextest as they are: a filter, or its options. But for a first `--counts`: then the monitor counts what
 /// leaves translated code, and the tests that start Linux show it. With `--checks` it compares what vCPUs may enter with
 /// ARM's tables instead, and the ARM programs fail where it finds something wrong. With `--work` units count the ARM instructions they do.
+/// With `--late` the monitor's timer comes some 100 µs later than it is asked for, as on a host that has no other: what waits for one must let it in.
 ///
 /// `--part 1/4`, behind that and alone, is the first of four shares of all this, for machines side by side: of each monitor's tests a fourth.
 /// Every share builds all of them, as nothing but tests takes long.
@@ -57,6 +58,7 @@ pub(crate) fn run(root: &Path, tests: &[&str]) -> ExitCode {
         ["--counts", rest @ ..] => ("--features=selftest,counts", rest),
         ["--checks", rest @ ..] => ("--features=selftest,checks", rest),
         ["--work", rest @ ..] => ("--features=selftest,work", rest),
+        ["--late", rest @ ..] => ("--features=selftest,late", rest),
         _ => (SELFTEST, tests),
     };
     let (part, tests) = match tests {

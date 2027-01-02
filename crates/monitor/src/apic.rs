@@ -233,10 +233,15 @@ pub(crate) fn ticks(on: bool) {
     order();
 }
 
+/// How much later the timer comes, in turns of the time-stamp counter. With `late` it is as on Windows, whose shortest count takes 100 us: whatever asks for a moment is
+/// long past it by then.
+const LATE: u64 = if cfg!(feature = "late") { 300_000 } else { 0 };
+
 /// Asks for [`TIMER`] when the time-stamp counter reaches `at`; 0 takes the wish back. It leaves the machine.
 pub(crate) fn deadline(at: u64) {
     me().timer.set(at);
     hearing::set();
+    let at = if at == 0 { 0 } else { at.saturating_add(LATE) };
     let rate = RATE.load(Relaxed);
     if rate != 0 {
         return count_down(at, rate);

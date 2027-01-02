@@ -73,7 +73,8 @@ jobs:
         cargo nextest run --release --locked -p runtime -p cache -p state -p unit
     steps: *steps
 
-  # The monitor's tests of itself in the two builds that nothing else runs them in: one counts its units' work, the other its exits. What they test is ours, whichever CPU it is.
+  # The monitor's tests of itself in the builds that nothing else runs them in: one counts its units' work, one its exits, and in one the timer is late, as on
+  # Windows. What they test is ours, whichever CPU it is.
   selftests:
     if: github.event_name == 'schedule' && github.workflow == 'CI'
     runs-on: ubuntu-26.04
@@ -82,7 +83,8 @@ jobs:
       RUN: >-
         sudo chmod 666 /dev/kvm &&
         cargo xtask vm --work code_of_both_rings &&
-        cargo xtask vm --counts code_of_both_rings
+        cargo xtask vm --counts code_of_both_rings &&
+        cargo xtask vm --late -E 'binary(machinery)'
     steps: *steps
 
   # Three times as many orders of the vCPUs' steps as a landing tries, for faults that few of them have: 45 minutes. Not where a release calls this, which has its caller's event.
