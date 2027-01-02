@@ -108,6 +108,10 @@ ones, nobody has measured.
 it as it needs it: 1.7 to 2.5 GiB when the desktop is there, 3.3 after 47 minutes with many programs. It is not given back while macOS runs. The graphics took 0.6 GiB more, and QEMU itself about 0.2. So a start needs about 4.8 GiB
 beside macOS's memory. That is worth a warning, not a refusal, as most of it is only needed after a while.
 
+The monitor may use half of what the PC has beside macOS's memory, 4,064 MiB at most. With too little of it translated code has to go to make room, and is made again: with 6 GiB for macOS
+and 1.5 for the monitor, Chrome's window came 4.7 s after the order when Chrome was opened for the second and the third time, and after 2.3 and 2.4 s where the monitor had 3.4 GiB (two PCs
+with Zen 4 CPUs, monitors with counters, one start each, 2 January 2027).
+
 `reims-ctl` leaves 4 GiB for the monitor and gives a new macOS half of what the PC has beside that, but 4 GiB at least and 16 at most.
 Nobody has shown a gain by more than 8.
 
