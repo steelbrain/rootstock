@@ -41,6 +41,10 @@ const ENDS: &[(&str, &str)] = &[
         "_start",
         "The image's first byte, which addresses are told by.",
     ),
+    (
+        "__image",
+        "The same byte's other name. Which of the two is shown isn't ours to say.",
+    ),
     ("rust_begin_unwind", "A panic ends the monitor."),
     ("7monitor3log5crash", "So does this."),
     (
@@ -388,9 +392,11 @@ mod tests {
         );
         let kept: String = format!("lea    rdi,[rip+0x20]        # 1000 <{KEEPS}>");
         let ended = "call   89590 <rust_begin_unwind>";
+        let address = "lea    rcx,[rip+0x20]        # 1000 <__image>";
         let fine: &[(&str, &[&str])] = &[
-            (start, &[&kept, ended]),
+            (start, &[&kept, ended, address]),
             (KEEPS, hashes),
+            ("__image", hashes),
             ("rust_begin_unwind", hashes),
         ];
         assert_eq!(with(fine), <[String; 0]>::default());

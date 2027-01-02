@@ -377,7 +377,9 @@ fn jump_by_register(b: &mut Bench) {
     assert_eq!(b.enter(&mut frame.clone()), Left::Stub(Stub::Brk));
     // From the site to the lookup for all, through that with its two comparisons, and the gate.
     let steps = b.steps_to(&mut frame, unit);
-    assert!(steps < 16, "{steps} steps");
+    // With `work` the unit counts its instructions and its stretches too, each by a load, a sum and a store.
+    let most = 15 + if cfg!(feature = "work") { 6 } else { 0 };
+    assert!(steps <= most, "{steps} steps");
     b.no_table();
 }
 
