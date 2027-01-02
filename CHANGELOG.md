@@ -22,14 +22,14 @@ update translates everything anew. Tried on an AMD CPU, with macOS 27.3: machine
 - A debugger in a guest can use six breakpoints in the CPU's registers and four watchpoints at a time, as on a Mac. It was told of two of each. Tried with all ten at once in Linux and in macOS 27.3. There the lldb of Xcode 26.6 starts programs in C, Objective-C and Swift or takes hold of running ones, stops at breakpoints, steps and watches variables, which 0.1.0-beta.8 was only tried for in Linux. A machine that was
   suspended under an older version goes on with two until it is started anew. One that was started under this version and is suspended can't go on with 0.1.0-beta.8 or older:
   that is refused before anything has run.
+- The log's line of each minute could claim that the machine had stood still for a thousand seconds or more, when it had not. It happened when the host kept a virtual processor
+  waiting at the wrong moment.
 
 ### Faster
 
 - `run-vm` runs a Linux whose kernel has 48 bits of address, as most distributions' standard kernels have, some 11 % faster where many short programs run: 64 compilers, one after the other, take 170 ms of CPU for 192
   on a Zen 4. The monitor's memory didn't begin at a large page of the host's then, so the machine had it in pages of 4 KiB. A suspended machine that goes on gains in the same way if its
   memory lay so. QEMU begins it there already, so nothing changes for macOS.
-- The log's line of each minute could say that no virtual processor had run ARM code for a thousand seconds or more, when none had stood at all. It happened when the host kept one of
-  them waiting at the wrong moment.
 
 ### Changed
 
