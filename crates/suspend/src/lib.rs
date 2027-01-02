@@ -67,6 +67,8 @@ const CPUS: usize = ENGINE + ENGINES;
 pub const CPU: usize = OWN + SHARED;
 const OWN: usize = 1 + 31 + 6 + 64 + 3 + REGISTERS.len();
 const X: usize = 1;
+/// FPCR's FIZ, AH and NEP. 0.1.0-beta.6 alone kept what a guest wrote there, though it told its guests that their CPU has no FEAT_AFP.
+const ALTERNATE: u64 = 7;
 const PC: usize = X + 31;
 const V: usize = PC + 6;
 const THREADS: usize = V + 64;
@@ -531,6 +533,7 @@ impl<'a> Saved<'a> {
             .v
             .as_flattened_mut()
             .copy_from_slice(&words[V..THREADS]);
+        let fpcr = fpcr & !ALTERNATE;
         vcpu.cpu.set_fpcr(fpcr as u32);
         vcpu.cpu.set_fpsr(fpsr as u32);
         for (register, value, is) in [

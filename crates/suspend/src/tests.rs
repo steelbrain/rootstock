@@ -490,6 +490,23 @@ fn a_state_of_a_form_before_goes_on() {
 }
 
 #[test]
+fn bits_that_an_older_monitor_let_stay_in_fpcr_go() {
+    let words = Whole::random(&mut Random(6)).save();
+    let mut old = words.clone();
+    // One that is off has no registers.
+    let on = (0..CPUS_HERE).map(|number| of_cpu(number).start);
+    let on: Vec<usize> = on.filter(|&at| words[at] != 0).collect();
+    for at in &on {
+        old[at + PC + 4] |= 7;
+    }
+    assert_eq!(Whole::load(&sealed(old.clone())).unwrap().save(), words);
+    // Others were never there.
+    old[on[0] + PC + 4] |= 1 << 3;
+    let refusal = Whole::load(&sealed(old)).err();
+    assert!(matches!(refusal, Some(Refusal::Register { .. })));
+}
+
+#[test]
 fn a_guest_goes_on_beside_new_features_and_never_hears_of_them() {
     let mut old = Whole::random(&mut Random(7));
     old.identity.absent.cryptography = true;
