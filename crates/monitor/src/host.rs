@@ -1248,9 +1248,10 @@ impl Monitor {
         }
     }
 
-    /// After another vCPU's request: if that waits and does not run, this one lets it.
+    /// After another vCPU's request: if that waits and does not run, this one lets it. Not if this one keeps the others out: then it is what they wait
+    /// for, and it would give them its CPU for as long as it may keep them out.
     fn make_way(&mut self) {
-        if patience::is_waited_for() {
+        if !alone::is_own(self.here.number) && patience::is_waited_for() {
             away(self.here.number, patience::nap_until_waiters_run);
         }
     }

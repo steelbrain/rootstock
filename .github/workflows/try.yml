@@ -1,0 +1,61 @@
+{
+ "name": "Try",
+ "on": {
+  "push": {
+   "branches": [
+    "public/try/**"
+   ]
+  }
+ },
+ "permissions": {
+  "contents": "read"
+ },
+ "env": {
+  "CARGO_TERM_COLOR": "never"
+ },
+ "jobs": {
+  "try": {
+   "runs-on": "ubuntu-26.04",
+   "timeout-minutes": 60,
+   "steps": [
+    {
+     "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+     "with": {
+      "persist-credentials": false
+     }
+    },
+    {
+     "run": "rustup toolchain install"
+    },
+    {
+     "uses": "taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a",
+     "with": {
+      "tool": "cargo-nextest@0.9.151"
+     }
+    },
+    {
+     "uses": "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
+     "id": "linux",
+     "with": {
+      "path": "linux",
+      "key": "linux-${{ hashFiles('scripts/linux/*') }}"
+     }
+    },
+    {
+     "if": "steps.linux.outputs.cache-hit != 'true'",
+     "run": "sudo apt-get update -q\nsudo apt-get install -qy --no-install-recommends bc bison clang cpio flex lld llvm make xz-utils\nscripts/linux/build.sh linux"
+    },
+    {
+     "run": "sudo chmod 666 /dev/kvm; mkdir -p ~/rootstock; ln -s \"$PWD/linux\" ~/rootstock/linux; echo \"ROOTSTOCK_LINUX=$PWD/linux\" >> \"$GITHUB_ENV\""
+    },
+    {
+     "shell": "bash",
+     "env": {
+      "RUN": "env OLD=674aa98cb0b32fa18cda2169face951f2d3ba13b 'K=take pairs' TURNS=3 bash -c '# /dev/kvm  cases K of the worktree'\"'\"'s monitor against commits OLD of origin, TURNS times\nset -eu; export CARGO_TARGET_DIR=$PWD/target; mkdir -p mon\nnice cargo build -q --release -p bare --target aarch64-unknown-none-softfloat; cp target/aarch64-unknown-none-softfloat/release/bare mon/run-programs\nnice cargo build -q --release -p run-vm --example case; cp target/release/examples/case mon/run-new\nhere=$(git rev-parse HEAD 2>/dev/null || echo here)\nflat() { printf '\"'\"'%s\\n'\"'\"' '\"'\"'//! The flat file.'\"'\"' '\"'\"'fn main() -> Result<(), Box<dyn std::error::Error>> { let a: Vec<String> = std::env::args().collect(); Ok(std::fs::write(&a[2], run_vm::flat(&std::fs::read(&a[1])?)?)?) }'\"'\"' > crates/run-vm/examples/flat.rs\n  nice cargo build -q --profile dist -p monitor --target x86_64-unknown-none; nice cargo run -q -p run-vm --example flat $CARGO_TARGET_DIR/x86_64-unknown-none/dist/monitor $1; }\nflat mon/new.bin; cs=\nfor c in $OLD; do git fetch -q --depth 1 origin $c; git archive -o o.tar $c; rm -rf w; mkdir w; tar xmf o.tar -C w; (cd w; flat ../mon/${c:0:9}.bin); cs=\"$cs ${c:0:9}\"; done\nfor t in $(seq ${TURNS:-2}); do for c in $cs new; do for k in $K; do echo \"== $c $k, load $(cut -d'\"'\"' '\"'\"' -f1 /proc/loadavg) of $(nproc)\"; timeout 200 mon/run-new mon/run-programs mon/$c.bin -- $k 2>&1 || echo \"ended with $?\"; done; done; done'"
+     },
+     "run": "echo \"FAR BEGINS\"; r=0; timeout 30m bash -c \"$RUN\" 2>&1 || r=$?; echo; echo \"FAR ENDS $r on $(sed -n \"s/^model name.*: //p;T;q\" /proc/cpuinfo)\"; exit $r"
+    }
+   ]
+  }
+ }
+}

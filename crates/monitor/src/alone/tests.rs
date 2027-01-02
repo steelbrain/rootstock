@@ -140,7 +140,7 @@ impl World {
                 "vCPU {cpu} stores behind another one"
             );
             self.stores.set(self.stores.get() + 1);
-            self.alone.done(UNIT);
+            self.alone.done();
             return true;
         }
         let all_out = |goes_on: &dyn Fn() -> bool| {
@@ -399,7 +399,7 @@ fn the_time_that_was_enough_is_kept_and_sinks_where_less_would_do() {
             };
             assert!(alone.waits_for(1, at(49), |_| false).is_some() && alone.is_anothers(1));
             assert!(alone.is_kept(0));
-            alone.done(CYCLES);
+            alone.done();
         }
         (are_out, alone.longer.load(SeqCst))
     };
@@ -462,6 +462,60 @@ fn whoever_gets_nothing_done_keeps_the_others_out_for_a_twentieth_of_any_10_ms_a
     }
 }
 
+/// On a busy host most tries end as the vCPU has no CPU any more. They cost by the time that they took, so a program gets through soon, and the others
+/// have what they lose bounded as before, with the way out and back for each.
+#[test]
+fn whoever_has_no_cpu_any_more_pays_for_the_time_that_it_took() {
+    const LOOKED_AT: u64 = 10_000;
+    for (cut_off, late) in [
+        (2, false),
+        (20, false),
+        (90, false),
+        (20, true),
+        (120, true),
+    ] {
+        let alone = Alone::new();
+        let now = Cell::new(0);
+        let clock = || Time {
+            now: CYCLES + now.get() * US,
+            unit: CYCLES,
+        };
+        let mut all = Vec::new();
+        while now.get() < 20 * LOOKED_AT {
+            let began = now.get();
+            let come_out = |_: &dyn Fn() -> bool| {
+                now.set(now.get() + if late { 45 } else { 0 });
+                true
+            };
+            if alone.keep_others_out(0, clock, || 0, come_out).is_some() {
+                now.set(began + cut_off.max(now.get() - began));
+                assert!(alone.waits_for(1, clock(), |_| true).is_some());
+                assert!(!alone.is_anothers(1), "it has no CPU");
+                all.push((began, now.get()));
+            }
+            now.set(now.get() + 1);
+        }
+        for &(first, _) in &all {
+            let within = all
+                .iter()
+                .filter(|(began, _)| (first..first + LOOKED_AT).contains(began));
+            let lost: u64 = within.map(|(began, end)| end - began + 10).sum();
+            // Where the others need nearly all of the time to come out, each try has more behind it.
+            let most = LOOKED_AT / if late { 14 } else { 20 } + 10;
+            assert!(
+                lost <= most,
+                "{lost} us from {first} on, cut off after {cut_off}"
+            );
+        }
+        let tries = all.len() as u64;
+        let least = 20 * LOOKED_AT / (40 * (cut_off.max(45 * u64::from(late)) + 10));
+        assert!(
+            tries >= least,
+            "{tries} of {least}, cut off after {cut_off}"
+        );
+    }
+}
+
 #[test]
 fn whoever_gets_something_done_may_go_on() {
     let alone = Alone::new();
@@ -472,7 +526,7 @@ fn whoever_gets_something_done_may_go_on() {
         };
         assert!(alone.begin(0, time, 0).is_some());
         assert!(alone.is_kept(0));
-        alone.done(CYCLES);
+        alone.done();
     }
 }
 
@@ -504,10 +558,8 @@ fn nobody_waits_for_one_that_has_no_cpu_but_for_a_store_that_has_begun() {
     assert!(alone.is_anothers(1), "it has a CPU");
     assert_eq!(alone.waits_for(1, at(CYCLES), |other| other == 0), Some(0));
     assert!(!alone.is_anothers(1), "it has none");
-    assert!(
-        alone.begin(0, at(CYCLES + 1), 0).is_none(),
-        "which has cost it something"
-    );
+    let word = alone.begin(0, at(CYCLES + 1), 0);
+    assert!(alone.end(word.expect("which was no fault of its own")));
     let late = CYCLES * 10_000;
     assert!(alone.begin(0, at(late), 0).is_some());
     assert!(alone.is_kept(0));

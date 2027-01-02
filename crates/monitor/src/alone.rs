@@ -40,6 +40,8 @@ const WHOLE: u64 = 1;
 const MOST: u64 = 7;
 /// What that costs if nothing comes of it, for each 100 us of it.
 const PRICE: u64 = 40;
+/// Who had no CPU any more has the price back for the time that was left, but for this part of 100 us: the others had to come out and go back in.
+const TO_COME_BACK: u64 = 10;
 /// Who owes no more than this may do it: three times one after the other, and then once in each [`PRICE`].
 const AHEAD: u64 = 2 * PRICE;
 
@@ -54,7 +56,7 @@ struct Alone {
     owed: AtomicU64,
     /// How often the time for the others to come out is doubled.
     longer: AtomicU64,
-    /// What the last one has paid, in [`PRICE`]s. Whoever has begun writes it a moment later. Should somebody else have begun in between, one of the two has
+    /// What the last one has paid, by the counter. Whoever has begun writes it a moment later. Should somebody else have begun in between, one of the two has
     /// the other's price back, which is no more than a try too many or too few.
     paid: AtomicU64,
 }
@@ -70,12 +72,22 @@ fn owns(word: u64, cpu: usize) -> bool {
     word & WHO == cpu as u64 + 1
 }
 
-/// Whether whoever waits may end it now.
-fn may_be_ended(word: u64, time: Time) -> bool {
+/// For how long nobody may end it yet: 0 from then on.
+fn left(word: u64, time: Time) -> u64 {
     // The counter's highest bits are not there, and the difference is right without them. One that ends later than any can is from before
     // the counter was set back.
     let left = (word & !0xff).wrapping_sub(time.now << 8).cast_signed() >> 8;
-    word & FIRM == 0 && !(1..=((WHOLE << MOST) * time.unit).cast_signed()).contains(&left)
+    let left = u64::try_from(left).unwrap_or(0);
+    if left <= (WHOLE << MOST) * time.unit {
+        left
+    } else {
+        0
+    }
+}
+
+/// Whether whoever waits may end it now.
+fn may_be_ended(word: u64, time: Time) -> bool {
+    word & FIRM == 0 && left(word, time) == 0
 }
 
 impl Alone {
@@ -95,6 +107,11 @@ impl Alone {
         word != 0 && !owns(word, cpu)
     }
 
+    fn is_own(&self, cpu: usize) -> bool {
+        step();
+        owns(self.whose.load(SeqCst), cpu)
+    }
+
     /// Whom `cpu` has to wait for, by number, if anybody keeps it out. `has_no_cpu`: whether the host has put that vCPU off its CPU. Nobody waits until it has
     /// one again, but for a store that has begun.
     fn waits_for(&self, cpu: usize, time: Time, has_no_cpu: impl Fn(u32) -> bool) -> Option<u32> {
@@ -104,8 +121,12 @@ impl Alone {
             return None;
         }
         let other = (word & WHO) as u32 - 1;
-        if may_be_ended(word, time) || word & FIRM == 0 && has_no_cpu(other) {
+        if may_be_ended(word, time) {
             self.end(word);
+        } else if word & FIRM == 0 && has_no_cpu(other) && self.end(word) {
+            // It was no fault of the program's, and with other work on the host most tries may end so. What it has cost the others is by the clock.
+            let left = left(word, time);
+            self.has_back(PRICE * left.saturating_sub(time.unit / TO_COME_BACK));
         }
         Some(other)
     }
@@ -129,9 +150,9 @@ impl Alone {
         (self.owed.try_update(SeqCst, SeqCst, pays)).is_ok()
     }
 
-    fn has_back(&self, prices: u64, unit: u64) {
+    fn has_back(&self, price: u64) {
         step();
-        self.owed.fetch_sub(prices * PRICE * unit, SeqCst);
+        self.owed.fetch_sub(price, SeqCst);
     }
 
     /// Keeps the others out from now on: what [`Alone::end`] takes. Those that are inside still have to come out, in half of the time, which is
@@ -148,11 +169,11 @@ impl Alone {
             .compare_exchange(0, word, SeqCst, SeqCst)
             .is_err()
         {
-            self.has_back(1 << longer, time.unit);
+            self.has_back((PRICE << longer) * time.unit);
             return None;
         }
         step();
-        self.paid.store(1 << longer, SeqCst);
+        self.paid.store((PRICE << longer) * time.unit, SeqCst);
         Some(word)
     }
 
@@ -194,8 +215,19 @@ impl Alone {
             // Nobody goes in before the word is another one, so they are out in between as well.
             let ends = began.now + took + WHOLE * began.unit;
             let new = ends << 8 | word & 0xff;
+            // For what it is longer by it pays as well, or whoever ends it early would give back too much.
+            let more = PRICE * ends.saturating_sub(began.now + (WHOLE << longer) * began.unit);
             step();
-            let _ = self.whose.compare_exchange(word, new, SeqCst, SeqCst);
+            self.owed.fetch_add(more, SeqCst);
+            step();
+            self.paid.fetch_add(more, SeqCst);
+            step();
+            if (self.whose)
+                .compare_exchange(word, new, SeqCst, SeqCst)
+                .is_err()
+            {
+                self.has_back(more);
+            }
         }
         Some((took, are_out))
     }
@@ -211,12 +243,12 @@ impl Alone {
                 .is_ok()
     }
 
-    fn done(&self, unit: u64) {
+    fn done(&self) {
         step();
         let paid = self.paid.load(SeqCst);
         step();
         self.whose.store(0, SeqCst);
-        self.has_back(paid, unit);
+        self.has_back(paid);
     }
 }
 
@@ -273,6 +305,11 @@ mod here {
         ALONE.is_anothers(cpu)
     }
 
+    /// Whether this vCPU keeps the others out.
+    pub(crate) fn is_own(cpu: usize) -> bool {
+        ALONE.is_own(cpu)
+    }
+
     /// Waits until no other vCPU keeps this one out. It is in no ARM code, and says so to whoever asks.
     #[cold]
     pub(crate) fn wait(cpu: usize) {
@@ -306,7 +343,7 @@ mod here {
     pub(crate) fn done() {
         let time = time();
         note(Some(time));
-        ALONE.done(time.unit);
+        ALONE.done();
     }
 
     /// Others may end it once its time is over, but not from the moment that the store has begun.
