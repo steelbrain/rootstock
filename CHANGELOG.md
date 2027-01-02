@@ -15,7 +15,7 @@ QEMU, must have the same one.
 
 ### Known
 
-- On a guest kernel with 48 bits of address, as most distributions' have, about one start in 128 of a program built with Go 1.26 or later is many times slower. It has been so since these kernels start, and [README.md](README.md#known-limits) says why.
+- On a guest kernel with 48 bits of address, as most distributions' have, about one start in 128 of a program built with Go 1.26 or later is hundreds of times slower and may seem to hang. It has been so since these kernels start, and [README.md](README.md#known-limits) says why.
 
 ### Faster
 
