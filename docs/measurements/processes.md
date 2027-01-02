@@ -80,6 +80,22 @@ it begins a command. Three ways to tell the two apart each cost too much, or gav
 
 In `forks` with four shells, whoever puts a page to sleep for others is what the others wait for most. In a browser that is opened again on a machine with room it is whoever moves a page to its new address.
 
+To move all pages of a file together, awake and with the links between them, gained less than it costs in code (2 January 2027, Zen 4 with other work beside it). Programs of a Linux distribution begin at random addresses, and the pages that one leaves behind go to the
+next one's. On trial whoever asked for the first page of a library had all of its copy moved that nobody had a mark for. Seconds awake of one vCPU are the least of three or four turns, instructions of both rings the middle one:
+
+| | as it is | files move together | the kernel gives fixed addresses |
+|---|--:|--:|--:|
+| `configure` of GNU hello, s | 17.56 | 15.04 | 12.44 |
+| the same, billion instructions | 129.3 | 114.3 | 105.0 |
+| 60 compiles of a small file, s | 4.26 | 3.90 | 3.66 |
+| the same, billion instructions | 43.07 | 41.48 | 40.40 |
+
+Exits linked fell from 1,610,000 to 185,000 in `configure`, as many as with fixed addresses. But 430,000 pages moved, as a program needs a part of a library and all of it goes, and each took 3.9 us. 2.2 of these went to finding it by its address and entering it under
+another, in each list that the cache has by address. Macs would gain next to nothing, as macOS's own libraries stay where they are. Two things it showed:
+
+- Pages that a direct branch links are of one file, so they always move alike. Neighbours by address don't: libraries lie side by side, and in the next program at other distances. Moved by that, `configure` took 104 s.
+- Where programs with other libraries take turns, a file goes back and forth. With fixed addresses `configure` took 13.3 s for 11.2, until the second return left each of them a copy of its own.
+
 ## A build of many short processes
 
 **A small build in a Linux guest runs at 71 % of the host's speed with one compiler at a time and at 55 % with four; beside an x86-64 guest that KVM runs, at 55 and 51 %.** `scripts/programs/src/build.sh` has the shell write 64
