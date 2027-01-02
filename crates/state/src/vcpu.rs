@@ -213,7 +213,8 @@ pub struct Ready {
 impl Private {
     /// Is no page's address.
     pub const NO_PAGE: u64 = 1;
-    /// Of [`Private::parts`].
+    /// Of [`Private::parts`]. Where the kernel has pages too it stays, whatever top table EL0 has: the TLB's entries of the kernel's are global, and
+    /// to ring 0 they are no refusal, so a unit would reach the wrong page without a fault.
     pub const NOT_USERS: u8 = 1;
     pub const NOT_KERNELS: u8 = 2;
 }

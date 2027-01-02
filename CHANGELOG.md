@@ -16,6 +16,9 @@ QEMU, must have the same one.
 
 - On a CPU with AVX-512 and also AVX-VNNI-INT8 or the instructions for SHA-512, a guest would have ended at its first `SDOT`, `UDOT`, `USDOT` or `SUDOT`, or `SHA512H`. We have no such CPU:
   this was found, and the mend tried, by translating every instruction for each set of features that a CPU can report.
+- On a guest kernel with 48 bits of address, some starts of a program built with Go 1.26 or later seemed to hang: Go's compiler took 717 seconds in one of 600 starts, and 0.4 in the others. Go chooses the place of
+  its memory by chance, and 2 of 256 such places are where x86 has the kernel's, so each access was done by hand. A program now gets page tables of its own for that, and these starts take as long as the others. What the
+  kernel copies to or from such memory is still slow, [as README.md says](README.md#known-limits). Since 0.1.0-beta.6.
 
 ## 0.1.0-beta.11 - 2027-01-02
 

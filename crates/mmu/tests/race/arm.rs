@@ -66,6 +66,10 @@ const BLOCK_BITS: u32 = 25;
 const NEAR_BITS: u32 = 36;
 /// Where all programs have the libraries' pages.
 pub(crate) const LIBRARY: u64 = 3 << BLOCK_BITS;
+/// Where programs have pages far from the others. In [`Layout::CLASHING`](el1::wide::Layout::CLASHING) x86 has these at the same addresses as the kernel's window to
+/// the single pages of the tables.
+pub(crate) const FAR: u64 = FAR_INDEX << NEAR_BITS | 4 << BLOCK_BITS;
+const FAR_INDEX: u64 = 46 << 3 | 2;
 /// Of an entry that leads to a table: EL0 may touch nothing behind it, nobody may write there.
 const NO_USER: u64 = 1 << 61;
 const READ_ONLY: u64 = 1 << 62;
@@ -526,12 +530,12 @@ impl Guest {
             g.first.push((near + 3 * 8, shared | 3));
             g.first.push((near + 2 * 8, TABLES | 0x401 | 1 << 11));
             g.region(
-                1000 << 36 | 5 << 25,
+                FAR,
                 &[n],
                 false,
-                vec![ttbr0[n] + 1000 * 8],
+                vec![ttbr0[n] + FAR_INDEX * 8],
                 far_pages,
-                Some(far + 5 * 8),
+                Some(far + 4 * 8),
                 &[small(0), small(700), small(2047)],
             );
             // The high half's own pages of an address space, as where a kernel hides itself from
@@ -1857,7 +1861,7 @@ impl Guest {
                 }
                 After::Table(table) => {
                     let mut at: Vec<u64> = self.words_of(table).iter().map(|w| w.0).collect();
-                    at.extend([0, 9 * 8, 1000 * 8]);
+                    at.extend([0, 9 * 8, FAR_INDEX * 8]);
                     let at = at.into_iter().map(|at| table + at).collect();
                     stores.extend(Self::rubbish(random, at));
                     stores.push(Pending::Release(Release::Table(table)));

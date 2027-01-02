@@ -147,9 +147,10 @@ impl Shadow {
         for (n, set) in self.sets.iter().enumerate() {
             if let Some(key) = set.key {
                 owners.add(set.root as u64, Whose::Root(Some(n)))?;
-                if let Some(top) = self.top(n) {
+                for top in self.tops(n) {
                     owners.add(top as u64, Whose::Root(Some(n)))?;
                 }
+                self.look_at_own(load, n)?;
                 holders[usize::from(key.asid) % GROUPS] |= 1 << n;
             } else if set.frames != NONE {
                 return Err(format!("set {n} is nobody's and has frames"));

@@ -70,6 +70,8 @@ pub(crate) enum Broken {
     Held,
     /// Nobody says it when ARM's tables are written by hand.
     Writes,
+    /// What is forgotten with one of a program's two top tables in use stays under the tag of the other one.
+    Tops,
 }
 
 /// How often things happen: one in so many steps.
@@ -127,6 +129,11 @@ pub(crate) struct Cpu {
     pointers: Vec<Pointer>,
     root: Option<u64>,
     tag: u16,
+    /// The top frame and the tag for EL1 and for EL0, if that has its own; for which of them something was forgotten with the other in
+    /// use; and whether EL0's is in use.
+    tops: [Option<(u64, u16)>; 2],
+    stale: [bool; 2],
+    is_users: bool,
     pub(crate) interrupt: bool,
     /// It is off its CPU, between two ARM instructions if nobody says [otherwise](On::goes_off).
     held: bool,
@@ -235,6 +242,9 @@ impl Machine {
             pointers: Vec::new(),
             root: None,
             tag: 0,
+            tops: [None; 2],
+            stale: [false; 2],
+            is_users: false,
             interrupt: false,
             held: false,
             inside: true,
@@ -630,6 +640,7 @@ impl World {
         user: bool,
         ac: bool,
     ) -> Option<u64> {
+        self.change_top(cpu, user);
         // Units open the pages of programs for nothing else.
         let va = self.place_of(va, user || ac && va >> 63 == 0)?;
         if self.random.one_in(self.rates.speculate) {
@@ -649,6 +660,34 @@ impl World {
         let e = self.random.pick(&found);
         let allowed = if user { e.user } else { ac || !e.user };
         (allowed && (e.write || !write)).then_some(e.pa | va & ((1 << e.bits) - 1))
+    }
+
+    /// On the way into code of EL0 or of EL1: the CPU uses the top table for that level, if EL0 has its own.
+    fn change_top(&mut self, cpu: usize, user: bool) {
+        let c = &self.cpus[cpu];
+        let Some((root, tag)) = c.tops[usize::from(user)] else {
+            return;
+        };
+        if c.is_users == user {
+            return;
+        }
+        self.barrier(cpu);
+        let tags = self.tags;
+        let c = &mut self.cpus[cpu];
+        let keep = !core::mem::take(&mut c.stale[usize::from(user)]);
+        (c.root, c.tag, c.is_users) = (Some(root), if tags { tag } else { 0 }, user);
+        if !(tags && keep) {
+            c.tlb.retain(|e| e.global || e.tag != c.tag);
+            c.pointers.retain(|p| p.tag != c.tag);
+        }
+    }
+
+    /// Something is forgotten with the top table in use.
+    fn is_stale(&mut self, cpu: usize) {
+        if self.broken != Broken::Tops {
+            let c = &mut self.cpus[cpu];
+            c.stale[usize::from(!c.is_users)] = true;
+        }
     }
 
     fn barrier(&mut self, cpu: usize) {
@@ -791,6 +830,7 @@ impl Hardware for On<'_> {
         let Some(va) = w.place_of(va, va >> 63 == 0) else {
             return;
         };
+        w.is_stale(self.cpu);
         if w.broken != Broken::Forget {
             let c = &mut w.cpus[self.cpu];
             c.tlb
@@ -802,6 +842,7 @@ impl Hardware for On<'_> {
     fn forget_space(&self) {
         let mut w = self.own_step();
         w.note(|| format!("cpu {}: forget_space", self.cpu));
+        w.is_stale(self.cpu);
         w.barrier(self.cpu);
         if w.broken != Broken::ForgetSpace {
             let c = &mut w.cpus[self.cpu];
@@ -833,10 +874,19 @@ impl Hardware for On<'_> {
         let c = &mut w.cpus[self.cpu];
         c.root = Some(root);
         c.tag = if tags { tag } else { 0 };
+        (c.tops, c.is_users) = ([Some((root, tag)), None], false);
         if !(tags && keep) && broken != Broken::Keep {
             c.tlb.retain(|e| e.global || e.tag != c.tag);
             c.pointers.retain(|p| p.tag != c.tag);
         }
+    }
+
+    fn use_for_users(&self, top: Option<(u64, u16)>) {
+        let mut w = self.own_step();
+        w.note(|| format!("cpu {}: top and tag {top:x?} for EL0", self.cpu));
+        let c = &mut w.cpus[self.cpu];
+        c.tops[1] = top;
+        c.stale = [false, true];
     }
 
     fn request(&self, cpus: u64) {

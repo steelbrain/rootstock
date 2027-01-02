@@ -1067,6 +1067,39 @@ mod tests {
         assert_eq!(log.matches(judge::ASTRAY).count(), 1, "{log}");
     }
 
+    /// Go draws the place of its heap by chance, and in some starts x86 has pages of the kernel's there.
+    #[test]
+    #[ignore = "needs /dev/kvm, the monitor and the ARM programs: cargo xtask vm; not in QEMU: it has no wide machine"]
+    fn a_program_whose_memory_clashes_with_the_kernels_finds_it_and_is_not_slow() {
+        let outcome = wide_case("clash", Wide::Always);
+        is_all_right(&outcome, 4);
+        let left: Vec<_> = by_the_monitor(&outcome.console).collect();
+        let [there, elsewhere] = ["there", "elsewhere"].map(|place| {
+            let its = |(what, _): &&(&str, u64)| {
+                what.ends_with(&format!("{place}, beside 0 of the kernel's"))
+            };
+            left.iter().find(its).unwrap().1
+        });
+        assert!(there < elsewhere + 5, "{left:?}");
+        let by_rights = |place| {
+            let its = |(what, _): &&(&str, u64)| what.ends_with(&format!("rights {place}"));
+            left.iter().find(its).unwrap().1
+        };
+        assert!(
+            by_rights("there") >= 1000 && by_rights("elsewhere") < 5,
+            "nothing clashes: {left:?}"
+        );
+    }
+
+    /// What a case says of how often the vCPU went to the monitor for a thousand of something.
+    fn by_the_monitor(console: &str) -> impl Iterator<Item = (&str, u64)> {
+        console.lines().filter_map(|line| {
+            let line = line.strip_suffix(" times out of 1000 by the monitor")?;
+            let (what, left) = line.rsplit_once(" ps, and ")?;
+            Some((what.rsplit_once(": ")?.0, left.parse().ok()?))
+        })
+    }
+
     /// Runs one of the cases with a kernel that has 48 bits of address.
     fn wide_case(case: &str, wide: Wide) -> Outcome {
         let number = CASES.iter().position(|of| of.name == case).unwrap();
@@ -1081,21 +1114,27 @@ mod tests {
         machine.load.push((LOAD, file("ROOTSTOCK_BARE_WIDE")));
         machine.arm_entry = LOAD;
         machine.arm_x0 = (PROGRAMS.len() + number) as u64;
-        machine.run().unwrap()
+        let outcome = machine.run().unwrap();
+        println!("{}{:?}", outcome.console, outcome.took);
+        outcome
     }
 
-    fn all_parts(wide: Wide) -> String {
-        let outcome = wide_case("parts", wide);
-        println!("{}{:?}", outcome.console, outcome.took);
+    /// Whether as many lines say how much was wrong, and each says 0.
+    fn is_all_right(outcome: &Outcome, count: usize) {
         let told = outcome
             .console
             .lines()
             .filter(|line| line.contains("wrong"));
         let is_right = |line: &str| line.contains(": 0 ");
         assert_eq!(outcome.end, End::Off, "{}", outcome.log);
-        assert_eq!(told.clone().count(), 6);
+        assert_eq!(told.clone().count(), count);
         assert!(told.into_iter().all(is_right));
-        assert!(self::is_right(&outcome), "{}", outcome.log);
+        assert!(self::is_right(outcome), "{}", outcome.log);
+    }
+
+    fn all_parts(wide: Wide) -> String {
+        let outcome = wide_case("parts", wide);
+        is_all_right(&outcome, 6);
         // By hand each takes some microseconds, as in the second layout.
         let one = outcome
             .console

@@ -92,7 +92,7 @@ pub trait Hardware: Tables {
     /// The physical address of the frame at `word`, a multiple of 512 words.
     fn frame(&self, word: usize) -> u64;
 
-    // Each of the four below is a full barrier, as INVLPG and a write of CR3 or CR4 are.
+    // Each of the five below is a full barrier, as INVLPG and a write of CR3 or CR4 are.
 
     /// Forgets the TLB's entry for the ARM address `va` in the tables in use, whatever its size, and a global one under
     /// every tag; and what the CPU remembers of the tables above it.
@@ -104,6 +104,9 @@ pub trait Hardware: Tables {
     /// Uses the tables whose top frame is at physical `root`, with `tag` for their entries in the
     /// TLB. `keep`: what the TLB has under that tag may stay.
     fn use_tables(&self, root: u64, tag: u16, keep: bool);
+    /// In a wide machine, behind [`Hardware::use_tables`]: with the rights of EL0 the CPU uses this top frame and tag in place of those, if there is
+    /// one. Nothing that the TLB has under that tag may stay. Nor may it, for the one of the two that isn't in use, once something is forgotten.
+    fn use_for_users(&self, top: Option<(u64, u16)>);
 
     /// Asks these vCPUs, a bit for each, to call [`Shadow::answer`].
     fn request(&self, cpus: u64);
@@ -956,9 +959,7 @@ impl Shadow {
     fn discard<H: Hardware>(&mut self, h: &H, set: usize) {
         self.empty(h, set);
         self.release(h, self.sets[set].root);
-        if let Some(top) = self.top(set) {
-            self.release(h, top);
-        }
+        self.release_tops(h, set);
         if let Some(key) = self.sets[set].key.take() {
             self.holders[usize::from(key.asid) % GROUPS] &= !(1 << set);
         }
@@ -1099,6 +1100,7 @@ impl Shadow {
         // the log by the time that is looked into below. No ARM code runs before that.
         let top = self.top(set).unwrap_or(self.sets[set].root);
         h.use_tables(self.physical(h, top), set as u16 + 1, keep);
+        self.use_own(h);
         self.answer(h);
         Ok(())
     }
@@ -1812,6 +1814,9 @@ impl Shadow {
                         self.origins.give(va, table, entry);
                     }
                 }
+                if user && self.wide.is_some() {
+                    self.forget_kernels(h, va);
+                }
                 self.has_again((va, &part), since);
                 return Ok(Some(Filled::Mapped));
             }
@@ -1828,6 +1833,9 @@ impl Shadow {
         if tables.is_same() {
             return Ok(match found? {
                 Found::ByHand(leaf) => {
+                    if self.wide.is_some() && user && self.clashes(h, va) {
+                        return Ok(None);
+                    }
                     if leaf.allows.device {
                         let new = tables.known(regime, va, user, leaf);
                         let old = core::mem::replace(&mut self.devices[device_at(va)], new);
@@ -1883,7 +1891,7 @@ impl Shadow {
         let is_closed = !user && leaf.allows.user;
         let by_hand = is_device(h, &largest_part(leaf, va))
             || is_closed
-            || !wide.has(self.reserved, va, user);
+            || !wide.has(self.reserved, self.now, (va, user));
         if by_hand {
             Found::ByHand(leaf)
         } else {

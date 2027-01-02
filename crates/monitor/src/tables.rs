@@ -3,6 +3,7 @@
 //! Every table has the monitor's slot, whose entry is the same in all tables of a vCPU and never changes. Each vCPU has another one there, as its
 //! ring 3 is to reach its own registers alone ([`vcpus::make_own`](crate::vcpus::make_own)).
 use alloc::vec::Vec;
+use core::cell::Cell;
 use core::sync::atomic::{AtomicU64, Ordering::*};
 
 use mmu::{Hardware, SETS, Shadow, Shape, Tables};
@@ -13,8 +14,9 @@ use crate::heap::{begun, reach, zeroed, zeroed_row};
 use crate::layout;
 use crate::lock::Once;
 use crate::paging::ADDRESS;
+use crate::vcpus::El;
 use crate::x86::{self, CR4_PCIDE};
-use crate::{guest, heap, host, log, patience, shares, start};
+use crate::{guest, heap, host, log, patience, percpu, shares, start};
 
 /// 64 bits of a table.
 const WORD: u64 = 8;
@@ -116,9 +118,69 @@ pub(crate) fn shadow(number: usize) -> Shadow {
     let here = Here { number };
     let mut shadow = Shadow::new(&here, MEMORY.get().shape, number, Some((slot, ours)));
     if start::boot().is_wide() {
-        shadow.widen(&here, host::layout());
+        shadow.widen(&here, host::layout(), PATIENCE);
     }
     shadow
+}
+
+/// So often a program of a wide machine finds its pages where the kernel has others before it gets a top table of its own: some 100 us.
+const PATIENCE: u32 = 100;
+
+/// The two top tables of a program whose addresses clash with the kernel's: what CR3 is to be at each level, by [`El`], without the bit that
+/// keeps what the TLB has. EL0's is 0 while no such program is in use, and the other one only counts if there is one.
+pub(crate) struct Tops {
+    values: [Cell<u64>; 2],
+    /// Something was forgotten with the other one in use.
+    stale: [Cell<bool>; 2],
+    /// Whose is in use.
+    now: Cell<usize>,
+    /// The sets that were left while EL1's was behind, a bit for each by its tag less 1: what the TLB has under these goes before they are used.
+    left: Cell<u64>,
+}
+const _: () = assert!(SETS <= u64::BITS as usize);
+
+impl Tops {
+    /// Has the CPU use `el`'s, in front of code of that level.
+    #[inline(always)]
+    pub(crate) fn enter(&self, el: El) {
+        if self.are_two() && self.now.get() != el as usize {
+            self.change(el);
+        }
+    }
+
+    fn are_two(&self) -> bool {
+        self.values[El::El0 as usize].get() != 0
+    }
+
+    #[inline(never)]
+    fn change(&self, el: El) {
+        let to = el as usize;
+        self.now.set(to);
+        let keep = MEMORY.get().tags && !self.stale[to].replace(false);
+        let value = self.values[to].get() | u64::from(keep) << 63;
+        // SAFETY: both have the monitor's slot, as all have.
+        unsafe { x86::write_cr3(value) };
+    }
+
+    /// Something was forgotten with the one in use.
+    fn forgets(&self) {
+        if self.are_two() {
+            self.stale[1 - self.now.get()].set(true);
+        }
+    }
+
+    /// The set with the tag `to` comes into use instead of the one before. Whether what the TLB has under `to` is as good as it was when that was left.
+    fn is_good(&self, to: u16) -> bool {
+        let el1 = El::El1 as usize;
+        let bit = |tag: u64| 1 << (tag - 1);
+        let mut left = self.left.get();
+        // EL0's tag is emptied each time that its set comes into use. EL1's isn't, and something may have been forgotten since EL1 ran.
+        if self.are_two() && self.stale[el1].get() {
+            left |= bit(self.values[el1].get() & 0xfff);
+        }
+        self.left.set(left & !bit(to.into()));
+        left & bit(to.into()) == 0
+    }
 }
 
 /// The vCPU that asks.
@@ -217,12 +279,14 @@ impl Hardware for Here {
         // Without a place in x86's addresses the CPU has nothing of it.
         if let Some(at) = at {
             x86::invlpg(at);
+            percpu::me().tops.forgets();
         }
     }
 
     fn forget_space(&self) {
         // SAFETY: the same tables again. Without bit 63 the tag's entries go.
         unsafe { x86::write_cr3(x86::read_cr3()) };
+        percpu::me().tops.forgets();
     }
 
     fn forget_all(&self) {
@@ -236,12 +300,33 @@ impl Hardware for Here {
     fn use_tables(&self, root: u64, tag: u16, keep: bool) {
         let root = root & ADDRESS;
         let value = if MEMORY.get().tags {
+            let keep = percpu::me().tops.is_good(tag) && keep;
             root | u64::from(tag) | u64::from(keep) << 63
         } else {
             root
         };
         // SAFETY: the tables have the monitor's slot, as all have.
         unsafe { x86::write_cr3(value) };
+    }
+
+    fn use_for_users(&self, top: Option<(u64, u16)>) {
+        let me = percpu::me();
+        let tops = &me.tops;
+        let Some((root, tag)) = top else {
+            tops.values[El::El0 as usize].set(0);
+            return;
+        };
+        let tag = if MEMORY.get().tags { tag } else { 0 };
+        let (el0, el1) = (El::El0 as usize, El::El1 as usize);
+        tops.values[el1].set(x86::read_cr3());
+        tops.values[el0].set(root & ADDRESS | u64::from(tag));
+        tops.stale[el1].set(false);
+        tops.stale[el0].set(true);
+        tops.now.set(el1);
+        // It may go on where it was, as behind the fault that this is for.
+        if let Some(el) = me.way.level() {
+            tops.enter(el);
+        }
     }
 
     fn request(&self, cpus: u64) {

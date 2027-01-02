@@ -122,6 +122,18 @@ const NESTED: u64 = 1 << 14;
 const ACCESS: u64 = Frame::OPEN;
 
 impl Way {
+    /// Code of this level runs next, or the vCPU comes out first.
+    #[inline(always)]
+    fn goes_inside(&self, el: El) {
+        self.inside.set(Some(el));
+        percpu::me().tops.enter(el);
+    }
+
+    /// The level whose code runs, or has come to a fault or an interrupt that is dealt with.
+    pub(crate) fn level(&self) -> Option<El> {
+        self.inside.get()
+    }
+
     /// This vCPU's, once it is on its own memory.
     ///
     /// # Safety
@@ -480,7 +492,7 @@ pub(crate) unsafe fn enter(vcpu: &mut Vcpu, frame: &mut Frame, open: bool) -> Le
     }
     way.alone.set(alone);
     way.vcpu.set(vcpu);
-    way.inside.set(Some(el));
+    way.goes_inside(el);
     // Entered by a jump and left by one, all the way from the loop that calls this: translated code calls and returns by
     // itself, and a return of ours in between would take the CPU's guess for one of its returns, and spoil those after.
     // SAFETY: the caller's word, and `go` is called by hand: it comes back behind the jump with the stack and the registers
@@ -1061,7 +1073,7 @@ unsafe extern "sysv64" fn to_stop() -> *const [u64; 5] {
     };
     let el = El::of(vcpu.private.ctx);
     gpr[usize::from(STATE)] = state(el);
-    way.inside.set(Some(el));
+    way.goes_inside(el);
     if start::boot().is_wide() {
         gpr[usize::from(ADDED)] = host::added(el == El::El0);
     }
@@ -1217,7 +1229,7 @@ fn go_on(
         const { assert!(ADDED == 10) };
         *r10 = host::added(el == El::El0);
     }
-    way.inside.set(Some(el));
+    way.goes_inside(el);
     way.to.set(unit);
     way.to_rsp.set(returns);
     way.to_rbp.set(state(el));
@@ -1629,7 +1641,7 @@ fn to_vector(
     }
     set_registers(f, gpr);
     assert!(el == El::El1, "an exception leads to EL1");
-    way.inside.set(Some(el));
+    way.goes_inside(el);
     way.to.set(unit);
     way.to_rsp.set(returns);
     way.to_open.set(u64::from(!host::closed(vcpu)));

@@ -369,6 +369,9 @@ struct Faulted {
     tried: Tried,
     /// The access that was given up just now, as a debugger wants to hear of it: whoever did it by hand asks at once what to do instead.
     watched: Option<Watched>,
+    /// How often this vCPU has left translated code: [`bare::ASK_LEFT`].
+    #[cfg(feature = "selftest")]
+    left: u64,
 }
 
 /// An access that a watchpoint is for.
@@ -1934,6 +1937,10 @@ impl Host for Monitor {
         // All loads and stores of ARM's are done.
         self.shadow.sleep(&self.here);
         cache().come_out(self.here.number);
+        #[cfg(feature = "selftest")]
+        {
+            self.faulted.left += 1;
+        }
         counts::left(El::of(vcpu.private.ctx) == El::El1, &left);
         counts::looked_up(vcpu, &left);
         self.catch_up(vcpu);
@@ -2066,6 +2073,11 @@ impl Host for Monitor {
                     let at = vcpus::vcpu(of, El::El0) as u64;
                     vcpu.cpu.x[0] = self.arm_address(at, El::El0, false);
                 }
+                return Next::Resume;
+            }
+            #[cfg(feature = "selftest")]
+            Exception::Undefined(bare::ASK_LEFT) => {
+                vcpu.cpu.x[0] = self.faulted.left;
                 return Next::Resume;
             }
             Exception::Undefined(word) if counts::asked(word) => return Next::Resume,

@@ -1,9 +1,10 @@
 //! `shadow` step by step on one CPU: what is seldom enough, or exact enough, to be spelled out.
 use crate::arm::{
-    Guest, LONELY_TABLE, MEMORY_ENDS, MEMORY_MOVED, PAGES_OF_TABLES, SPARE_TABLE, Space, TABLES_AT,
-    WINDOWS, is_plain,
+    FAR, Guest, LONELY_TABLE, MEMORY_ENDS, MEMORY_MOVED, PAGES_OF_TABLES, SPARE_TABLE, Space,
+    TABLES_AT, WINDOWS, is_plain,
 };
 use crate::x86::{Broken, Machine, On, RESERVED, Random, Rates};
+use el1::wide::Layout;
 use mmu::{
     Access, Failed, Fault, Filled, Hardware, Key, Op, Reason, Regime, Registers, Shadow, Shape,
 };
@@ -11,7 +12,6 @@ use regret::Bound;
 
 pub(crate) const PAGE: u64 = 0x4000;
 pub(crate) const NEAR: u64 = 1 << 25;
-pub(crate) const FAR: u64 = 1000 << 36 | 5 << 25;
 pub(crate) const KERNEL: u64 = !0 << 47 | 10 << 36 | 1 << 25;
 pub(crate) const PRIVATE: u64 = !0 << 47 | 1500 << 36 | 2 << 25;
 pub(crate) const MEMORY: u64 = 0x1_0000_0000;
@@ -653,6 +653,63 @@ fn what_lies_beyond_the_low_half_of_x86_is_done_by_hand() {
         .fill(&one.on, &regime, NEAR, Access::Read, false, false);
     assert_eq!(filled, Ok(Filled::Mapped));
     assert_eq!(one.reach(NEAR), Some(MEMORY));
+}
+
+/// The TLB has one of the kernel's small pages, global as they all are, in the middle of a large one of the program's. No fault takes it out of
+/// the TLB here: Intel's manual promises that for what has the tag in use.
+#[test]
+fn a_program_finds_its_page_where_the_tlb_has_one_of_the_kernels() {
+    const SMALL: u64 = KERNEL + 3 * PAGE;
+    const LAYOUT: Layout = Layout::CLASHING;
+    // Where x86 has it too.
+    let large = LAYOUT
+        .to_x86(SMALL)
+        .unwrap()
+        .wrapping_sub(LAYOUT.added(true));
+    let (machine, shape) = machine(true, 40);
+    machine.world().wide = Some(LAYOUT);
+    let on = On {
+        machine: &machine,
+        cpu: 0,
+    };
+    let mut shadow = Shadow::new(&on, shape, 0, Some(RESERVED));
+    shadow.widen(&on, LAYOUT, 0);
+    let mut one = One {
+        on,
+        shadow,
+        space: 0,
+    };
+    one.enter(0);
+    one.set(SMALL, MEMORY | OPEN & !0x40);
+    let regime = machine.world().guest.spaces[0].regime;
+    let top = regime.low.unwrap().table;
+    machine.world().tables.extend([
+        (top + (large >> 36 & 0x7ff) * 8, SPARE_TABLE | 3),
+        (
+            SPARE_TABLE + (large >> 25 & 0x7ff) * 8,
+            (MEMORY + (1 << 25)) | 0x441 | NOT_GLOBAL,
+        ),
+    ]);
+    let its = MEMORY + (1 << 25) + 3 * PAGE + MEMORY_MOVED;
+    let mut refused = 0;
+    for round in 0..16 {
+        if round == 0 {
+            one.touch(SMALL);
+        }
+        let kernels = machine.world().translate(0, SMALL, false, false, false);
+        assert_eq!(kernels, Some(MEMORY + MEMORY_MOVED), "{round}");
+        let before = machine.world().translate(0, large, false, true, false);
+        // Of two entries for one address the CPU may take either. Never is it the kernel's page.
+        assert!(before.is_none_or(|at| at == its), "{round}: {before:x?}");
+        refused += usize::from(before.is_none());
+        let filled = one
+            .shadow
+            .fill(&one.on, &regime, large, Access::Read, true, false);
+        assert_eq!(filled, Ok(Filled::Mapped), "{round}");
+        let after = machine.world().translate(0, large, false, true, false);
+        assert_eq!(after, Some(its), "{round}");
+    }
+    assert!(refused > 1, "the kernel's entry was in nobody's way");
 }
 
 #[test]

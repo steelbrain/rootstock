@@ -1,9 +1,12 @@
 //! What cases have in common that run programs: tables and an ASID for each, code for EL0 from its words, and numbers that
 //! vCPUs tell each other.
+use core::arch::asm;
+use core::fmt;
 use core::hint::spin_loop;
 use core::sync::atomic::{AtomicU64, Ordering::SeqCst};
 
-use crate::cpu::{DONE, SVC, enter, user};
+use crate::cases::now;
+use crate::cpu::{DONE, SVC, enter, forget, seen, user};
 use crate::mmu::{
     Granule, MEMORY, NOT_GLOBAL, PXN, READ_ONLY, Tables, USER, UXN, fresh, reach, use_low,
 };
@@ -111,7 +114,7 @@ pub(crate) fn first(root: u64) {
     use_low(root);
     set!("sctlr_el1", read!("sctlr_el1") & !SPAN);
     // SAFETY: no access of the case's EL1 is by the low half.
-    unsafe { core::arch::asm!(".inst 0xd500419f") }; // msr pan, #1
+    unsafe { asm!(".inst 0xd500419f") }; // msr pan, #1
 }
 
 /// Runs EL0 code of the program that this vCPU is in, from `pc` to its [`END`], and returns its `x0`.
@@ -200,6 +203,53 @@ impl Line {
                 return value;
             }
             spin_loop();
+        }
+    }
+}
+
+/// How often this vCPU has left translated code until now, if the monitor tells it.
+fn left() -> Option<u64> {
+    forget();
+    let left: u64;
+    // SAFETY: it changes this register alone, or raises an exception, whose handler keeps all.
+    unsafe {
+        asm!(".inst {ask}", ask = const bare::ASK_LEFT, inout("x0") 0_u64 => left, options(nomem, nostack))
+    };
+    seen().is_none().then_some(left)
+}
+
+/// What something cost that was done many times.
+pub(crate) struct Cost {
+    /// The fastest round's.
+    pub(crate) picoseconds: u64,
+    /// How often the vCPU left translated code for a thousand of them, over all rounds but the first.
+    pub(crate) left: Option<u64>,
+}
+
+impl Cost {
+    /// Says it of `times` in each of some rounds.
+    pub(crate) fn of(times: u64, mut round: impl FnMut(u64)) -> Cost {
+        const ROUNDS: u64 = 8;
+        round(0);
+        let (mut least, before) = (u64::MAX, left());
+        for n in 1..=ROUNDS {
+            let since = now();
+            round(n);
+            least = least.min(now() - since);
+        }
+        let went = left().zip(before).map(|(after, before)| after - before);
+        let all = u128::from(least) * 1_000_000_000_000;
+        Cost {
+            picoseconds: (all / u128::from(read!("cntfrq_el0") * times)) as u64,
+            left: went.map(|went| went * 1000 / (ROUNDS * times)),
+        }
+    }
+
+    pub(crate) fn say(&self, what: fmt::Arguments<'_>) {
+        let ps = self.picoseconds;
+        match self.left {
+            Some(left) => say!("{what}: {ps} ps, and {left} times out of 1000 by the monitor"),
+            None => say!("{what}: {ps} ps"),
         }
     }
 }

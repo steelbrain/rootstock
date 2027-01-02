@@ -147,6 +147,7 @@ impl Hardware for Machine {
     fn forget_space(&self) {}
     fn forget_all(&self) {}
     fn use_tables(&self, _: u64, _: u16, _: bool) {}
+    fn use_for_users(&self, _: Option<(u64, u16)>) {}
     fn request(&self, _: u64) {}
     fn pause(&self) {}
     fn guest_physical(&self, pa: u64) -> u64 {

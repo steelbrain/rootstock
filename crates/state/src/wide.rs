@@ -42,11 +42,19 @@ pub struct Layout {
 impl Layout {
     pub const FIRST: Layout = Layout { shift: 2 << PART };
     pub const SECOND: Layout = Layout { shift: 1 << PART };
+    /// For tests alone, whose halves have 47 bits: the kernel's part 257 lies where the program's part 46 does.
+    pub const CLASHING: Layout = Layout {
+        shift: (45_u64 << PART).wrapping_sub(1 << 47),
+    };
 
     /// What is added to an address for the CPU, by accesses with the rights of EL0 or of EL1.
     #[must_use]
     pub const fn added(self, users: bool) -> u64 {
-        if users { EL0 } else { (1 << 47) + self.shift }
+        if users {
+            EL0
+        } else {
+            self.shift.wrapping_add(1 << 47)
+        }
     }
 
     /// What is added to an address of the kernel's last part before what [`Layout::added`] says, or 0 where no part is free for that.
@@ -72,10 +80,14 @@ impl Layout {
             )
         } else if self.moved() != 0 && va >> PART == BESIDE >> PART {
             None
-        } else if va >= HIGH && va < self.shift.wrapping_neg() {
-            Some(va.wrapping_add(self.added(false)))
         } else {
-            None
+            let at = va.wrapping_add(self.added(false));
+            let bits = at.cast_signed() >> 47;
+            if va >= HIGH && (bits == 0 || bits == -1) {
+                Some(at)
+            } else {
+                None
+            }
         }
     }
 

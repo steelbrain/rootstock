@@ -182,6 +182,8 @@ macro_rules! cases {
 
 /// In the upper half of a case's `x0`: the monitor counts, and is to tell of each part by itself.
 pub const COUNTED: u64 = 2;
+/// The word of `hlt #0x7a15`: the monitor for tests has in X0 behind it how often this vCPU has left translated code. To others it is undefined.
+pub const ASK_LEFT: u32 = 0xd440_0000 | 0x7a15 << 5;
 /// The word of `hlt #0x7a16`: behind it X0 is the address by which a program would come to where the vCPU whose number was there has its registers,
 /// if the monitor is that for tests. To others it is undefined.
 pub const ASK_WINDOW: u32 = 0xd440_0000 | 0x7a16 << 5;
@@ -228,6 +230,7 @@ pub const CASES: &[Case] = cases! {
     "page" 4
     "parts" 1
     "window" 2
+    "clash" 2
     "products" 1
     "fill" 4
     "ends" 4

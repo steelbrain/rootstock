@@ -50,7 +50,8 @@ mod tests {
             let mut shadow = Shadow::new(&on, shape, on.cpu, Some(RESERVED));
             let wide = on.step().wide;
             if let Some(layout) = wide {
-                shadow.widen(&on, layout);
+                let patience = on.step().random.pick(&[0, 2, 10, u32::MAX]);
+                shadow.widen(&on, layout, patience);
             }
             let regime = on.step().guest.spaces[0].regime;
             let mut v = Vcpu {
@@ -908,6 +909,11 @@ mod tests {
         look_for_one_that_does(Some(Layout::SECOND));
     }
 
+    #[test]
+    fn nor_does_one_whose_programs_clash_with_the_kernel() {
+        look_for_one_that_does(Some(Layout::CLASHING));
+    }
+
     fn look_for_one_that_does(wide: Option<Layout>) {
         let (from, count) = seeds();
         let (failures, counts, steps) = search(
@@ -953,8 +959,10 @@ mod tests {
             Broken::LowEnd,
             Broken::Held,
             Broken::Writes,
+            Broken::Tops,
         ] {
-            let (failures, ..) = search(0, 20_000, None, broken, false);
+            let wide = (broken == Broken::Tops).then_some(Layout::CLASHING);
+            let (failures, ..) = search(0, 20_000, wide, broken, false);
             println!("{broken:?}: {failures:?}");
             assert!(!failures.is_empty(), "{broken:?} went unnoticed");
         }

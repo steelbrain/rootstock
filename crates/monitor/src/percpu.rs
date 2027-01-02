@@ -6,6 +6,7 @@
 )]
 use crate::layout::{LARGE, PAGE};
 use crate::paging::{self, DATA};
+use crate::tables::Tops;
 use crate::way::Way;
 use crate::x86::*;
 use crate::{apic, heap, layout, start};
@@ -96,6 +97,8 @@ pub(crate) struct PerCpu {
     pub(crate) timer: Cell<u64>,
     /// The turns of its waiting loops so far.
     pub(crate) turns: Cell<u32>,
+    /// Of a wide machine's program that has a top table of its own.
+    pub(crate) tops: Tops,
     /// The guest-physical page that [`window`] shows, and 1; or 0 before it has been asked for any.
     shown: Cell<u64>,
     /// The interrupts this vCPU has taken, by vector from 0xe0 on.

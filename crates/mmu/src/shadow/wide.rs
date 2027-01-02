@@ -7,12 +7,21 @@
 //!
 //! The two parts of [`PROGRAMS`] are different: the kernel gets one only for a page of its own there, and [`Shadow::is_on_programs`] says so. In the
 //! other of the two layouts that page lies elsewhere.
+//!
+//! A program that comes to a part of the kernel's again and again gets a fourth one, a top of its **own**, with all that the program has and nothing of
+//! the kernel's. The CPU uses that one while it has the rights of EL0 ([`Hardware::use_for_users`]). Entries of the TLB that are the kernel's are global,
+//! so EL0 may meet one where a page of its own is: as it has no right to it that is a fault, and [`Shadow::fill`] clears the entry away.
+//!
+//! That holds for ring 3 alone. To ring 0 the kernel's entry is no refusal: a unit that did `LDTR` or `STTR` with EL0's top in use would reach the
+//! kernel's page, without a fault. So those are done by hand in such a part, and another tag is no help.
 
 use alloc::boxed::Box;
+use alloc::format;
+use alloc::string::String;
 
 use el1::wide::{HIGH, Layout, PART, PROGRAMS};
 
-use super::{Hardware, LINE, PRESENT, SETS, Shadow, WORDS, is_high, ones};
+use super::{Hardware, LINE, NoFrame, PRESENT, SETS, Shadow, WORDS, is_high, ones};
 
 #[derive(Debug)]
 pub(super) struct Wide {
@@ -25,7 +34,16 @@ pub(super) struct Wide {
     on_programs: Option<u64>,
     /// The frame of each set's top.
     tops: [usize; SETS],
+    /// The same of its program's own, or 0 where it has none, and how often that has come to a part of the kernel's.
+    own: [usize; SETS],
+    clashes: [u32; SETS],
+    /// After so many of these it gets one.
+    patience: u32,
 }
+
+/// What is added to the tag of a set for what the TLB has by its program's own top.
+const OWN_TAG: u16 = 1 << 11;
+const _: () = assert!(SETS < OWN_TAG as usize);
 
 /// The ARM address where a part begins, of the low half or of the high one.
 const fn start(high: bool, index: usize) -> u64 {
@@ -34,13 +52,16 @@ const fn start(high: bool, index: usize) -> u64 {
 }
 
 impl Wide {
-    fn new(layout: Layout) -> Wide {
+    fn new(layout: Layout, patience: u32) -> Wide {
         Wide {
             layout,
             kernels: [false; WORDS],
             changes: 0,
             on_programs: None,
             tops: [0; SETS],
+            own: [0; SETS],
+            clashes: [0; SETS],
+            patience,
         }
     }
 
@@ -79,22 +100,29 @@ impl Wide {
         taken
     }
 
-    /// Whether an access to `va`, with EL0's rights or not, can be the CPU's once it is mapped: the constant that is added leads there,
+    /// Whether an access to `va` in this set, with EL0's rights or not, can be the CPU's once it is mapped: the constant that is added leads there,
     /// and the part is not another's. One that is nobody's yet goes to the kernel if it asks.
-    pub(super) fn has(&self, reserved: Option<(usize, u64)>, va: u64, user: bool) -> bool {
+    pub(super) fn has(
+        &self,
+        reserved: Option<(usize, u64)>,
+        set: usize,
+        (va, user): (u64, bool),
+    ) -> bool {
         let Some(part) = self.part(va).filter(|_| user != is_high(va)) else {
             return false;
         };
-        !reserved.is_some_and(|(index, _)| index == part) && (is_high(va) || !self.kernels[part])
+        let is_free = is_high(va) || !self.kernels[part] || self.own[set] != 0;
+        !reserved.is_some_and(|(index, _)| index == part) && is_free
     }
 }
 
 impl Shadow {
-    /// Has the tables be those of a wide machine, before any address space is entered.
-    pub fn widen<H: Hardware>(&mut self, h: &H, layout: Layout) {
+    /// Has the tables be those of a wide machine, before any address space is entered. `patience`: how often a program finds its pages in a part of
+    /// the kernel's before it gets a top table of its own.
+    pub fn widen<H: Hardware>(&mut self, h: &H, layout: Layout, patience: u32) {
         assert!(self.sets.iter().all(|set| set.key.is_none()), "in use");
         self.halves.bits = 48;
-        self.wide = Some(Box::new(Wide::new(layout)));
+        self.wide = Some(Box::new(Wide::new(layout, patience)));
         // It is in each top.
         self.clear(h, self.high_root, !0);
     }
@@ -138,9 +166,132 @@ impl Shadow {
         self.wide.as_ref().map(|wide| wide.tops[set])
     }
 
+    /// The same and, if it has one, its program's own.
+    pub(super) fn tops(&self, set: usize) -> impl Iterator<Item = usize> {
+        let wide = self.wide.as_ref();
+        let tops = wide.map_or([0; 2], |wide| [wide.tops[set], wide.own[set]]);
+        tops.into_iter().filter(|&top| top != 0)
+    }
+
+    /// Whether a program's own top has what its root has, and the monitor's entry.
+    pub(super) fn look_at_own(
+        &self,
+        load: impl Fn(usize) -> u64,
+        set: usize,
+    ) -> Result<(), String> {
+        let Some(wide) = self.wide.as_ref().filter(|wide| wide.own[set] != 0) else {
+            return Ok(());
+        };
+        let own = wide.own[set];
+        let root = self.sets[set].root;
+        let is_reserved = |part| self.reserved.is_some_and(|(index, _)| index == part);
+        for index in 0..WORDS {
+            let here = load(self.word(root, index));
+            let part = wide
+                .part(start(false, index))
+                .filter(|&part| !is_reserved(part));
+            let there = part.map(|part| load(self.word(own, part)));
+            if there.is_some_and(|there| there != here) {
+                return Err(format!(
+                    "set {set} has {here:#x} for part {index}, and {there:x?} in its own top"
+                ));
+            }
+        }
+        let missing = |&(part, value): &(usize, u64)| load(self.word(own, part)) != value;
+        let missing = self.reserved.filter(missing);
+        missing.map_or(Ok(()), |_| {
+            Err(format!("set {set} lost the monitor's entry in its own top"))
+        })
+    }
+
     pub(super) fn set_top(&mut self, set: usize, frame: usize) {
         if let Some(wide) = &mut self.wide {
             wide.tops[set] = frame;
+        }
+    }
+
+    /// Gives up a set's tops, which nobody uses.
+    pub(super) fn release_tops<H: Hardware>(&mut self, h: &H, set: usize) {
+        let Some(wide) = &mut self.wide else {
+            return;
+        };
+        wide.clashes[set] = 0;
+        let own = core::mem::take(&mut wide.own[set]);
+        let top = wide.tops[set];
+        self.release(h, top);
+        if own != 0 {
+            self.release(h, own);
+        }
+    }
+
+    /// Has the CPU use the own top of the set in use for EL0, if it has one.
+    pub(super) fn use_own<H: Hardware>(&self, h: &H) {
+        let Some(wide) = &self.wide else {
+            return;
+        };
+        let own = wide.own[self.now];
+        let top = (own != 0).then(|| (self.physical(h, own), (self.now as u16 + 1) | OWN_TAG));
+        h.use_for_users(top);
+    }
+
+    /// An access of EL0's to `va` is to be done by hand. Whether the program has a top table of its own from now on, and the CPU can do it.
+    #[cold]
+    pub(super) fn clashes<H: Hardware>(&mut self, h: &H, va: u64) -> bool {
+        let now = self.now;
+        let Some(wide) = &mut self.wide else {
+            return false;
+        };
+        let Some(part) = wide.part(va) else {
+            return false;
+        };
+        if !wide.kernels[part] || wide.own[now] != 0 {
+            return false;
+        }
+        wide.clashes[now] = wide.clashes[now].saturating_add(1);
+        if wide.clashes[now] <= wide.patience {
+            return false;
+        }
+        let own = loop {
+            match self.take(h) {
+                Ok(own) => break own,
+                // Without one it goes on by hand.
+                Err(NoFrame) if self.make_room(h).is_err() => return false,
+                Err(NoFrame) => {}
+            }
+        };
+        let root = self.sets[now].root;
+        for line in ones(h.load(self.filled(root))) {
+            for index in line * LINE..(line + 1) * LINE {
+                let part = (self.wide.as_ref()).and_then(|wide| wide.part(start(false, index)));
+                if let Some(part) = part {
+                    let entry = h.load(self.word(root, index));
+                    if entry & PRESENT != 0 {
+                        self.put(h, own, part, entry);
+                    }
+                }
+            }
+        }
+        if let Some((part, value)) = self.reserved {
+            self.put(h, own, part, value);
+        }
+        if let Some(wide) = &mut self.wide {
+            wide.own[now] = own;
+        }
+        self.use_own(h);
+        true
+    }
+
+    /// EL0 has got its page at `va`. If the kernel has a part of x86's there too, what the TLB has of the kernel's at this address goes: it may be a
+    /// small page anywhere in a large one of the program's. Not left to the fault itself: AMD's manual says that one flushes the address's entry (APM
+    /// volume 2, "Use of Cached Entries When Reporting a Page Fault Exception"), but Intel's promises it for entries of the tag in use, and names
+    /// global ones for INVLPG alone (SDM volume 3, "Operations that Invalidate TLBs and Paging-Structure Caches").
+    pub(super) fn forget_kernels<H: Hardware>(&self, h: &H, va: u64) {
+        if let Some(wide) = &self.wide
+            && let Some(part) = wide.part(va)
+            && wide.own[self.now] != 0
+            && wide.kernels[part]
+        {
+            h.forget(va);
         }
     }
 
@@ -154,10 +305,14 @@ impl Shadow {
                 if h.load(self.word(root, index)) & PRESENT == 0 {
                     continue;
                 }
-                if let Some(part) =
-                    (wide.part(start(false, index))).filter(|&part| !wide.kernels[part])
-                {
+                let Some(part) = wide.part(start(false, index)) else {
+                    continue;
+                };
+                if !wide.kernels[part] {
                     h.store(self.word(wide.tops[set], part), 0);
+                }
+                if wide.own[set] != 0 {
+                    h.store(self.word(wide.own[set], part), 0);
                 }
             }
         }
@@ -201,11 +356,17 @@ impl Shadow {
         let Some(part) = wide.part(va) else {
             return;
         };
-        let [new, behind] = if is_high(va) {
-            wide.take(self.reserved, va, part)
-        } else {
-            [None; 2]
-        };
+        if !is_high(va) {
+            let (top, own) = (wide.tops[now], wide.own[now]);
+            if !wide.kernels[part] {
+                self.put(h, top, part, entry);
+            }
+            if own != 0 {
+                self.put(h, own, part, entry);
+            }
+            return;
+        }
+        let [new, behind] = wide.take(self.reserved, va, part);
         let top = wide.tops[now];
         let mut had = h.load(self.word(top, part)) & PRESENT != 0;
         self.put(h, top, part, entry);
@@ -215,10 +376,8 @@ impl Shadow {
             had |= h.load(self.word(top, next)) & PRESENT != 0;
             self.put(h, top, next, entry);
         }
-        if is_high(va) {
-            self.high_time += 1;
-            self.sets[now].high = self.high_time;
-        }
+        self.high_time += 1;
+        self.sets[now].high = self.high_time;
         if new.is_some() {
             // Programs may have had pages there.
             if had {
@@ -243,14 +402,14 @@ mod tests {
 
     /// Whether programs keep what each of them needs, beside a kernel that has pages at these addresses.
     fn is_good(layout: Layout, kernels: &[u64]) -> bool {
-        let mut wide = Wide::new(layout);
+        let mut wide = Wide::new(layout, 0);
         for &va in kernels {
             // What is where the monitor is, or has no place, takes none.
             if let Some(part) = wide.part(va).filter(|&part| part != 44) {
                 wide.take(RESERVED, va, part);
             }
         }
-        let is_good = PROGRAMS.iter().all(|&va| wide.has(RESERVED, va, true));
+        let is_good = PROGRAMS.iter().all(|&va| wide.has(RESERVED, 0, (va, true)));
         assert_eq!(wide.on_programs.is_none(), is_good);
         is_good
     }
@@ -271,16 +430,17 @@ mod tests {
     /// It lies beside the monitor's, where programs have nothing of what each of them needs.
     #[test]
     fn a_page_in_the_kernels_last_part_takes_no_other() {
-        let mut wide = Wide::new(Layout::FIRST);
+        let mut wide = Wide::new(Layout::FIRST, 0);
         let va = 0_u64.wrapping_sub(8 << 20);
         let part = wide.part(va).unwrap();
         assert_eq!((part, wide.high_part(part)), (45, Some(WORDS - 1)));
         assert_eq!(wide.take(RESERVED, va, part), [Some(part), None]);
         assert!(
-            wide.has(RESERVED, va, false) && !wide.has(RESERVED, 0_u64.wrapping_sub(4096), false)
+            wide.has(RESERVED, 0, (va, false))
+                && !wide.has(RESERVED, 0, (0_u64.wrapping_sub(4096), false))
         );
-        assert!(!wide.has(RESERVED, start(true, 299), false));
-        assert_eq!(Wide::new(Layout::SECOND).part(va), None);
+        assert!(!wide.has(RESERVED, 0, (start(true, 299), false)));
+        assert_eq!(Wide::new(Layout::SECOND, 0).part(va), None);
     }
 
     #[test]

@@ -3,8 +3,10 @@
 //! is out of use: no older store to it is still under way, and nothing leads to it afterwards.
 //!
 //! The random runs meet most of these moments and not all: some are two steps wide.
-use crate::arm::{LONELY_TABLE, MEMORY_ENDS, MEMORY_MOVED, SPARE_TABLE, Space, TABLES_AT, WINDOWS};
-use crate::steps::{FAR, KERNEL, MEMORY, NEAR, NOT_GLOBAL, OPEN, PAGE, PRIVATE, machine_of};
+use crate::arm::{
+    FAR, LONELY_TABLE, MEMORY_ENDS, MEMORY_MOVED, SPARE_TABLE, Space, TABLES_AT, WINDOWS,
+};
+use crate::steps::{KERNEL, MEMORY, NEAR, NOT_GLOBAL, OPEN, PAGE, PRIVATE, machine_of};
 use crate::x86::{Machine, On, Pending, RESERVED};
 use mmu::{Access, Filled, Hardware, Op, Shadow, Tables, walk};
 use std::cell::{Cell, RefCell};
@@ -62,6 +64,9 @@ impl Hardware for Watched<'_> {
     }
     fn use_tables(&self, root: u64, tag: u16, keep: bool) {
         self.step().use_tables(root, tag, keep);
+    }
+    fn use_for_users(&self, top: Option<(u64, u16)>) {
+        self.step().use_for_users(top);
     }
     fn request(&self, cpus: u64) {
         self.step().request(cpus);
