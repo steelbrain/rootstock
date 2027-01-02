@@ -11,7 +11,7 @@
 #   release.sh try ARCHIVE HELLO     runs HELLO, a static arm64 program that says hello, with the archive's run-user on this CPU
 #
 #   release.sh due NOW VERSION       from `gh release list --json tagName,isPrerelease,isDraft,publishedAt`: which releases VERSION is to have
-#   release.sh selftest              what `due` and `prune` choose, on listings made up for it
+#   release.sh selftest              what `due` and `prune` choose, on listings made up for it, and how a page gets a warning
 #
 #   release.sh may nightly|weekly|versioned|rehearsal VERSION COMMIT
 #                                    ends with 1 and says why, if `publish` would refuse that. The workflow asks before it builds anything
@@ -23,6 +23,7 @@
 #   release.sh publish nightly|weekly|versioned|rehearsal VERSION COMMIT DIR
 #   release.sh prune                 deletes nightlies older than 14 days, but never the newest or one in .github/kept-nightlies, and nothing else
 #   release.sh text VERSION          writes the page of a version that is out anew, from CHANGELOG.md and the words here
+#   release.sh text TAG              puts the warning that .github/warned-builds has for a nightly or weekly at the top of its page
 #   release.sh unrehearse VERSION    deletes the rehearsal
 #
 # The last four change GitHub's releases in those runs of the workflow alone that `ours` names. Any other run on GitHub fails, and elsewhere they say what they would do.
@@ -458,6 +459,11 @@ public/release-0.1.0-beta.6 0.1.0-beta.6
 public/release-0.1.0-beta.5.0 0.1.0-beta.5.0
 master 0.1.0-beta.5.1
 EOF
+  printf '# Why.\n2026-12-01.2222222 Use another.\n' >"$scratch/warned"
+  same "the warning on a build" "$(warning 2026-12-01.2222222 "$scratch/warned")" 'Use another.'
+  ! (warning nightly-2026-12-01.2222222 "$scratch/warned") 2>/dev/null || die "selftest: a build has the warning of another"
+  got=$(printf 'A page.\n\n> A quote.\n' | warned 'Old.' | warned 'Use another.')
+  same "a page that is warned of twice" "$got" $'> **Warning:** Use another.\n\nA page.\n\n> A quote.'
   ! (GITHUB_ACTIONS=true GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/public/beta4 does versioned true) 2>/dev/null ||
     die "selftest: a run on GitHub that may not publish ends as if it had"
   echo "selftest: passed"
@@ -632,8 +638,27 @@ prune() {
   done
 }
 
-text() { # VERSION
-  local commit script=$scratch/then
+# warning TAG FILE: what FILE has for it.
+warning() {
+  awk -v tag="$1" '$1 == tag { sub(/^[^ ]+ +/, ""); print; some = 1 } END { exit !some }' "$2" || die "$2 has nothing on $1"
+}
+
+# warned WARNING: the page on stdin with that alone above it, whatever warning was there.
+warned() {
+  printf '> **Warning:** %s\n\n' "$1"
+  awk '!begun && (/^> \*\*Warning:\*\* / || /^ *$/) { next } { begun = 1; print }'
+}
+
+text() { # VERSION or TAG
+  local commit words script=$scratch/then
+  if [[ $1 =~ ^(nightly-)?$version_re$ ]]; then
+    words=$(warning "$1" "$root/.github/warned-builds")
+    gh release view "$1" --json body --jq .body | tr -d '\r' >"$scratch/page"
+    warned "$words" <"$scratch/page" >"$scratch/new"
+    diff "$scratch/page" "$scratch/new" || true
+    does page gh release edit "$1" --notes-file "$scratch/new"
+    return
+  fi
   gh release view "v$1" --json body --jq .body | tr -d '\r' >"$scratch/page"
   commit=$(gh release view "v$1" --json targetCommitish --jq .targetCommitish)
   gh api "repos/$GH_REPO/contents/.github/release.sh?ref=$commit" -H 'Accept: application/vnd.github.raw' >"$script"

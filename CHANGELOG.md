@@ -125,6 +125,8 @@ with macOS 27.3: a machine that was suspended under beta.6 goes on.
 
 ### Known limits
 
+- A program can take the wrong side of a condition such as `a < b && !(c < d)`. It has to have set its thread to take the smallest numbers, denormal ones, for zero, as code for sound often does and programs that GCC links with
+  `-ffast-math`; the same place has to have met NaNs or such numbers about a hundred times; and then it compares a NaN with such a number there. We know of no program that met this. Mended in 0.1.0-beta.8.
 - macOS can stand still for moments, as single virtual processors wait for the translation file. The longest that we saw: 1.8 s, soon after a machine went on that had been suspended
   under 0.1.0-beta.5, on a busy host whose disk is reached over the network.
 - In a virtual machine that is itself a guest, as at cloud providers, the system may stall for moments and could, rarely, run wrong: on one such host, interrupts that go to several virtual processors at once seemed to arrive late or not at all.
