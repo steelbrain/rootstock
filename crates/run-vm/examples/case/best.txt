@@ -45,7 +45,8 @@ events | an interrupt to itself, taken and ended | 469 ns
 events | an interrupt to itself, cold | 875 ns
 events | a read of a device | 11077 ns
 events | other tables, and a load by them | 331 ns
-events | a page's TLBI and a load there, nobody else at it | 2586 ns
+events | a program's own page: its TLBI and a load there | 1276 ns
+events | a page's TLBI and a load there, nobody else at it | 1500 ns
 events | the same, 1 other at it | 13672 ns
 events | an interrupt to another vCPU, until taken | 10338 ns
 events | the same, 3 others at it | 21756 ns

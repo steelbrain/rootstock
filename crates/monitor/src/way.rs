@@ -21,6 +21,7 @@ use core::hint::cold_path;
 use core::mem::{offset_of, size_of};
 use core::sync::atomic::Ordering::Relaxed;
 
+use a64::SysOp;
 use cache::Addresses;
 use el1::Trap;
 use runtime::{Access, AfterFault, Frame, Left, Next};
@@ -933,6 +934,13 @@ struct Quick {
 
 unsafe extern "sysv64" fn quick(value: u64, register: u32) -> Quick {
     let way = &percpu::me().way;
+    if register >> 14 == u32::from(unit::QUICK_SYS >> 14) {
+        let done = tlbi(way, SysOp(register as u16 & (unit::QUICK_SYS - 1)), value);
+        return Quick {
+            value,
+            done: done.into(),
+        };
+    }
     // SAFETY: as in `eret`.
     let read = unsafe { way.asks() }.and_then(|(vcpu, host)| {
         let read = host.quick(vcpu, register as u16, value)?;
@@ -946,6 +954,29 @@ unsafe extern "sysv64" fn quick(value: u64, register: u32) -> Quick {
         value: read.unwrap_or(value),
         done: read.is_some().into(),
     }
+}
+
+/// Whether the `TLBI` is done, and the unit may go on. If not, the long way does all of it.
+///
+/// The unit's registers are where they were, and nothing knows that the vCPU stands here: its state in `Vcpu` is an older one, as it is
+/// while a unit runs. That is enough as nobody reads it. Another vCPU's `TLBI` or `dsb` asks for what [`mmu`] has shared, and waits if it
+/// has to, as for a unit that runs. What the unit has asked of `Private` stays as it was too: a `TLBI` only drops what this vCPU has in
+/// its tables, and `low_end` and a wide machine's `parts` change as something is mapped or other tables come into use. A suspend stops a
+/// vCPU where it takes an interrupt, which is behind this. And nothing here reads the ARM system's memory but through the monitor's own
+/// mapping, which has no faults.
+fn tlbi(way: &Way, op: SysOp, value: u64) -> bool {
+    // SAFETY: as in `eret`.
+    let Some((vcpu, host)) = (unsafe { way.short() }) else {
+        return false;
+    };
+    // Where it waited for another vCPU to write its part of the log, an interrupt may have come.
+    let done = host.unmap_at_once(vcpu, op, value) && !way.noted.get();
+    counts::tlbi(done);
+    if done {
+        counts::short(true, What::Maintain(op.0));
+        counts::enter();
+    }
+    done
 }
 
 unsafe extern "sysv64" fn eret(pushed: &mut Pushed) -> Short {

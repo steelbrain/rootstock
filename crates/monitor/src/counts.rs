@@ -138,6 +138,7 @@ mod off {
     pub(crate) fn left(_: bool, _: &Left) {}
     pub(crate) fn looked_up(_: &Vcpu, _: &Left) {}
     pub(crate) fn short(_: bool, _: What) {}
+    pub(crate) fn tlbi(_: bool) {}
     pub(crate) fn about(_: What) {}
     pub(crate) fn part<T>(_: What, run: impl FnOnce() -> T) -> T {
         run()
@@ -711,6 +712,13 @@ mod on {
         mine().turn(what);
     }
 
+    /// The `TLBI`s that units have asked for by [`unit::Stub::Quick`]: how many were done there, and how many went the long way.
+    static TLBIS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+    pub(crate) fn tlbi(done: bool) {
+        TLBIS[usize::from(!done)].fetch_add(1, Relaxed);
+    }
+
     /// Has the next sum be due.
     #[cfg(feature = "selftest")]
     pub(crate) fn make_due() {
@@ -1056,6 +1064,8 @@ mod on {
         samples::tell();
         regret::told(|name, told| log::log!("counts: regret {name} {told}"));
         tell_locks(mhz);
+        let [at_once, others] = [0, 1].map(|n| TLBIS[n].load(Relaxed));
+        log::log!("counts: TLBIs of pages: in_the_unit: {at_once}, by_the_long_way: {others}");
         log::log!("counts: units {:?}", host::kept().tally());
         log::log!(
             "counts: of the translation file {:?}",

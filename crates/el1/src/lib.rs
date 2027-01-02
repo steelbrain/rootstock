@@ -86,7 +86,7 @@ pub use exception::{
     Trap, allows, at, eret, has_stepped, pstate, raise, reset, returns, set_par, set_state, to_step,
 };
 pub use identity::{Absent, Identity};
-pub use interrupt::{LOOK, due, interrupt, is_quick, masks_all, quick, wakes};
+pub use interrupt::{LOOK, due, interrupt, is_quick, is_quick_tlbi, masks_all, quick, wakes};
 pub use place::{Place, stack_pointers};
 pub use points::{Watchpoint, breakpoints, watched, watchpoints};
 pub use registers::{Effect, INTEL_FLAGS, Plain, Refused, Why, paging, plain, read, unmet, write};

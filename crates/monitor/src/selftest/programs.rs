@@ -34,6 +34,8 @@ pub(super) struct Bench {
     pub(super) base: u64,
     /// Whether addresses of the low half have tags, for units.
     pub(super) tags: bool,
+    /// Whether the last program of the kernel's took the short ways.
+    pub(super) is_short: bool,
     translator: Translator,
 }
 
@@ -111,6 +113,7 @@ impl Bench {
             host,
             base: 0,
             tags: false,
+            is_short: false,
             translator: host::translator(),
         })
     }

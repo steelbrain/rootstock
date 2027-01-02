@@ -4,7 +4,7 @@
 //! into account; PSTATE's I and F say whether the vCPU lets it in. `gic`'s docs have the protocol by
 //! which no interrupt is missed. The flag it calls *look* is [`LOOK`].
 
-use a64::SysReg;
+use a64::{SysOp, SysReg};
 use gic::{Gic, Kicks, Signal};
 use state::Vcpu;
 
@@ -78,6 +78,12 @@ pub fn is_quick(register: SysReg) -> bool {
         register,
         R::ICC_IAR0_EL1 | R::ICC_IAR1_EL1 | R::ICC_EOIR0_EL1 | R::ICC_EOIR1_EL1 | R::ICC_SGI1R_EL1
     )
+}
+
+/// The same for a `TLBI`: one by address, for all vCPUs, which is what a kernel does for a page that it changes.
+#[must_use]
+pub fn is_quick_tlbi(op: SysOp) -> bool {
+    op.op1() == 0 && matches!(op.crn(), 8 | 9) && matches!(op.crm(), 1..=3 | 5) && op.op2() & 1 != 0
 }
 
 /// `MRS` or `MSR` of `register` at EL1, by vCPU `number` itself: what is read, and whom it kicks beside this one. `None`: nothing

@@ -472,7 +472,11 @@ fn comes_back(inst: &Inst, ctx: Ctx) -> bool {
     match inst {
         Inst::Sys { op, .. } => {
             *op == DC_ZVA
-                || ctx.has(Ctx::EL1) && (cleans_address(*op) || cleans_set(*op) || *op == IC_IVAU)
+                || ctx.has(Ctx::EL1)
+                    && (cleans_address(*op)
+                        || cleans_set(*op)
+                        || *op == IC_IVAU
+                        || el1::is_quick_tlbi(*op))
         }
         Inst::Sve(_) | Inst::Sme(_) | Inst::Amx(_) | Inst::WaitUntil { .. } => false,
         Inst::Barrier { .. } => true,

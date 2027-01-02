@@ -3056,6 +3056,13 @@ impl Cache {
         self.unmark_by(None, spaces, va)
     }
 
+    /// Whether a `TLBI` for these addresses has nothing to do here, as there is no code. It takes no lock. The tables were written before.
+    #[must_use]
+    pub fn has_none_at(&self, va: &RangeInclusive<u64>) -> bool {
+        let runs = self.runs.as_ref();
+        runs.is_some_and(|runs| self.parts.have_none(va, (&runs.wider, &self.moments)))
+    }
+
     /// The same, but the vCPU that does the `TLBI` looks at once, with none of the cache's locks. If its tables still lead to all that is named,
     /// it goes on with its marks, and nobody has to wait for it. macOS has it so where a page was only to be told that it is in
     /// use: the fault writes the entry with its access flag, and names the page.
@@ -3070,7 +3077,7 @@ impl Cache {
         let Some(runs) = &self.runs else {
             return self.drop_mapping(va);
         };
-        if self.parts.have_none(&va, (&runs.wider, &self.moments)) {
+        if self.has_none_at(&va) {
             return Moment::PAST;
         }
         runs.look_for_wider(&self.moments);

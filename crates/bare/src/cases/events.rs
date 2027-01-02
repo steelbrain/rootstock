@@ -226,6 +226,28 @@ extern "C" fn main() {
     });
     use_low(low.root);
 
+    // Far from any page that all programs have, as most of a program's own are.
+    const OWN: u64 = CODE + (3 << 26);
+    let frame = fresh(1);
+    low.map(OWN, 3, frame, MEMORY | NOT_GLOBAL);
+    let place = low.place(OWN, 3);
+    set!("ttbr0_el1", low.root | 1 << 48);
+    measure(
+        "a program's own page: its TLBI and a load there",
+        50,
+        || {
+            for n in 0..50 {
+                // SAFETY: the entry of a page that is there all the time.
+                unsafe {
+                    place.write_volatile(frame | MEMORY | NOT_GLOBAL | TABLE | (n & 1) << 55)
+                };
+                maintain!("tlbi vale1is", OWN >> 12 | 1 << 48);
+                load(OWN);
+            }
+        },
+    );
+    use_low(low.root);
+
     let place = low.place(DATA, 3);
     let entry = data | MEMORY | USER | TABLE;
     let changes = |name| {

@@ -228,6 +228,9 @@ mod on_kvm {
                         if case.name == "rush" && monitors.last() == Some(file) {
                             makes_room_gently(&told.log)?;
                         }
+                        if case.name == "events" && monitors.last() == Some(file) {
+                            drops_pages_at_once(&told.log)?;
+                        }
                         if has_file {
                             std::fs::remove_file(&store)?;
                             makes_room_sparingly(&told.log)?;
@@ -399,7 +402,10 @@ mod on_kvm {
     /// The last number that the monitor's log has behind this name.
     fn last_of(log: &str, name: &str) -> Option<u64> {
         let (_, said) = log.rsplit_once(name)?;
-        said.split([',', ' ']).next()?.parse().ok()
+        said.split(|c: char| !c.is_ascii_digit())
+            .next()?
+            .parse()
+            .ok()
     }
 
     /// How many units went to make room for others, by the last that the monitor's log says of it.
@@ -439,6 +445,19 @@ mod on_kvm {
             return Err(
                 format!("a vCPU worked for {busy} us without an ear for interrupts").into(),
             );
+        }
+        Ok(())
+    }
+
+    /// Whether a kernel's `TLBI` for a page where no code is stays in the unit. Out of it and back in takes some 2,600 instructions more.
+    fn drops_pages_at_once(log: &str) -> Result<(), Error> {
+        /// At most one of so many goes the long way.
+        const PART: u64 = 10;
+        let [done, others] = ["in_the_unit: ", "by_the_long_way: "].map(|name| last_of(log, name));
+        let (done, others) = (done.ok_or("no count")?, others.ok_or("no count")?);
+        println!("  TLBIs of pages: {done} without leaving the unit, {others} by the long way");
+        if (done + others) < others * PART || done == 0 {
+            return Err(format!("{others} TLBIs of pages left the unit, and {done} didn't").into());
         }
         Ok(())
     }

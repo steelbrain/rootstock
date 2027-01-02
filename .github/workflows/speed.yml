@@ -103,6 +103,11 @@ jobs:
         if: ${{ !cancelled() }}
         run: cargo xtask case --counts rush
 
+      # It fails if a kernel's TLBI for a page leaves the translated code for nothing, by the same counts.
+      - name: One of each event, counted
+        if: ${{ !cancelled() }}
+        run: cargo xtask case --counts events
+
       # What it costs where the host has only small pages for the translated code, as one has whose memory is in pieces. It fails if
       # the monitor leads to its own code by small ones, which it counts in the page tables. The times are only shown: some CPUs gain nothing here.
       - name: Large code in small pages and in large ones

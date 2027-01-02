@@ -353,7 +353,7 @@ impl Emitter<'_> {
                 self.copy(Width::B64, RAX, rt);
                 self.asm.sign_extend(Width::B64, Width::B32, RCX, RAX);
                 self.asm.alu(Width::B64, Alu::Add, RDX, RCX);
-                let stub = self.quick_or(register, Stub::SysWrite);
+                let stub = self.quick_or(register.0, Stub::SysWrite);
                 self.asm
                     .alu(Width::B64, Alu::Cmp, RDX, place(Place::TimerFrom));
                 let hosts = self.asm.jump_if(Cc::B);

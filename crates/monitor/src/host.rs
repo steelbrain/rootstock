@@ -1468,6 +1468,41 @@ impl Monitor {
         crate::checks::unmapped(number, op, (!all).then_some(self.here.number));
     }
 
+    /// A `TLBI` by address for all vCPUs that a unit of EL1 has come to, if the unit may go on behind it as if nothing had been: no code
+    /// is at these addresses, this unit's included. Whether it is done. To do it once more does no harm.
+    ///
+    /// If the `TLBI` names any part of a mapping, all of it goes, so a page of code beside the named one may lose its own: in a block, or in a
+    /// run of contiguous entries. Whoever finds code by a mapping larger than a page says so for the 32 MiB around it, or for all addresses, before it goes
+    /// there, and then [`Cache::has_none_at`] is false for any address in them while there is some code in them. So it speaks for all of the mapping,
+    /// not for the named page alone. The unit's own memory stays as it is while this vCPU is in units, and its page has a count until the
+    /// vCPU has left it, also if others have dropped it.
+    pub(crate) fn unmap_at_once(&mut self, vcpu: &mut Vcpu, op: SysOp, value: u64) -> bool {
+        /// No interrupt is taken meanwhile.
+        const LONGEST: u64 = 1 << 21;
+        let op = mmu::tlbi(op.crm(), op.op2(), value, &self.regime);
+        let Some((op @ Op::Range { va, len, .. }, true)) = op else {
+            return false;
+        };
+        if len > LONGEST || !cache().has_none_at(&(va..=va.saturating_add(len - 1))) {
+            return false;
+        }
+        let had = self.unfinished();
+        #[cfg(feature = "checks")]
+        let number = cache().tlbi();
+        counts::part(What::Unmap, || self.shadow.invalidate(&self.here, op));
+        #[cfg(feature = "checks")]
+        crate::checks::unmapped(number, op, None);
+        self.settle(vcpu, had);
+        true
+    }
+
+    /// Behind maintenance, for the `dsb` to come. `had`: whether it had something to wait for before.
+    fn settle(&mut self, vcpu: &mut Vcpu, had: bool) {
+        // Of many in a row, the second one is a sign that the DSB has to wait anyway.
+        let unfinished = self.unfinished() && (had || !self.finish_alone(vcpu));
+        vcpu.shown.unfinished = unfinished.into();
+    }
+
     /// The vCPU's registers that say how addresses are translated have changed.
     fn follow(&mut self, vcpu: &mut Vcpu) {
         let registers = system::paging(vcpu);
@@ -2138,9 +2173,7 @@ impl Host for Monitor {
     fn maintain(&mut self, vcpu: &mut Vcpu, word: u32, value: u64) -> Next {
         let had = self.unfinished();
         let next = self.maintenance(vcpu, word, value);
-        // Of many in a row, the second one is a sign that the DSB has to wait anyway.
-        let unfinished = self.unfinished() && (had || !self.finish_alone(vcpu));
-        vcpu.shown.unfinished = unfinished.into();
+        self.settle(vcpu, had);
         next
     }
 

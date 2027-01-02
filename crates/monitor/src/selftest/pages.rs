@@ -331,7 +331,12 @@ impl Test {
     pub(super) fn kernel(&self, b: &mut Bench, words: &[u32], registers: &[(usize, u64)]) {
         let el = core::mem::replace(&mut b.el, El::El1);
         let pc = self.program(b, 2, words);
+        // Every other one by the ways that come back into the unit, as a `TLBI` has one.
+        b.is_short = !b.is_short;
+        let way = &percpu::me().way;
+        way.take_short(b.is_short);
         b.run(pc, registers);
+        way.take_short(false);
         b.el = el;
     }
 }

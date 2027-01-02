@@ -1523,8 +1523,11 @@ impl<'a> Runtime<'a> {
             Stub::FloatTrapped => return raise(vcpu, host, Exception::FloatTrapped),
             // The host didn't do it at once.
             Stub::Quick => {
-                let reads = word >> 21 & 1 != 0;
-                let long = if reads { Stub::SysRead } else { Stub::SysWrite };
+                let long = match (immediate >> 14, word >> 21 & 1) {
+                    (1, _) => Stub::Tlbi,
+                    (_, 0) => Stub::SysWrite,
+                    _ => Stub::SysRead,
+                };
                 return self.stub(vcpu, host, translator, long, exit);
             }
             Stub::SysRead if SysReg(immediate) == SysReg::FPCR => {

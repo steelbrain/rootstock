@@ -339,6 +339,9 @@ pub enum Stub {
     Mem(u16),
 }
 
+/// What `ecx` has at [`Stub::Quick`] beside the operation, for a `TLBI`: bits 20 and 19 of its word, in which each register has more.
+pub const QUICK_SYS: u16 = 1 << 14;
+
 impl Stub {
     /// Whether the unit calls it, as a host may return from it by itself. The others have the address behind a call as well, but
     /// jump to the stub.

@@ -149,8 +149,11 @@ impl Emitter<'_> {
             Inst::Mrs { rt, reg } => return self.read_system(rt, reg),
             Inst::Msr { reg, rt } => return self.write_system(reg, rt),
             Inst::Sys { op, rt } => {
-                let stub = maintenance(op).ok_or(Uncovered)?;
+                let mut stub = maintenance(op).ok_or(Uncovered)?;
                 self.copy(Width::B64, RAX, rt);
+                if el1::is_quick_tlbi(op) {
+                    stub = self.quick_or(unit::QUICK_SYS | op.0, stub);
+                }
                 self.stub(stub);
             }
             _ => return Err(Uncovered),
@@ -248,7 +251,7 @@ impl Emitter<'_> {
     /// `other`, but for registers that a host does at once.
     fn stub_for(&mut self, register: SysReg, other: Stub) {
         let stub = if el1::is_quick(register) {
-            self.quick_or(register, other)
+            self.quick_or(register.0, other)
         } else {
             other
         };
@@ -256,11 +259,11 @@ impl Emitter<'_> {
     }
 
     /// [`Stub::Quick`] with what it has to know, but for programs, which have `other`.
-    pub(crate) fn quick_or(&mut self, register: SysReg, other: Stub) -> Stub {
+    pub(crate) fn quick_or(&mut self, bits: u16, other: Stub) -> Stub {
         if !self.ctx.has(Ctx::EL1) {
             return other;
         }
-        self.asm.mov_imm(RCX, register.0.into());
+        self.asm.mov_imm(RCX, bits.into());
         Stub::Quick
     }
 
@@ -713,6 +716,7 @@ mod tests {
         for (word, stub, called) in [
             (0xd500_409f, Stub::Tables, true),
             (0xd538_cc00, Stub::Quick, true),
+            (0xd508_83a3, Stub::Quick, true), // tlbi vale1is, x3
             (0xd400_0001, Stub::Svc, false),
             (0xd69f_03e0, Stub::Eret, false),
             (0xd508_871f, Stub::Tlbi, false),
@@ -766,6 +770,7 @@ mod tests {
             0xd518_c820, // msr icc_eoir0_el1, x0
             0xd518_cc20, // msr icc_eoir1_el1, x0
             0xd518_cba0, // msr icc_sgi1r_el1, x0
+            0xd508_83a3, // tlbi vale1is, x3
             0xd51b_e300, // msr cntv_tval_el0, x0
         ] {
             let unit = unit(Ctx::EL1, &[word]);
@@ -785,6 +790,13 @@ mod tests {
             assert!(
                 returns - 5 - call.host < u32::from(call.commit),
                 "{word:#x}"
+            );
+            // add x0, x0, #1
+            let more = self::unit(Ctx::EL1, &[word, 0x9100_0400]);
+            assert_eq!(
+                more.used.first(),
+                Some(&(0..2)),
+                "{word:#x}: nothing is where it returns"
             );
         }
     }
@@ -806,11 +818,12 @@ mod tests {
     #[test]
     fn maintenance_goes_to_the_stub_of_its_kind() {
         for (word, stub) in [
-            (0xd50b_7523, Stub::Ic),   // ic ivau, x3
-            (0xd508_751f, Stub::Ic),   // ic iallu
-            (0xd508_7803, Stub::At),   // at s1e1r, x3
-            (0xd508_831f, Stub::Tlbi), // tlbi vmalle1is
-            (0xd508_8323, Stub::Tlbi), // tlbi vae1is, x3
+            (0xd50b_7523, Stub::Ic),    // ic ivau, x3
+            (0xd508_751f, Stub::Ic),    // ic iallu
+            (0xd508_7803, Stub::At),    // at s1e1r, x3
+            (0xd508_831f, Stub::Tlbi),  // tlbi vmalle1is
+            (0xd508_8323, Stub::Quick), // tlbi vae1is, x3
+            (0xd508_8723, Stub::Tlbi),  // tlbi vae1, x3
         ] {
             assert_eq!(first_stub(Ctx::EL1, word), Some(stub), "{word:#x}");
         }
