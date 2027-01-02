@@ -17,7 +17,7 @@ QEMU, must have the same one.
 
 Monitor ABI 8, as in 0.1.0-beta.10. **On x86-64 hosts, update if programs run in your guest that you don't trust**: every earlier version has the flaw below. A machine that was suspended under beta.3 or a later one can go
 on with this one, as the forms in which it was saved are still read. But reims-vgpu's `reims-ctl` resumes it with the monitor that saved it, so there the flaw is gone only once the guest has been shut down and started again.
-The monitor's log names its version at each start. The first start after the update translates everything anew. Tried with macOS 27.3.1 on two AMD CPUs: a new machine on one, and on the other one that was suspended under beta.10 and goes on. On Windows, on one Intel CPU, the monitor's 18 self-tests and our 49 ARM test programs passed, and macOS 27.3 was started once, without graphics.
+The monitor's log names its version at each start. The first start after the update translates everything anew. Tried with macOS 27.3.1 on two AMD CPUs: a new machine on one, and on the other one that was suspended under beta.10 and goes on. On Windows, on one Intel CPU, the monitor's 18 self-tests and our 49 ARM test programs passed, and macOS 27.3 came to its desktop in two starts with reims-vgpu's graphics device. It also ran once without one.
 
 ### Security
 
