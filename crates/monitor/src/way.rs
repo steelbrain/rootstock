@@ -34,7 +34,7 @@ use crate::host::{Monitor, Slot};
 use crate::percpu::{self, GS_WAY, KERNEL_CODE, KERNEL_DATA, USER_CODE, USER_DATA};
 use crate::vcpus::{self, El};
 use crate::x86::*;
-use crate::{alone, code, host, hot, layout, log, minute, start, traps};
+use crate::{alone, code, host, layout, log, minute, start, traps};
 
 /// What a vCPU keeps for its way back, at a fixed distance from `gs`.
 #[repr(C)]
@@ -1478,9 +1478,8 @@ fn page_fault(number: u32, way: &Way, f: &mut traps::Frame, el: El) -> Back {
 fn short_interrupt(way: &Way, f: &mut traps::Frame, el: El) -> Option<Back> {
     // SAFETY: the interrupt came in translated code, and what comes next is a unit or the end of `enter`.
     let (vcpu, host) = unsafe { way.asks() }?;
-    // A sample is taken on the long way, as who takes it asks for what an interrupt's handler may not. And whoever is kept out of ARM
-    // code comes out here.
-    if host.is_behind(vcpu) || hot::is_due() || alone::is_anothers(host.number()) {
+    // Whoever is kept out of ARM code comes out here.
+    if host.is_behind(vcpu) || alone::is_anothers(host.number()) {
         return None;
     }
     // Nobody goes on in a region's middle, and to know its row takes memory, and so a lock.

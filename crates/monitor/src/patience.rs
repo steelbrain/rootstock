@@ -21,7 +21,7 @@ use crate::rest::{self, Cpu, Word};
 use crate::start::{boot, physical};
 use crate::waits;
 use crate::x86::{self, rdtsc, wrmsr};
-use crate::{apart, apic, hearing, hot, idle, minute, own, stands};
+use crate::{apart, apic, hearing, idle, minute, own, stands};
 
 pub(crate) use stands::waited;
 
@@ -385,8 +385,7 @@ pub(crate) fn others() -> impl Iterator<Item = (u32, &'static Seen)> {
     all.filter(move |&(cpu, _)| cpu != own)
 }
 
-/// Those of them that the ARM system has. What the monitor's own does can wait, so where the host has no CPU for it, nobody gives his up;
-/// but for whoever waits for what it holds.
+/// Those of them that the ARM system has. The monitor's own only says what each minute was like, so where the host has no CPU for it, nobody gives his up.
 fn guests() -> impl Iterator<Item = &'static Seen> {
     (others().filter(|&(cpu, _)| cpu < boot().cpus)).map(|(_, seen)| seen)
 }
@@ -554,23 +553,12 @@ pub(crate) fn rest_behind<T>(
         without_work(|| worked = hearing::within(hearing::What::Spare, idle::go_on));
         worked
     };
-    let found = minute::resting(|| rest::rest(&Own, (&own().word, least), look, spare));
-    hot::go_on();
-    found
+    minute::resting(|| rest::rest(&Own, (&own().word, least), look, spare))
 }
 
 /// For so many cycles every vCPU does nothing right before it halts, as if the host had no CPU for it there.
 #[cfg(feature = "selftest")]
 pub(crate) static GAP: AtomicU64 = AtomicU64::new(0);
-
-/// Does a little of the work of those that rest, for one that does not: while all have something to do nobody else would, and it makes
-/// what they do faster. With interrupts off, as they are again behind it.
-pub(crate) fn lend() {
-    let work = || idle::go_on_for(boot().tsc_hz / LENT);
-    without_work(|| _ = hearing::within(hearing::What::Spare, work));
-}
-/// The part of a second that is lent at one time: 200 us, which no program notices in a tick of the kernel's.
-const LENT: u64 = 5000;
 
 /// This vCPU's CPU.
 pub(crate) struct Own;

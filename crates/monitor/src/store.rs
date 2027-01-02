@@ -17,7 +17,7 @@ use crate::counts::{self, What};
 use crate::layout::PAGE;
 use crate::lock::Lock;
 use crate::shares::{self, Shares, Short};
-use crate::{apart, better, heap, hearing, log, noted, patience, start, x86};
+use crate::{apart, heap, hearing, log, noted, patience, start, x86};
 
 /// Of the file no more than this is used.
 const STORE_MAX: u64 = 64 << 30;
@@ -196,11 +196,6 @@ pub(crate) fn note_ends(kept: &Kept<'_>, room: &RoomLeft) {
 /// The bytes of the heap that nothing here may use: [`Shares::work`].
 static WORK: AtomicU64 = AtomicU64::new(0);
 
-/// Whether as much of the heap stays free as it has to, if so many bytes are taken for what can be done without.
-pub(crate) fn leaves(bytes: u64) -> bool {
-    heap::left() * PAGE > WORK.load(Relaxed) + bytes
-}
-
 /// The bytes of the heap that are to stay free for units being made.
 #[cfg(any(feature = "selftest", feature = "checks"))]
 pub(crate) fn work() -> u64 {
@@ -231,7 +226,6 @@ fn made(plan: &Plan, shares: Shares, begins: Begins) -> Kept<'static> {
         settings,
         cpu,
     } = Maker::new(plan.clone()).made_by();
-    better::MADE_BY.store(sources ^ settings ^ cpu, Relaxed);
     let kept = Kept::open_for(
         begins,
         &FILE,
@@ -573,7 +567,7 @@ impl Host for Disk {
     }
 
     fn room(&self) -> bool {
-        leaves(0)
+        heap::left() * PAGE > WORK.load(Relaxed)
     }
 
     /// Half of what units are made in stays free, whatever all vCPUs read at once. Four of them once had 19 pieces of half a MiB each, with

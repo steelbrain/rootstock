@@ -9,8 +9,6 @@
 //! taken back, the flags are saved, and it is emitted again. Flags that are overwritten before anything
 //! reads them are not kept, so an instruction that faults in between shows old ones.
 
-#[cfg(feature = "better")]
-mod alone;
 mod search;
 mod undo;
 
@@ -35,8 +33,6 @@ use crate::region::{Kind, Pair, Region, Step, is_users};
 use crate::system::SWITCHED;
 use crate::vector::Zeros;
 use crate::vector::rounds::Rounds;
-#[cfg(feature = "better")]
-pub(crate) use alone::{Alone, Made};
 use undo::Undo;
 
 /// [`Row::commit`] of an instruction that may always be started again.

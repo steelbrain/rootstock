@@ -47,6 +47,14 @@ mod tests {
         say_hello([1, 2, 4], |_| ());
     }
 
+    /// Where the system's only vCPU loops with no interrupt on its way, the log has its line of each minute from the other one. The self-test
+    /// has such a loop.
+    #[test]
+    #[ignore = "needs /dev/kvm and the monitor: cargo xtask vm; in QEMU too"]
+    fn a_vcpu_that_loops_without_interrupts_has_a_line_for_each_minute_by_the_monitors_own() {
+        say_hello([1], |machine| machine.own_cpu = true);
+    }
+
     /// On Windows the timer is such a one with AMD's CPUs, and nothing here can choose.
     #[cfg(target_os = "linux")]
     #[test]
@@ -276,7 +284,7 @@ mod tests {
     #[test]
     #[ignore = "needs /dev/kvm and the monitor: cargo xtask vm; in QEMU too"]
     fn what_lies_in_many_places_of_memory_is_whole_in_the_translation_file() {
-        let words = in_places(19);
+        let words = in_places(18);
         let mut words = (0_u64..).zip(&words);
         assert!(words.all(|(number, word)| *word == number.to_le_bytes()));
     }
@@ -287,7 +295,7 @@ mod tests {
     #[test]
     #[ignore = "needs /dev/kvm and the monitor: cargo xtask vm; in QEMU too"]
     fn what_a_machine_that_ends_has_not_given_whole_has_no_first_bytes_in_the_translation_file() {
-        let words = in_places(20);
+        let words = in_places(19);
         let (first, rest) = words.split_at(4096 / 8);
         assert!(first.iter().all(|word| *word == [0; 8]));
         let there = (4096 / 8..).zip(rest);
@@ -308,36 +316,6 @@ mod tests {
         std::fs::remove_file(path).unwrap();
         ends(&outcome, &End::Off);
         file.as_chunks::<8>().0[..100 << 10].to_vec()
-    }
-
-    #[test]
-    #[ignore = "needs /dev/kvm and the monitor: cargo xtask vm; in QEMU too"]
-    fn a_vcpu_of_the_monitors_own_works_beside_busy_ones_and_crashes_with_a_message() {
-        for cpus in [1, 4] {
-            let outcome = selftest(17, cpus).run().unwrap();
-            if outcome.log.contains("no vCPU for it") {
-                println!("this process has no thread for it beside {cpus}");
-                continue;
-            }
-            ends(&outcome, &End::Crash);
-            let crash = format!("crash on cpu {cpus}: in the middle of the work\n");
-            assert!(outcome.log.ends_with(&crash), "{}", outcome.log);
-            // It let nothing in for long, which is no loss.
-            let has = |text: &str| outcome.log.contains(text);
-            assert!(has("the longest that a vCPU heard nothing"));
-            let line = format!("vCPU {cpus} heard nothing for ");
-            let deaf = has(&line) || has(" times over 20 ms in spare work");
-            assert!(!deaf, "{}", outcome.log);
-            if is_in_qemu() {
-                continue;
-            }
-            // Without one the machine is what it was.
-            let mut machine = selftest(17, cpus);
-            machine.own_cpu = false;
-            let outcome = machine.run().unwrap();
-            ends(&outcome, &End::Off);
-            assert!(outcome.log.contains("no vCPU for it"), "{}", outcome.log);
-        }
     }
 
     #[test]
@@ -583,7 +561,6 @@ mod tests {
         machine.load.push((machine.arm_entry, code.collect()));
         let outcome = machine.run().unwrap();
         ends(&outcome, &End::Refused);
-        // The monitor's own vCPU may write a line behind it.
         let says = "monitor: this kernel uses 48 bits of address, and Rootstock has 47";
         let mut lines = outcome.log.lines();
         assert!(lines.any(|line| line == says), "{}", outcome.log);

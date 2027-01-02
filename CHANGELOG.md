@@ -12,7 +12,7 @@ QEMU, must have the same one.
 
 - Every minute the log says for how much of it the busiest virtual processor had something to do, beside all of them together. One that is always busy among eight
   made 13 %, which looked like a machine with nothing to do.
-- That line also comes from a guest whose virtual processors are all busy without a pause. There was none until now if one had a single virtual processor that looped, say.
+- That line also comes from a guest whose virtual processors are all busy without a pause. There was none until now if one had a single virtual processor that looped, say, even with its interrupts off.
 - The first start after the update translates everything anew.
 
 ### Known
@@ -33,6 +33,8 @@ QEMU, must have the same one.
 - `run-vm` runs a Linux whose kernel has 48 bits of address, as most distributions' standard kernels have, some 11 % faster where many short programs run: 64 compilers, one after the other, take 170 ms of CPU for 192
   on a Zen 4. The monitor's memory didn't begin at a large page of the host's then, so the machine had it in pages of 4 KiB. A suspended machine that goes on gains in the same way if its
   memory lay so. QEMU begins it there already, so nothing changes for macOS.
+- The log's line of each minute could say that no virtual processor had run ARM code for a thousand seconds or more, when none had stood at all. It happened when the host kept one of
+  them waiting at the wrong moment.
 
 ## 0.1.0-beta.8 - 2027-01-01
 

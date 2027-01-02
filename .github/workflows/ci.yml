@@ -83,7 +83,7 @@ jobs:
       RUN: "cargo nextest run --profile long --release --locked --no-fail-fast -p monitor orders::"
     steps: *steps
 
-  # Random programs, others each night, against their instructions one at a time: 20,000 for each plan by themselves, in quick and in second versions, where a landing
+  # Random programs, others each night, against their instructions one at a time: 20,000 for each plan by themselves, where a landing
   # tries 1,000, and 200 with faults and interrupts, where it tries 25. With the translator's own assertions, so not as `--release`.
   programs:
     if: github.event_name == 'schedule'
@@ -92,13 +92,13 @@ jobs:
       matrix:
         include:
           - { count: 500, tests: many_programs }
-          - { count: 200, tests: a_loops_second_version_does programs_of_all_kinds }
+          - { count: 200, tests: a_program_does a_program_of_all_kinds }
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     env:
-      BETTER: ${{ matrix.count }}
-      BETTER_FIRST: ${{ github.run_number }}
-      RUN: cargo nextest run --profile long --locked -p xlate --test better ${{ matrix.tests }}
+      PROGRAMS: ${{ matrix.count }}
+      PROGRAMS_FIRST: ${{ github.run_number }}
+      RUN: cargo nextest run --profile long --locked -p xlate --test programs ${{ matrix.tests }}
     steps: *steps
 
   # Few Macs run at a time, and optimized code, which has other races and other timing, takes long to test: so these don't hold up what is about to land.

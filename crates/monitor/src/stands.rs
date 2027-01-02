@@ -51,6 +51,8 @@ impl Stretch {
         let Some(ways) = ways else {
             return Stretch::default();
         };
+        // The host may have let `who` stand between reading the clock and this, and others have looked meanwhile.
+        let now = now.max(self.last);
         let since = if self.since == 0 || self.ways != ways {
             now
         } else if who.since <= self.last || is_awake(self.by, self.slept) {
@@ -192,7 +194,8 @@ mod on {
         };
         // Before there is a cache nobody runs ARM code.
         let ways = host::cache_if_there().map_or(Some(0), Cache::ways_in_and_out);
-        let stretch = stretch.goes_on(now, ways, who, is_awake);
+        // Not `now`, which may be from long before the look was this vCPU's: a stretch would begin then, though somebody ran since.
+        let stretch = stretch.goes_on(x86::rdtsc(), ways, who, is_awake);
         let Stretch {
             since,
             ways,
@@ -204,7 +207,7 @@ mod on {
             word.store(value, Relaxed);
         }
         if since != 0 {
-            STOOD.note(now - since, Place::NOWHERE, now);
+            STOOD.note(last - since, Place::NOWHERE, last);
         }
         IS_LOOKING.store(false, Release);
     }
@@ -374,6 +377,17 @@ mod tests {
         assert_eq!(seen.goes_on(300, Some(10), who(1, 90, 0), awake).since, 300);
         let unseen = first.goes_on(300, Some(10), who(1, 90, 0), awake);
         assert_eq!(unseen.since, 300);
+    }
+
+    #[test]
+    fn a_look_that_comes_late_makes_no_stretch_that_ends_before_it_begins() {
+        let awake = |_, _| true;
+        let first = Stretch::default().goes_on(5000, Some(8), who(1, 900, 0), awake);
+        // vCPU 2 read the clock before vCPU 1 did, and had no CPU until now.
+        for ways in [8, 9] {
+            let late = first.goes_on(1000, Some(ways), who(2, 800, 0), awake);
+            assert_eq!((late.since, late.last), (5000, 5000));
+        }
     }
 
     #[test]

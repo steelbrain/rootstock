@@ -194,12 +194,6 @@ fn function(at: u64, random: &mut Random) {
     write_code(at, &words);
 }
 
-/// The same for others: `chance` isn't 0, and X10 is the address of 16 KiB of numbers there. No more than 4 KiB long.
-pub(crate) fn compiled_function(at: u64, chance: u64) {
-    SIDES.store(WITH, SeqCst);
-    function_with_sides(at, &mut Random(chance));
-}
-
 fn write_code(at: u64, words: &[u32]) {
     write(at, words);
     for line in (at..at + 4 * words.len() as u64 + 64).step_by(64) {
