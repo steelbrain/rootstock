@@ -11,8 +11,8 @@
 //!
 //! A unit that was never in the file is this start's. It has to be one of those that this start made, to [the byte](own), or it is wrong.
 //!
-//! Where the heap has little left nothing is made a second time, and the list goes. From then on nobody knows of all units what they were made
-//! with, and one that comes out as another is counted among those too.
+//! Where the heap has little left the lists go, first the long one of what units were made with. From then on nobody knows that of all units, and one
+//! that comes out as another is counted among those too. Where it has next to nothing left nothing is made a second time.
 //!
 //! Of a unit whose parts all came the same, the words it was made from and its entries have to be those of its parts, or more.
 use alloc::boxed::Box;
@@ -195,10 +195,15 @@ const MOST: usize = 1 << 14;
 static ARE_ALL: AtomicBool = AtomicBool::new(true);
 
 pub(crate) fn forget() {
-    // Said first: a vCPU that waits for one of the lists finds it empty, and has to know by then that this says nothing.
+    // Said first: a vCPU that waits for the list finds it empty, and has to know by then that this says nothing.
     ARE_ALL.store(false, Ordering::Relaxed);
     MADE.lock().clear();
-    OWN.lock().clear();
+}
+
+/// The same for what they were, to the byte.
+pub(crate) fn forget_own() {
+    IS_ALL_OWN.store(false, Ordering::Relaxed);
+    *OWN.lock() = [const { BTreeSet::new() }; 2];
 }
 
 /// The next page behind `last`, of whatever words, for which a unit was made that was asked for at this word.
@@ -210,17 +215,23 @@ fn next(last: Option<PageDigest>, ctx: Ctx, word: u32) -> Option<(PageDigest, Ve
     Some((key.0, known.clone()))
 }
 
-/// Notes that this start has made a unit, and with what.
-pub(crate) fn note(words: &[u32], ctx: Ctx, entry: u32, hints: &Hints<'_>, unit: &Unit) {
+/// Notes that this start has made a unit, to the byte.
+pub(crate) fn note_own(words: &[u32], unit: &Unit) {
     if let Ok(image) = Image::new(unit, words) {
         let mut own = OWN.lock();
-        if own.len() == MOST_OWN {
-            own.clear();
+        if own[0].len() == MOST_OWN {
             // Before anybody else gets the lock, as in `forget`.
-            ARE_ALL.store(false, Ordering::Relaxed);
+            if !own[1].is_empty() {
+                IS_ALL_OWN.store(false, Ordering::Relaxed);
+            }
+            own[1] = core::mem::take(&mut own[0]);
         }
-        own.insert(sum(&image));
+        own[0].insert(sum(&image));
     }
+}
+
+/// Notes with what this start has made a unit.
+pub(crate) fn note(words: &[u32], ctx: Ctx, entry: u32, hints: &Hints<'_>) {
     if MADE.lock().len() == MOST {
         forget();
     }
@@ -232,9 +243,12 @@ pub(crate) fn note(words: &[u32], ctx: Ctx, entry: u32, hints: &Hints<'_>, unit:
     }
 }
 
-/// Of the bytes of each unit that this start has made. When there are so many they go as well.
-static OWN: Lock<BTreeSet<[u8; 16]>> = Lock::new(BTreeSet::new());
+/// Of the bytes of each unit that this start has made: the last ones, and as many before them. An engine that makes code all the time fills one in some
+/// ten seconds, and what runs is seldom older.
+static OWN: Lock<[BTreeSet<[u8; 16]>; 2]> = Lock::new([const { BTreeSet::new() }; 2]);
 const MOST_OWN: usize = 1 << 16;
+/// Whether nothing has gone from there yet.
+static IS_ALL_OWN: AtomicBool = AtomicBool::new(true);
 
 fn sum(image: &Image) -> [u8; 16] {
     let digest = sha256::digest(image.bytes());
@@ -244,9 +258,10 @@ fn sum(image: &Image) -> [u8; 16] {
 /// Of a unit that was never in the translation file: it has to be one that this start has made, to the byte. It isn't made again for that.
 /// The translator looks at words of the page that the unit doesn't depend on, as the one behind a call, which may be others now.
 pub(crate) fn own(image: &Image) -> Came {
-    if OWN.lock().contains(&sum(image)) {
+    let sum = sum(image);
+    if OWN.lock().iter().any(|own| own.contains(&sum)) {
         Came::Same
-    } else if ARE_ALL.load(Ordering::Relaxed) {
+    } else if IS_ALL_OWN.load(Ordering::Relaxed) {
         Came::Other(0)
     } else {
         Came::Forgotten
@@ -483,7 +498,9 @@ mod tests {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         forget();
+        forget_own();
         ARE_ALL.store(true, Ordering::Relaxed);
+        IS_ALL_OWN.store(true, Ordering::Relaxed);
         alone
     }
 
@@ -552,7 +569,7 @@ mod tests {
         assert!(translator.translate(&page, 0, Ctx(0), &Hints::NONE, &mut NoPeek, &mut unit));
         let made = |unit: &Unit| Image::new(unit, &page).unwrap();
         assert_eq!(own(&made(&unit)), Came::Other(0), "nobody made it");
-        note(&page, Ctx(0), 0, &Hints::NONE, &unit);
+        note_own(&page, &unit);
         assert_eq!(own(&made(&unit)), Came::Same);
         for at in 0..unit.code.len() {
             let mut wrong = unit.clone();
@@ -568,6 +585,34 @@ mod tests {
     }
 
     #[test]
+    fn a_unit_is_known_until_twice_as_many_as_a_list_has_were_made_behind_it() {
+        let _alone = lists();
+        let page = [0xd503_201f, 0xd65f_03c0]; // nop, ret
+        let mut translator = Translator::new(Plan::new(Features::default()));
+        let mut units = [0, 1].map(|word| {
+            let mut unit = Unit::default();
+            let hints = Hints::NONE;
+            assert!(translator.translate(&page, word, Ctx(0), &hints, &mut NoPeek, &mut unit));
+            unit
+        });
+        let [first, later] = &mut units;
+        let image = Image::new(first, &page).unwrap();
+        note_own(&page, first);
+        let fill = |from: u128| {
+            let mut own = OWN.lock();
+            let left = (MOST_OWN - own[0].len()) as u128;
+            own[0].extend((from..from + left).map(u128::to_le_bytes));
+        };
+        fill(0);
+        note_own(&page, later);
+        assert_eq!(own(&image), Came::Same, "it is in the older list");
+        assert!(IS_ALL_OWN.load(Ordering::Relaxed));
+        fill(1 << 32);
+        note_own(&page, later);
+        assert_eq!(own(&image), Came::Forgotten);
+    }
+
+    #[test]
     fn a_unit_is_not_wrong_for_whoever_looks_while_all_are_forgotten() {
         const ROUNDS: usize = 300;
         let _alone = lists();
@@ -580,13 +625,12 @@ mod tests {
         std::thread::scope(|scope| {
             scope.spawn(|| {
                 for _ in 0..ROUNDS {
-                    note(&page, Ctx(0), 0, &Hints::NONE, &unit);
+                    note_own(&page, &unit);
                     // So many that emptying the list takes a while.
-                    OWN.lock()
-                        .extend((0..4096_u128).map(|other| other.to_le_bytes()));
-                    ARE_ALL.store(true, Ordering::Relaxed);
+                    OWN.lock()[0].extend((0..4096_u128).map(|other| other.to_le_bytes()));
+                    IS_ALL_OWN.store(true, Ordering::Relaxed);
                     round.wait();
-                    forget();
+                    forget_own();
                     round.wait();
                 }
             });

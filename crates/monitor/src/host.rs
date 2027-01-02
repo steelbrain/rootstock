@@ -1184,7 +1184,7 @@ impl Monitor {
             }
         }
 
-        if !store::has_room_to_spare() {
+        if !crate::checks::has_room() {
             again::went_without();
             return;
         }

@@ -202,7 +202,7 @@ pub(crate) fn leaves(bytes: u64) -> bool {
 }
 
 /// The bytes of the heap that are to stay free for units being made.
-#[cfg(feature = "selftest")]
+#[cfg(any(feature = "selftest", feature = "checks"))]
 pub(crate) fn work() -> u64 {
     WORK.load(Relaxed)
 }
