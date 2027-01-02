@@ -6710,6 +6710,28 @@ fn a_mark_is_as_old_as_the_walk_that_it_came_by() {
     assert!([0, 1].iter().all(|&cpu| since(cpu) <= second));
 }
 
+/// The record of a page may have a MiB, and its units go at different times.
+#[cfg(feature = "checks")]
+#[test]
+fn a_unit_that_is_kept_to_compare_with_does_not_keep_the_record_that_it_was_read_with() {
+    let (b, _) = marking();
+    let units = images(&[piece(0, 0), piece(1, 0)]);
+    let record: Vec<u8> = units.iter().flat_map(Image::bytes).copied().collect();
+    let record = Arc::new(record);
+    let units: Vec<Image> = Image::all_of(&record, 0).collect();
+    assert_eq!(units.len(), 2);
+    let (page, since) = (key(1, A), b.cache.now());
+    for unit in &units {
+        b.cache.place(page, since, None, unit, &b.at).unwrap();
+    }
+    drop(units);
+    assert_eq!(Arc::strong_count(&record), 1);
+    for word in 0..2 {
+        let host = b.find(&page, word).unwrap().host;
+        assert_eq!(b.cache.look_over(host, &b.at, |_| &WORDS).unwrap().2, None);
+    }
+}
+
 #[cfg(feature = "checks")]
 #[test]
 fn each_flaw_of_a_unit_and_of_a_way_to_it_is_seen() {

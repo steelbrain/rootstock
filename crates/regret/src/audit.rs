@@ -256,6 +256,7 @@ const OTHERS: &[(&str, &[&str])] = &[
             "cache/lib.rs TURNS",
             "cache/runs.rs ROUNDS",
             "cache/runs.rs TRIES",
+            "cache/store.rs BLOCK",
             "cache/store.rs MOST_RECORDS",
             "cache/store/kept.rs OLD",
             "cache/store/kept.rs PIECE",

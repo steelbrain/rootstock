@@ -2,6 +2,7 @@
 //! write. If there is none, it is an empty one that stays so.
 use alloc::boxed::Box;
 use alloc::vec::Vec;
+use core::mem::take;
 use core::ptr::null_mut;
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering::*};
 
@@ -33,8 +34,8 @@ static LIST: Lock<List> = Lock::new(List {
     writes: Vec::new(),
     took: true,
 });
-/// There are items for one more list.
-static HAS_NEXT: AtomicBool = AtomicBool::new(false);
+/// There are items for one more list, or bytes that go once the last one is done.
+static HAS_MORE: AtomicBool = AtomicBool::new(false);
 
 struct List {
     items: Vec<Item>,
@@ -60,7 +61,7 @@ impl List {
         let count = self.next.len().min(ITEMS as usize);
         self.items
             .extend(self.next.drain(self.next.len() - count..).rev());
-        HAS_NEXT.store(!self.next.is_empty(), Relaxed);
+        HAS_MORE.store(!(self.next.is_empty() && self.writes.is_empty()), Relaxed);
         let shared = log::shared();
         let at = heap::physical(self.items.as_ptr().cast());
         shared.save_at.store(at, Relaxed);
@@ -344,6 +345,7 @@ pub(crate) fn finish(kept: &Kept<'_>) {
 /// there but the first.
 #[cfg(feature = "selftest")]
 pub(crate) fn writes(words: u64, cut: bool) {
+    let left = heap::left();
     let mut bytes = Vec::with_capacity(words as usize * 8);
     (0..words).for_each(|word| bytes.extend(word.to_le_bytes()));
     let parts = heap::parts(bytes.as_ptr(), bytes.len() as u64).count();
@@ -354,6 +356,11 @@ pub(crate) fn writes(words: u64, cut: bool) {
         core::hint::spin_loop();
     }
     assert!(FILE.took(), "some of it is not in the file");
+    let missing = left.saturating_sub(heap::left()) * PAGE;
+    assert!(
+        cut || missing < words * 4,
+        "{missing} bytes of it are still in memory"
+    );
 }
 
 /// What came of what was looked for in the file.
@@ -511,15 +518,24 @@ impl Host for Disk {
         if !is_through() {
             return false;
         }
-        if !HAS_NEXT.load(Relaxed) {
+        if !HAS_MORE.load(Relaxed) {
             return true;
         }
         let mut list = LIST.lock();
         // Another vCPU may have been here meanwhile.
-        if is_through() && !list.next.is_empty() {
-            list.give();
+        if !is_through() {
+            return false;
         }
-        false
+        if !list.next.is_empty() {
+            list.give();
+            return false;
+        }
+        // Here and not with the next list: what that one writes is made before, and both would be there at once.
+        let written = take(&mut list.writes);
+        HAS_MORE.store(false, Relaxed);
+        drop(list);
+        drop(written);
+        true
     }
 
     fn took(&self) -> bool {
@@ -529,7 +545,6 @@ impl Host for Disk {
     fn hand(&self, acts: Vec<Act>) {
         let mut list = LIST.lock();
         list.items.clear();
-        list.writes.clear();
         list.took = true;
         let item = |what: Do, at, to, len| Item {
             what: what as u32,
@@ -568,6 +583,10 @@ impl Host for Disk {
         heap::left() * PAGE > WORK.load(Relaxed)
     }
 
+    fn spare(&self, len: usize) -> Option<Vec<u8>> {
+        place(len, WORK.load(Relaxed))
+    }
+
     /// Half of what units are made in stays free, whatever all vCPUs read at once. Four of them once had 19 pieces of half a MiB each, with
     /// 45 MiB for all that the monitor keeps, and 1.6 MiB were left.
     fn memory(&self, len: usize) -> Option<Vec<u8>> {
@@ -577,17 +596,21 @@ impl Host for Disk {
 
 /// So many zeros, if at least `spare` bytes of the heap are still free with them.
 pub(crate) fn zeros(len: usize, spare: u64) -> Option<Vec<u8>> {
+    let mut bytes = place(len, spare)?;
+    bytes.resize(len, 0);
+    Some(bytes)
+}
+
+/// None yet, and place for so many, likewise.
+fn place(len: usize, spare: u64) -> Option<Vec<u8>> {
     /// One at a time, or all would see the same room.
     static ONE: Lock<()> = Lock::new(());
     let mut bytes = Vec::new();
-    {
-        let _one = ONE.lock();
-        if heap::left() * PAGE < spare + image::rounded(len) as u64 {
-            return None;
-        }
-        bytes.try_reserve_exact(len).ok()?;
+    let _one = ONE.lock();
+    if heap::left() * PAGE < spare + image::rounded(len) as u64 {
+        return None;
     }
-    bytes.resize(len, 0);
+    bytes.try_reserve_exact(len).ok()?;
     Some(bytes)
 }
 

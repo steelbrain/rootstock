@@ -35,6 +35,8 @@
 //! It need not lie in one block: see [`joined`](crate::joined).
 //!
 //! What vCPUs read of the translation file takes no more than half of `work`: one that finds less left makes its unit without the file.
+//! What goes there as a machine ends goes a MiB at a time only if all of `work` is free besides that, and otherwise in pieces of 64 KiB: the other
+//! vCPUs still make units then.
 //!
 //! They rest on the first start of macOS 26 with 2 GiB. Its notes filled 1 GB, 1.5 KB for each of 680,000 units, and 130,000
 //! had to go for others while 40 % of the heap were free. Of the units it wanted, 420,000 were at hand and 390,000 had to be

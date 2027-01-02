@@ -264,6 +264,8 @@ const MOST_ROWS: usize = 1 << 16;
 /// So many records a batch gets at most with its last page but one, so that its index is less than 64 KiB, or little more: that is
 /// made in one piece.
 const MOST_RECORDS: usize = 1_500;
+/// What a batch takes in memory at most, but for a page that has more alone. The monitor's heap has only powers of two.
+const BLOCK: usize = 1 << 20;
 /// A record is shorter than this.
 const LONGEST: usize = 1 << 24;
 
@@ -338,21 +340,27 @@ impl Batch {
     }
 
     /// Takes records out until there are as many bytes as that, or as many pages as a batch has, or all but those that
-    /// got a unit after `age`. The pages that got nothing for longest come first, as more of the others is on its way.
+    /// got a unit after `age`. With the next page it may have twice as many bytes, but no more than a [`BLOCK`]: a larger page goes alone. The
+    /// pages that got nothing for longest come first, as more of the others is on its way.
     fn split(&mut self, bytes: usize, age: u64) -> Batch {
         let mut part = Batch::default();
+        let most = BLOCK.min(2 * bytes);
         while part.size() < bytes
             && part.records < MOST_RECORDS
             && self.has_from(age)
-            && let Some((_, page)) = self.pages.pop_front()
-            && let Some(its) = self.pages_with.remove(&page)
+            && let Some(&(_, page)) = self.pages.front()
+            && let Some(its) = self.pages_with.get(&page)
         {
             let (records, len) = (its.records(), its.len());
+            if !part.is_empty() && size(part.records + records, part.len + len) > most {
+                break;
+            }
+            self.pages.pop_front();
+            part.pages_with.extend(self.pages_with.remove_entry(&page));
             self.records -= records;
             part.records += records;
             self.len -= len;
             part.len += len;
-            part.pages_with.insert(page, its);
         }
         part
     }
@@ -387,7 +395,7 @@ impl Batch {
     /// The bytes it takes in memory, or about as many as it takes in the file at most: there, the units of a page are one.
     #[must_use]
     pub fn size(&self) -> usize {
-        (HEADER + self.records * INDEX_ROW + self.len).next_multiple_of(ALIGN)
+        size(self.records, self.len)
     }
 
     /// How many units it has, and pages of which something is known.
@@ -396,9 +404,13 @@ impl Batch {
         self.pages_with.values().map(of).sum::<usize>() as u64
     }
 
-    /// What the start with this number writes. None: there is no memory for it.
-    fn written(&self, identity: &[u8; IDENTITY], start: u32) -> Option<Written> {
-        let mut bytes = Vec::new();
+    /// What the start with this number writes, in `bytes`, which are none yet. None: there is no memory for it.
+    fn written(
+        &self,
+        mut bytes: Vec<u8>,
+        identity: &[u8; IDENTITY],
+        start: u32,
+    ) -> Option<Written> {
         bytes.try_reserve_exact(self.size()).ok()?;
         let first = HEADER + self.records * INDEX_ROW;
         bytes.resize(first, 0);
@@ -464,6 +476,11 @@ impl Batch {
     fn profile(&self, page: &(PageDigest, Ctx)) -> Option<&Profile> {
         self.pages_with.get(page)?.profile.as_ref()
     }
+}
+
+/// The bytes that so many records take, and what they say.
+fn size(records: usize, len: usize) -> usize {
+    (HEADER + records * INDEX_ROW + len).next_multiple_of(ALIGN)
 }
 
 /// A batch as it goes to the file, and what a start finds of it there.
@@ -1288,7 +1305,7 @@ mod tests {
             for (page, ctx, unit) in units {
                 assert!(batch.add(*page, *ctx, &image(unit)));
             }
-            let written = batch.written(&wanted(identity)[0], 1).unwrap();
+            let written = batch.written(Vec::new(), &wanted(identity)[0], 1).unwrap();
             assert!(
                 written.bytes.len() <= batch.size() && written.bytes.len().is_multiple_of(ALIGN)
             );

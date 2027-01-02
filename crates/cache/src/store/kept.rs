@@ -15,11 +15,12 @@ use core::sync::atomic::{AtomicBool, AtomicU64, Ordering, fence};
 use regret::{Again, Bound};
 use unit::{Ctx, Words};
 
+use super::fetch::place;
 use super::last::{self, Begins, Told, Wanted};
 use super::ring::{Blocks, Placed, Ring};
 use super::table::{self, Filter, Has, Merge, Rows, Shape, Step, Write};
 use super::{
-    ALIGN, Batch, File, Found, Given, IDENTITY, Identity, Index, Kind, LISTS, Late, Listing,
+    ALIGN, BLOCK, Batch, File, Found, Given, IDENTITY, Identity, Index, Kind, LISTS, Late, Listing,
     MOST_RECORDS, Miss, Opened, PROFILES, PageDigest, Profile, Record, Store, Written, bit,
     translator, wanted,
 };
@@ -45,6 +46,11 @@ pub trait Sink: File {
     fn room(&self) -> bool {
         true
     }
+
+    /// Place for so many bytes that go to the file, if there is that much to spare.
+    fn spare(&self, len: usize) -> Option<Vec<u8>> {
+        place(len)
+    }
 }
 
 /// Something to do with the file.
@@ -60,9 +66,8 @@ pub enum Act {
     ReadAhead(Range<usize>),
 }
 
-/// The bytes of a batch. With what one more record adds it stays below a power of two, as the monitor's heap has only such
-/// blocks.
-const BATCH: usize = 7 << 17;
+/// The bytes of a batch as a machine ends.
+const BATCH: usize = BLOCK / 8 * 7;
 /// The bytes that go at once: they take a vCPU a fraction of a millisecond, which is how long an interrupt, or the program that needs
 /// another unit, may have to wait for it. Fewer would waste more of the file, as a batch ends at a multiple of [`ALIGN`].
 const PIECE: usize = 1 << 16;
@@ -2196,6 +2201,15 @@ impl<'a> Kept<'a> {
         }
         // As the machine ends nobody else needs what is always left free, and so little at a time takes a small part of that.
         let most = if has_room { most } else { most.min(PIECE) };
+        // The others still make units as the machine ends, and can't be refused memory for that. So large a block takes nothing of what is left
+        // free for them, or what there is goes in pieces.
+        let is_large = new.batch_of(which).size().min(most) > PIECE;
+        let block = is_large.then(|| self.file.spare(BLOCK)).flatten();
+        let most = if block.is_some() {
+            most
+        } else {
+            most.min(PIECE)
+        };
         new.busy = true;
         if who == Who::Works {
             self.rested.store(false, Ordering::Relaxed);
@@ -2222,9 +2236,19 @@ impl<'a> Kept<'a> {
         let identity = &self.identities[which];
         // To make one unit of a page's and the sums take long, so others have the lock meanwhile. It takes memory that can't
         // be refused, too.
-        let written = batch.written(identity, self.start);
-        // Mostly it lacks a large block, and a piece needs none.
-        let is_last = most <= PIECE && self.hurries();
+        // A page goes whole, and may have more than that. Then it is asked for as what is read of one.
+        let size = batch.size();
+        let bytes = match block {
+            Some(block) if size <= BLOCK => Some(block),
+            None if size <= 2 * PIECE => Some(Vec::new()),
+            _ => self.file.memory(size),
+        };
+        let written = bytes.and_then(|mut bytes| {
+            bytes.clear();
+            batch.written(bytes, identity, self.start)
+        });
+        // As the machine ends, one page with more than there is memory for would keep all others from the file.
+        let is_last = self.hurries();
         let is_too_large = written.is_none() && !is_last;
         let why = if is_last { Miss::Gone } else { Miss::Late };
         let handed = written.ok_or(why).and_then(|written| {
@@ -2261,7 +2285,7 @@ impl<'a> Kept<'a> {
         }
         let end = new.ring.end();
         new.settle_outdated(end);
-        !is_too_large || most > PIECE && self.hand_over(which, least, age, PIECE, who)
+        !is_too_large
     }
 
     /// Has a batch of units, or of what this run has [noted](last), written to its place. Returns its records as the table knows them.
@@ -2512,6 +2536,8 @@ mod tests {
         added: Mutex<Vec<Vec<u8>>>,
         busy: AtomicBool,
         no_room: AtomicBool,
+        /// There is, but not for a large block.
+        no_large: AtomicBool,
         /// There are so many bytes for what is read at once, and never more for one piece than this.
         memory: AtomicUsize,
         longest: AtomicUsize,
@@ -2626,6 +2652,12 @@ mod tests {
         fn room(&self) -> bool {
             !self.no_room.load(Ordering::Relaxed)
         }
+        fn spare(&self, len: usize) -> Option<Vec<u8>> {
+            if self.no_large.load(Ordering::Relaxed) {
+                return None;
+            }
+            place(len)
+        }
     }
 
     impl Disk {
@@ -2635,6 +2667,7 @@ mod tests {
                 added: Mutex::default(),
                 busy: AtomicBool::new(false),
                 no_room: AtomicBool::new(false),
+                no_large: AtomicBool::new(false),
                 memory: AtomicUsize::new(usize::MAX),
                 longest: AtomicUsize::new(usize::MAX),
                 fails: AtomicBool::new(false),
@@ -3592,6 +3625,56 @@ mod tests {
         }
         // What was at hand still is there as well.
         assert!(units_of(&disk.restarted()) > WAITING / (BATCH / 2));
+    }
+
+    #[test]
+    fn a_batch_takes_one_block_or_goes_in_pieces_if_there_is_none_to_spare() {
+        // With four of these it is below what a batch has, and with five above a block.
+        let mut large = full(0);
+        large.code.resize(220 << 10, 0x90);
+        let mut small = full(0);
+        small.code.resize(PIECE / 4, 0x90);
+        let largest = |unit: &Unit, no_large| {
+            let disk = Disk::default();
+            let kept = Kept::open(&disk, IDENTITY, ROOM);
+            disk.no_large.store(no_large, Ordering::Relaxed);
+            disk.busy.store(true, Ordering::Relaxed);
+            (0..12).for_each(|page| kept.put(PageDigest(page), Ctx(0), 3, unit, &WORDS));
+            disk.busy.store(false, Ordering::Relaxed);
+            while !kept.save() {}
+            let added = disk.added.lock().unwrap().iter().map(Vec::len).max();
+            assert_eq!(units_of(&disk.restarted()), 12);
+            added.unwrap()
+        };
+        assert!((BLOCK / 2..=BLOCK).contains(&largest(&large, false)));
+        assert!(largest(&small, false) > 2 * PIECE);
+        assert!(largest(&small, true) < 2 * PIECE);
+        // A page goes whole.
+        assert!(largest(&large, true) < BLOCK / 2);
+    }
+
+    #[test]
+    fn a_page_with_more_than_there_is_memory_for_does_not_keep_the_others_from_the_file() {
+        // By itself, and where there is a large block, which is not enough for it.
+        for (len, no_large) in [(4 * PIECE, true), (BLOCK, false)] {
+            let disk = Disk::default();
+            let kept = Kept::open(&disk, IDENTITY, ROOM);
+            for (page, len) in [(0, PIECE / 4), (1, len), (2, PIECE / 4)] {
+                let mut unit = full(0);
+                unit.code.resize(len, 0x90);
+                kept.put(PageDigest(page), Ctx(0), 3, &unit, &WORDS);
+            }
+            disk.no_large.store(no_large, Ordering::Relaxed);
+            disk.memory.store(len, Ordering::Relaxed);
+            for _ in 0..3 {
+                assert!(!kept.save());
+            }
+            assert_eq!(kept.tally().dropped, 0);
+            kept.wait_no_more();
+            while !kept.save() {}
+            assert_eq!(kept.tally().dropped, 1);
+            assert_eq!(units_of(&disk.restarted()), 2);
+        }
     }
 
     #[test]

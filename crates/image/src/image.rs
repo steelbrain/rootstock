@@ -160,6 +160,20 @@ impl Image {
         &self.bytes
     }
 
+    /// The same, and nothing else of the record that it was read with: that takes up to a MiB, and a unit may be there long after all others of it.
+    #[cfg(feature = "checks")]
+    #[must_use]
+    pub fn alone(&self) -> Image {
+        if self.bytes().len() == self.bytes.len() {
+            return self.clone();
+        }
+        Image {
+            bytes: Arc::new(self.bytes().to_vec()),
+            at: 0,
+            is_read: self.is_read,
+        }
+    }
+
     /// The bytes that a placed unit takes for it, where it is kept to compare with.
     pub fn kept_to_compare(&self) -> usize {
         if cfg!(feature = "checks") {

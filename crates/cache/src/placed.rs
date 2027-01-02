@@ -147,7 +147,7 @@ impl Placed {
             code: len,
             notes: Bytes::new(notes),
             #[cfg(feature = "checks")]
-            image: image.clone(),
+            image: image.alone(),
             // Until somebody says so, nothing is known of it.
             #[cfg(feature = "checks")]
             since: AtomicU64::new(u64::MAX),

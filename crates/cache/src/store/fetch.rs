@@ -54,9 +54,15 @@ impl Part {
 }
 
 pub(super) fn zeros(len: usize) -> Option<Vec<u8>> {
+    let mut bytes = place(len)?;
+    bytes.resize(len, 0);
+    Some(bytes)
+}
+
+/// None yet, and place for so many.
+pub(super) fn place(len: usize) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     bytes.try_reserve_exact(len).ok()?;
-    bytes.resize(len, 0);
     Some(bytes)
 }
 
@@ -80,8 +86,11 @@ pub trait Host: Sync {
     fn took(&self) -> bool;
     fn hand(&self, acts: Vec<Act>);
 
-    /// As [`Sink`] has it.
+    /// As [`Sink`] has them.
     fn room(&self) -> bool;
+    fn spare(&self, len: usize) -> Option<Vec<u8>> {
+        place(len)
+    }
 
     /// As [`File`] has it.
     fn memory(&self, len: usize) -> Option<Vec<u8>> {
@@ -361,6 +370,10 @@ impl<H: Host> Sink for Fetched<H> {
 
     fn room(&self) -> bool {
         self.host.room()
+    }
+
+    fn spare(&self, len: usize) -> Option<Vec<u8>> {
+        self.host.spare(len)
     }
 }
 
