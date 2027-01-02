@@ -45,7 +45,7 @@ The first start after the update translates everything anew. Tried with macOS 27
 
 ## 0.1.0-beta.9 - 2027-01-02
 
-**On arm64 hosts, don't use this version**: a guest with more than one virtual CPU ends at its start. 0.1.0-beta.8 doesn't have this fault. x86-64 is not affected.
+**On arm64 hosts, don't use this version**: a guest with more than one virtual CPU ends at its start. Use 0.1.0-beta.10 instead. x86-64 is not affected.
 
 Monitor ABI 8, as in 0.1.0-beta.8. A machine that was suspended under beta.3 or a later one can go on with this one, as the forms in which it was saved are still read. But
 reims-vgpu's `reims-ctl` resumes it with the monitor that saved it. There what is new below begins once macOS has been shut down and started again. The first start after the
