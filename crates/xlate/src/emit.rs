@@ -502,7 +502,7 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    /// From the end of `last` to the next word, wherever its code is. False if that is not what comes now.
+    /// From the end of `last` to the next word. False if that is not what comes now.
     fn fall_through(&mut self, last: &Step) -> bool {
         let next = last.word + 1;
         let follows = self.steps.get(self.at).filter(|step| step.word == next);

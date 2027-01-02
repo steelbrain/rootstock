@@ -303,7 +303,6 @@ fn arithmetic(l: &mut Listing) {
         for width in WIDTHS {
             let here = name(width, register);
             for (op, text) in [
-                (Shift::Rol, "rol"),
                 (Shift::Ror, "ror"),
                 (Shift::Shl, "shl"),
                 (Shift::Shr, "shr"),
@@ -349,7 +348,6 @@ fn atomics_and_control(l: &mut Listing) {
         let quad = operand(Width::B64, m.into());
         l.add(format!("push {quad}"), |a| a.push(m));
         l.add(format!("jmp {quad}"), |a| a.jump_to(m));
-        l.add(format!("call {quad}"), |a| a.call_to(m));
         let double = operand(Width::B32, m.into());
         l.add(format!("ldmxcsr {double}"), |a| a.load_mxcsr(m));
         l.add(format!("stmxcsr {double}"), |a| a.store_mxcsr(m));
@@ -359,7 +357,6 @@ fn atomics_and_control(l: &mut Listing) {
         l.add(format!("push {here}"), |a| a.push(register));
         l.add(format!("pop {here}"), |a| a.pop(register));
         l.add(format!("jmp {here}"), |a| a.jump_to(register));
-        l.add(format!("call {here}"), |a| a.call_to(register));
     }
     l.add("cdq", |a| a.sign_to_rdx(Width::B32));
     l.add("cqo", |a| a.sign_to_rdx(Width::B64));
@@ -372,7 +369,6 @@ fn atomics_and_control(l: &mut Listing) {
         format!("lock not {}", operand(Width::B32, scratch.into())),
         Asm::barrier,
     );
-    l.add("pause", Asm::pause);
     l.add("rdtsc", Asm::rdtsc);
     l.add("lfence", Asm::wait_for_all);
     l.add("stac", |a| a.user_access(true));

@@ -17,10 +17,6 @@
 #![forbid(unsafe_code)]
 extern crate alloc;
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "for the instructions that come next")
-)]
 mod asm;
 mod atomics;
 mod branch;
@@ -35,10 +31,6 @@ mod region;
 mod switch;
 mod system;
 mod vector;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "for the vector instructions, which come next")
-)]
 mod vop;
 
 use alloc::vec::Vec;

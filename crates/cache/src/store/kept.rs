@@ -70,7 +70,7 @@ const PIECE: usize = 1 << 16;
 /// twenty units, each a piece of memory, so that takes microseconds, and a tenth of a millisecond.
 const FREED: usize = 4;
 const FREED_AT_REST: usize = 64;
-/// The two kinds of batches: of units, and of what is known of pages.
+/// The two kinds of batches: of units, and of what runs have [noted](last).
 const UNITS: usize = 0;
 const KNOWN: usize = 1;
 /// So many blocks of the file are to be free at any time, 64 MiB, if it has many times as much: vCPUs that rest make this room, so that
@@ -298,7 +298,7 @@ pub struct Why {
 }
 
 struct New {
-    /// What is on its way to the file: units, and what is known of pages.
+    /// What is on its way to the file: units, and what this run has [noted](last).
     batch: Batch,
     known: Batch,
     /// Where the file has what is not in its table yet, for each page in the order it came, and how many rows that is. The pages are
@@ -1015,8 +1015,7 @@ impl New {
         }
     }
 
-    /// Has these units of a page go to the file once more, but for those that are on their way there. `start`: the number of the start
-    /// that used them last, if that is an earlier one.
+    /// Has these units of a page go to the file once more, but for those that are on their way there.
     fn add_again(&mut self, page: &Page, places: &[Place]) {
         let mut all: Vec<&Place> = Vec::new();
         if all.try_reserve_exact(places.len()).is_err() {
@@ -2265,7 +2264,7 @@ impl<'a> Kept<'a> {
         !is_too_large || most > PIECE && self.hand_over(which, least, age, PIECE, who)
     }
 
-    /// Has a batch of units, or of what is known of pages, written to its place. Returns its records as the table knows them.
+    /// Has a batch of units, or of what this run has [noted](last), written to its place. Returns its records as the table knows them.
     fn hand(&self, which: usize, placed: &Placed, written: Written) -> Vec<Record> {
         // Below 2^32: see `Ring`.
         let written = written.at(placed.place as u32);

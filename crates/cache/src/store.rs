@@ -870,7 +870,7 @@ impl Store {
         at
     }
 
-    /// The pages that a page's units are found by, and what is known of it.
+    /// The pages that a page's units are found by, and what a run has noted.
     fn salted(&self, (page, ctx): (PageDigest, Ctx)) -> [(PageDigest, Ctx); 2] {
         self.places.map(|place| (salted(page, place), ctx))
     }

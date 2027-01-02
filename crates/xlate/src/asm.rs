@@ -222,7 +222,6 @@ impl Ahead {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub(crate) enum Shift {
-    Rol = 0,
     Ror = 1,
     Shl = 4,
     Shr = 5,
@@ -1229,7 +1228,7 @@ impl Asm {
             Shift::Sar => 2,
             _ => 3,
         };
-        debug_assert!(!matches!(op, Shift::Rol | Shift::Ror), "no such form");
+        debug_assert!(op != Shift::Ror, "no such form");
         self.vex_general(prefix, 2, 0xf7, width, to.0, by.0, from.into(), 0);
         self.wrote(to);
     }
@@ -1330,10 +1329,6 @@ impl Asm {
         self.sized(Width::B32, &[0xf7], Err(2), scratch.into(), true);
     }
 
-    pub(crate) fn pause(&mut self) {
-        self.bytes(&[0xf3, 0x90]);
-    }
-
     /// What comes next waits until all before it is done.
     pub(crate) fn wait_for_all(&mut self) {
         self.bytes(&[ESCAPE, 0xae, 0xe8]);
@@ -1378,10 +1373,6 @@ impl Asm {
 
     pub(crate) fn jump_to(&mut self, target: impl Into<Rm>) {
         self.legacy(Form::default(), &[0xff], 4, target.into());
-    }
-
-    pub(crate) fn call_to(&mut self, target: impl Into<Rm>) {
-        self.legacy(Form::default(), &[0xff], 2, target.into());
     }
 
     /// A jump over a few instructions, closed by [`Asm::land`].
