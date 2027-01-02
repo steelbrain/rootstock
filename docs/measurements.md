@@ -468,6 +468,19 @@ To give the lock up between the parts of a page that goes to make room ahead, or
 `full` waited for it was 1,751 and 1,840 ms before, and 1,613, 1,698 and 1,811 ms with the three; the longest wait 0.8 and 1.9 ms before, and 2.7, 1.7 and 2.8 ms; in `rush`
 2,164 and 1,290 ms before, and 1,781, 3,294 and 2,130 ms (2 January 2027, Zen 4). Whoever waits wants the memory that this frees, so it is the work that counts and not how it is cut.
 
+To link a page to all that it led to before, at once as it comes to its new address, made it slower, though 93 % of the targets were there. `opens-again` with five passes through its pages, which is as often as a browser comes to one, three rounds by turns, us a page
+before and with it (2 January 2027, Zen 4): 34.1, 47.8 and 64.5 to 61.4, 83.7 and 115.5 behind a rest, and 86.4, 101.2 and 156.4 to 142.9, 183.2 and 253.8 without one. 2.6 million links were made in place of 1.03 million, each under the lock that all want, and most of
+them led where nobody went. With 2 or 8 units to a hold of the lock, or all of them, it was the same. To keep the links in the page that falls asleep, shut, and to open them as both pages are awake again took 1.53 to 1.67 times as long in `begins`.
+
+A vCPU without work put the pages of ended programs to sleep, one by one, so that the next program would find them so. Behind a rest `opens-again` took x0.43 of the time. But no `TLBI` says that a program has ended: Linux names all addresses of a shell too, each time that
+it begins a command. Three ways to tell the two apart each cost too much, or gave too little (2 January 2027):
+
+- To look whether the guest's tables still lead to the pages. A shell's forked copies have tables of their own, and a run knows the last two: the shell's pages slept behind every second command.
+- To wait for 100 ms. Of the pages that lookups put to sleep as a browser was opened again, only 47 % and 34 % had been left for over 128 ms, and 19 % and 11 % for over a second. A page of 8 units that is woken for nothing takes 2.2 us.
+- To leave a page alone from the first time on that it was woken where it was. Few were, 46 to 91 of 228,900 in 4,000 `/bin/true`. But 1,000 nested subshells took 46.3 billion instructions of both rings in place of 44.4, and 4,000 commands at the same addresses 35.2 in place of 33.6.
+
+In `forks` with four shells, whoever puts a page to sleep for others is what the others wait for most. In a browser that is opened again on a machine with room it is whoever moves a page to its new address.
+
 ### A build of many short processes
 
 **A small build in a Linux guest runs at 71 % of the host's speed with one compiler at a time and at 55 % with four; beside an x86-64 guest that KVM runs, at 55 and 51 %.** `scripts/programs/src/build.sh` has the shell write 64
