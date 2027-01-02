@@ -16,7 +16,7 @@
 **Why.** At least 98 % of the lookups and links on a macOS desktop look for code that is there. What is missing is the word that this vCPU may run it, and that is asked for once for each link and each entry, while a TLBI and ARM's tables speak of pages. So it is asked for once for each page.
 
 **The property that everything here serves: no vCPU is ever given what its own walk didn't find.** Every page of code that a vCPU runs, it has found by a walk of its own tables, with the right to execute, since the last TLBI that was for it. No other vCPU's walk counts. What it has found by a global mapping it has found for all spaces, as ARM's TLB has it.
-That holds for the kernel's pages, the libraries' and a program's own, and ends the difference of plan.md, section 6, by which all vCPUs have one TLB for code.
+That holds for the kernel's pages, the libraries' and a program's own, and ends the difference of [plan.md, section 6](../differences.md), by which all vCPUs have one TLB for code.
 
 ## 12.1 What there is
 

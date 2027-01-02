@@ -136,7 +136,7 @@ pub struct CodePage { pub words: usize, pub frame: u64 }                        
   - **All others go by the value**: those that load at any other address, whatever they do with it, and those that store in between. Compilers make them of a loop that updates a word: for a CPU with LSE they make a load, the
     same work and a compare-and-exchange of the same source, and that goes by the value on every CPU. So do those with a load by way of the value that only decides whether to go on to the store: programs count an object's users so, and
     look at a flag of its class in between. That flag can be out of date then, and so the guard may choose wrongly whether this store is done: "take the last one if there is no next" may take it though there is a next by now.
-    [plan.md](../plan.md) has both among the differences from an ARM CPU. A way out of the unit counts as one that leads to no store-exclusive, though one may be behind it: that one is strict, and the one in the unit goes by the
+    [differences.md](../differences.md) has both among the differences from an ARM CPU. A way out of the unit counts as one that leads to no store-exclusive, though one may be behind it: that one is strict, and the one in the unit goes by the
     value. To count it otherwise would make a pair strict or not by where units happen to end.
 
   For strict pairs, and only for them:

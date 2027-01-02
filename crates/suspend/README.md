@@ -3,7 +3,7 @@
 The state of an ARM machine as bytes, for a machine that is suspended in one [`monitor`](../monitor) and goes on in another. Only
 what ARM's architecture knows is in them: registers, interrupts, timers, which vCPUs are on. What the monitor keeps besides, such as page
 tables and translated code, it makes again. Memory and devices are the VMM's to save. Why it is so:
-[docs/plan.md](../../docs/plan.md), section 2.5.
+[docs/suspend.md](../../docs/suspend.md), section 2.5.
 
 ```rust
 image.vcpu(number, Parked::At(vcpu, pc));                   // each vCPU, as it stops

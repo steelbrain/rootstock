@@ -89,7 +89,7 @@
   `park` is another. A vCPU that sleeps does so too, and one that is switched off, which says just that. Before the call it lets go of the page tables and the code cache, so a vCPU that waits for
   others in a `dsb` gets on and can stop as well. What the VMM writes there changes nothing.
   **Each park has a new number**, and the VMM lets a vCPU that has called with it go on only once `park` is 0 or another number. One that comes back while `park` is still the same calls once more, without any ARM code in between.
-- **Saving a machine and going on with it**, version 6. [plan.md](../plan.md), section 2.5, says what is saved and why. The state is one piece of bytes that the VMM keeps and doesn't look into. Their form is
+- **Saving a machine and going on with it**, version 6. [suspend.md](../suspend.md), section 2.5, says what is saved and why. The state is one piece of bytes that the VMM keeps and doesn't look into. Their form is
   the monitor's own, with a number, and the crate `suspend` has it. They are all that the VMM hasn't got itself.
   - **All vCPUs are parked when each has made the call with this park's number in its `Registers.parked`.** One that is late for the last park shows the last number: it doesn't count, and calls again. The VMM may make `park` 0
     while only some have called, when it doesn't want to wait any longer, and may park anew at once.

@@ -22,7 +22,7 @@ On x86-64 a virtual machine needs an Intel Core of the 5th generation or later, 
 tested on, and what else a PC needs.
 
 Ten real programs in a Linux virtual machine run at 58 % to 108 % of the speed of the same programs built for x86-64 and run on the host, 80 % in the
-middle. Compilers and browsers reach about half ([all numbers](docs/plan.md#how-fast-whole-programs-are-for-m7)).
+middle. Compilers and browsers reach about half ([all numbers](docs/speed.md#how-fast-whole-programs-are-for-m7)).
 
 ## Known limits
 

@@ -80,7 +80,7 @@ a million calls by signed pointers: 10418216247439280
 bits of a pointer that its signature changed: 0
 ```
 
-With signatures the last line would not be 0: here signing leaves a pointer as it is ([why](../../docs/plan.md#6-known-differences-from-an-arm-cpu)).
+With signatures the last line would not be 0: here signing leaves a pointer as it is ([why](../../docs/differences.md#6-known-differences-from-an-arm-cpu)).
 
 ## Where things are
 

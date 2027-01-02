@@ -16,8 +16,8 @@ Read these before you change code:
 - [docs/interfaces/](docs/interfaces/README.md): the contract between the crates, and the rules that keep
   the translation correct.
 - [docs/arm64-host.md](docs/arm64-host.md): how the same code runs on an arm64 host, if you work on that.
-- [docs/plan.md](docs/plan.md): what is proven and where, what is decided and why, what is open, and how Rootstock knowingly
-  differs from an ARM CPU.
+- [docs/plan.md](docs/plan.md): what is proven and where, what is decided and why, what is open.
+  [docs/differences.md](docs/differences.md): how Rootstock knowingly differs from an ARM CPU.
 - [docs/measurements/](docs/measurements/README.md): where the time goes, and what was tried and gained nothing. Look there before you
   try to make something faster.
 - The `README.md` of each crate that you change: how to test and measure it.

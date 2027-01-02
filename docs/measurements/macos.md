@@ -69,7 +69,7 @@ monitor. The monitor's log has a line for each register, word and call that noth
 | TCR_EL1 at each switch between a program with pages of 16 KiB and one with 4 KiB | Give the low half the other page size | Right, but slow: that vCPU drops all of its x86 tables each time. A virtual machine hardly has programs of 4 KiB |
 | APIAKey to APGAKey | Not touched: the calls above do it | Kept. No signature depends on them |
 | TLBI by range, by address and by ASID, IS, OS and of one vCPU; AT S1E0 and S1E1; DC CISW, CIVAC and ZVA; IC IALLUIS and IVAU | As Arm's manual says | Done |
-| DBGBVR, DBGBCR, DBGWVR, DBGWCR | As many as ID_AA64DFR0_EL1 says, for each thread that a debugger has set one in | Kept, without effect: [plan.md](../plan.md), section 6 |
+| DBGBVR, DBGBCR, DBGWVR, DBGWCR | As many as ID_AA64DFR0_EL1 says, for each thread that a debugger has set one in | Kept, without effect: [differences.md](../differences.md), section 6 |
 
 **What has to be changed in Apple's kernel: nothing.** The firmware asks whether the calls for the keys of signatures are answered, and then leaves the kernel as it is. Shown on 26 December 2026 by a start of macOS 26.6.2 with 2 vCPUs: after a login over ssh, all 10,145,792 words of the
 kernel's executable segments in memory were those of the kernel file on that disk, and each vCPU had made at least 65,536 such calls. Not covered: whether that file is as Apple shipped it, as a restore may have changed it; the kernel's data; and other versions of macOS.

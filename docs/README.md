@@ -12,7 +12,10 @@ For those who use Rootstock:
 For those who change it:
 
 - [AGENTS.md](../AGENTS.md): the rules
-- [plan.md](plan.md): what is built, proven, decided and open, and how Rootstock differs from an ARM CPU
+- [plan.md](plan.md): what is built, proven, decided and open
+- [speed.md](speed.md): how fast whole programs are, and what the monitor takes of the host's memory
+- [differences.md](differences.md): how Rootstock knowingly differs from an ARM CPU
+- [suspend.md](suspend.md): how a machine is suspended and goes on, and what is to happen when the host sleeps
 - [interfaces/](interfaces/README.md): how the parts meet, and the rules that keep the translation correct. A page for each part, which its README lists
 - [arm64-host.md](arm64-host.md): how it works on an arm64 host
 - [measurements/](measurements/README.md): what was measured and tried, also what gained nothing. A page for each subject, which its README lists
