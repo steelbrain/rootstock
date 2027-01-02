@@ -1,0 +1,77 @@
+{
+ "name": "Try",
+ "on": {
+  "push": {
+   "branches": [
+    "public/try/**"
+   ]
+  }
+ },
+ "permissions": {
+  "contents": "read"
+ },
+ "env": {
+  "CARGO_TERM_COLOR": "never"
+ },
+ "jobs": {
+  "try": {
+   "runs-on": "ubuntu-26.04",
+   "timeout-minutes": 60,
+   "steps": [
+    {
+     "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+     "with": {
+      "persist-credentials": false
+     }
+    },
+    {
+     "run": "rustup toolchain install"
+    },
+    {
+     "uses": "taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a",
+     "with": {
+      "tool": "cargo-nextest@0.9.151"
+     }
+    },
+    {
+     "uses": "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
+     "id": "linux",
+     "with": {
+      "path": "linux",
+      "key": "linux-${{ hashFiles('scripts/linux/*') }}"
+     }
+    },
+    {
+     "if": "steps.linux.outputs.cache-hit != 'true'",
+     "run": "sudo apt-get update -q\nsudo apt-get install -qy --no-install-recommends bc bison clang cpio flex lld llvm make xz-utils\nscripts/linux/build.sh linux"
+    },
+    {
+     "run": "sudo chmod 666 /dev/kvm; mkdir -p ~/rootstock; ln -s \"$PWD/linux\" ~/rootstock/linux; echo \"ROOTSTOCK_LINUX=$PWD/linux\" >> \"$GITHUB_ENV\""
+    },
+    {
+     "shell": "bash",
+     "env": {
+      "RUN": "env STEPS_AT=begin FILL_BETWEEN=4 'CS= 6b937d857a9bb44fce229a095953f7171533ac41 4cef9f488fe82aa60520a881a2fff1825c17e61c' 'PARTS=fill|48 programs: to come to it' N=400000 'PYOF=import sys,struct,re,subprocess,collections\n# steps_of.py mon/COMMIT FILE: the places that were stepped on (P, how often), and the steps in order (S)\nm,f=sys.argv[1:]; d=open(f,'\"'\"'rb'\"'\"').read(); pcs=[p for (p,) in struct.iter_unpack('\"'\"'<Q'\"'\"',d)]\nS={}; fn='\"'\"'?'\"'\"'\nfor l in open(m+'\"'\"'.dis'\"'\"',errors='\"'\"'replace'\"'\"'):\n    if x:=re.match(r'\"'\"'([0-9a-f]+) <(.*)>:$'\"'\"',l): fn=x[2]; continue\n    if x:=re.match(r'\"'\"' *([0-9a-f]+):\\t(.*)'\"'\"',l): S[int(x[1],16)]=(fn,x[2].strip())\nu=sorted(set(pcs)); best=(0,None); byp=collections.defaultdict(list)\nfor s in S: byp[s&4095].append(s)\n# where the image is: the cluster of addresses that all are instructions of it\nfor g,_ in collections.Counter(p>>24 for p in u).most_common(6):\n    its=[p for p in u if p>>24==g]\n    for p0 in its[:3]+its[len(its)//2:len(its)//2+3]:\n        c=collections.Counter()\n        for s in byp[p0&4095]:\n            b=p0-s; c[b]=sum((p-b) in S for p in its[::max(1,len(its)//60)])\n        if c:\n            b,n=c.most_common(1)[0]; tot=sum((p-b) in S for p in u)\n            if tot>best[0]: best=(tot,b)\ntot,b=best\nprint(f'\"'\"'# {len(pcs)} steps, {len(u)} places, {tot} of the monitor, base {b and hex(b)}'\"'\"')\noff=sorted({p-b for p in u if p-b in S}) if b is not None else []\nr=subprocess.run(['\"'\"'addr2line'\"'\"','\"'\"'-C'\"'\"','\"'\"'-f'\"'\"','\"'\"'-i'\"'\"','\"'\"'-a'\"'\"','\"'\"'-e'\"'\"',m+'\"'\"'.elf'\"'\"'],input='\"'\"'\\n'\"'\"'.join(hex(o) for o in off),capture_output=True,text=True).stdout.split('\"'\"'\\n'\"'\"')\ninfo={};cur=None\nfor l in r:\n    if re.match(r'\"'\"'0x[0-9a-f]+$'\"'\"',l): cur=int(l,16); info[cur]=[]\n    elif cur is not None and l: info[cur].append(l)\nn_of=collections.Counter(pcs)\nfor o in off:\n    i=info.get(o,[]); st=[]\n    for k in range(0,len(i)-1,2):\n        st.append(re.sub(r'\"'\"'<.*?> ?'\"'\"','\"'\"''\"'\"',i[k]).split('\"'\"'::'\"'\"')[-1]+'\"'\"' '\"'\"'+re.sub(r'\"'\"'.*/crates/'\"'\"','\"'\"''\"'\"',i[k+1]).split('\"'\"' '\"'\"')[0].split('\"'\"'/rustc/'\"'\"')[-1][-60:])\n    print('\"'\"'P'\"'\"',format(o,'\"'\"'x'\"'\"'),n_of[o+b],S[o][0][:110].replace('\"'\"'|'\"'\"','\"'\"'/'\"'\"'),'\"'\"'|'\"'\"',S[o][1].replace('\"'\"'\\t'\"'\"','\"'\"' '\"'\"').replace('\"'\"'|'\"'\"','\"'\"'/'\"'\"'),'\"'\"'|'\"'\"','\"'\"' < '\"'\"'.join(st))\nprint('\"'\"'S'\"'\"','\"'\"' '\"'\"'.join(format(p-b,'\"'\"'x'\"'\"') if b is not None and p-b in S else '\"'\"'.'\"'\"' for p in pcs))' bash -c '# /dev/kvm\n# in the job: CS commits, PARTS \"case|part\" by lines, N steps\n[ -z \"${PYOF-}\" ] || printf '\"'\"'%s'\"'\"' \"$PYOF\" > steps_of.py\nset -eu; export CARGO_TARGET_DIR=$PWD/target; mkdir -p out mon\nnice cargo build -q --release -p bare --target aarch64-unknown-none-softfloat; cp target/aarch64-unknown-none-softfloat/release/bare mon/run-programs\nnice cargo build -q --release -p run-vm --example case; cp target/release/examples/case mon/run-new\nfor c in $CS; do\n  [ -f mon-$c.tar ] || { git fetch -q --depth 1 origin $c && git archive -o mon-$c.tar $c; }\n  mkdir -p w; rm -rf w/*; tar xmf mon-$c.tar -C w; cd w\n  printf '\"'\"'%s\\n'\"'\"' '\"'\"'//! The flat file.'\"'\"' '\"'\"'fn main() -> Result<(), Box<dyn std::error::Error>> { let a: Vec<String> = std::env::args().collect(); Ok(std::fs::write(&a[2], run_vm::flat(&std::fs::read(&a[1])?)?)?) }'\"'\"' > crates/run-vm/examples/flat.rs\n  CARGO_PROFILE_DIST_DEBUG=line-tables-only nice cargo build -q --profile dist -p monitor --target x86_64-unknown-none\n  cp ../target/x86_64-unknown-none/dist/monitor ../mon/$c.elf; nice cargo run -q -p run-vm --example flat ../mon/$c.elf ../mon/$c.bin; cd ..\n  objdump -d --no-show-raw-insn -C mon/$c.elf > mon/$c.dis\ndone\necho \"on $(hostname)\"\ni=0; while IFS='\"'\"'|'\"'\"' read -r case part; do [ -n \"$case\" ] || continue; i=$((i+1))\n  for c in $CS; do STEPS=\"$part\" STEPS_N=${N:-60000} STEPS_TO=$PWD/mon/$i-$c.steps timeout 300 mon/run-new mon/run-programs mon/$c.bin -- $case > out/$i-$c.log 2>&1 || echo \"$case: ended with $?\"; ls -l mon/$i-$c.steps || tail -5 out/$i-$c.log\n    [ -f mon/$i-$c.steps ] && python3 -I steps_of.py mon/$c mon/$i-$c.steps > out/$i-$c.txt || true; done\ndone <<< \"$PARTS\"\nmkdir -p mon/out; cp out/* mon/out/; ls -l out'"
+     },
+     "run": "echo \"FAR BEGINS\"; r=0; timeout 30m bash -c \"$RUN\" 2>&1 || r=$?; echo; echo \"FAR ENDS $r on $(sed -n \"s/^model name.*: //p;T;q\" /proc/cpuinfo)\"; exit $r"
+    },
+    {
+     "shell": "python3 {0}",
+     "env": {
+      "GLOBS": "mon/out/*"
+     },
+     "run": "import glob, hashlib, os, re, sys, tarfile\nits = sorted({n for g in os.environ[\"GLOBS\"].split(\"\\n\") for n in glob.glob(g, recursive=True) if os.path.isfile(n) and os.path.realpath(n) == os.path.abspath(n)})\nif not its: sys.exit(\"FAR KEEPS NOTHING\")\nwith tarfile.open(\"far-kept.tar.gz\", \"w:gz\", compresslevel=1) as t:\n    for n in its:\n        if os.path.getsize(n) > 209715200: sys.exit(f\"FAR KEEPS NOTHING: {n} is over 200 MiB\")\n        t.add(n); print(\"FAR KEEPS\", hashlib.sha256(open(n, \"rb\").read()).hexdigest(), n)\n"
+    },
+    {
+     "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+     "with": {
+      "name": "kept",
+      "path": "far-kept.tar.gz",
+      "retention-days": 1,
+      "compression-level": 0
+     }
+    }
+   ]
+  }
+ }
+}

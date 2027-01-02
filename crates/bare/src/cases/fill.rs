@@ -337,7 +337,9 @@ impl Vcpu {
         over(PAGES, 1, Some(1), &mut self.seed);
         let since = now();
         self.go(program);
-        visits.coming.add(now() - since, 1);
+        let took = now() - since;
+        visits.coming.add(took, 1);
+        say!("coming {program}: {} ns", took * 1_000_000 / (read!("cntfrq_el0") / 1000));
         let from = 1 + self.seed % EACH;
         for samples in [&mut visits.first, &mut visits.again] {
             let seen = over(0, count, Some(from), &mut self.seed);

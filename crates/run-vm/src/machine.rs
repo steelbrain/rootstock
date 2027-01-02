@@ -1729,9 +1729,149 @@ fn run_one(common: &Common, number: u32, vcpu: &Fd) -> Result<(), Error> {
     result
 }
 
+/// A trial: each instruction of a part of a case, by its address.
+struct Steps {
+    part: Option<String>,
+    line: String,
+    is_in: bool,
+    left: usize,
+    all: Vec<u8>,
+    /// Where a fault and a call of ring 3 lead.
+    at: [u64; 2],
+    pages: BTreeMap<u64, *const u8>,
+    last: [u64; 5],
+}
+
+impl Steps {
+    /// Bytes of the machine's own memory at a linear address.
+    fn byte(&mut self, low: &Memory, vcpu: &Fd, va: u64) -> u8 {
+        let page = self.pages.entry(va >> 12).or_insert_with(|| {
+            let mut of = [va & !0xfff, 0, 0];
+            // SAFETY: KVM_TRANSLATE has 24 bytes.
+            unsafe { libc::ioctl(vcpu.raw(), 0xc018_ae85_u32 as libc::Ioctl, of.as_mut_ptr()) };
+            if of[2] & 0xff == 0 || of[1] + 0x1000 > low.len as u64 {
+                std::ptr::null()
+            } else {
+                low.host.as_ptr().wrapping_add(of[1] as usize)
+            }
+        });
+        if page.is_null() {
+            return 0;
+        }
+        // SAFETY: inside the mapping.
+        unsafe { page.add((va & 0xfff) as usize).read_volatile() }
+    }
+
+    fn word(&mut self, low: &Memory, vcpu: &Fd, va: u64) -> u64 {
+        u64::from_le_bytes(std::array::from_fn(|n| self.byte(low, vcpu, va + n as u64)))
+    }
+
+    fn vectors(&mut self, low: &Memory, vcpu: &Fd) {
+        let idt = vcpu.sregs().map_or(0, |sregs| sregs.idt.base);
+        let [a, b] = [0, 8].map(|n| self.word(low, vcpu, idt + 14 * 16 + n));
+        self.at[0] = a & 0xffff | a >> 48 << 16 | b << 32;
+        let mut msrs = [1_u64, 0xc000_0082, 0];
+        // SAFETY: KVM_GET_MSRS for one.
+        unsafe {
+            libc::ioctl(
+                vcpu.raw(),
+                0xc008_ae88_u32 as libc::Ioctl,
+                msrs.as_mut_ptr(),
+            )
+        };
+        self.at[1] = msrs[2];
+    }
+
+    fn new() -> Steps {
+        Steps {
+            part: std::env::var("STEPS").ok(),
+            line: String::new(),
+            is_in: false,
+            left: 0,
+            all: Vec::new(),
+            at: [0; 2],
+            pages: BTreeMap::new(),
+            last: [0; 5],
+        }
+    }
+
+    fn hears(&mut self, low: &Memory, vcpu: &Fd, byte: u8) {
+        if self.part.is_none() {
+            return;
+        }
+        if byte != b'\n' {
+            self.line.push(byte as char);
+            return;
+        }
+        let line = std::mem::take(&mut self.line);
+        if let Some(name) = line.trim().strip_prefix("begin ") {
+            self.is_in = self.part.as_deref() == Some(name);
+        }
+        let at = std::env::var("STEPS_AT").unwrap_or("turn ".to_owned());
+        if self.is_in && line.trim().starts_with(at.trim()) {
+            self.part = None;
+            let n = std::env::var("STEPS_N").ok();
+            self.left = n.and_then(|n| n.parse().ok()).unwrap_or(60_000);
+            self.vectors(low, vcpu);
+            self.set(vcpu, [3, 0]);
+        }
+    }
+
+    fn take(&mut self, low: &Memory, vcpu: &Fd, pc: u64) {
+        self.all.extend(pc.to_le_bytes());
+        self.left = self.left.saturating_sub(1);
+        if self.left == 0 {
+            self.set(vcpu, [0, 0]);
+            let to = std::env::var("STEPS_TO").unwrap_or("steps.bin".to_owned());
+            std::fs::write(&to, &self.all).unwrap_or_else(|e| eprintln!("{to}: {e}"));
+            return;
+        }
+        // What loads the flags ends the steps, so the next place is said beside.
+        let bytes: [u8; 3] = std::array::from_fn(|n| self.byte(low, vcpu, pc + n as u64));
+        let to = match bytes {
+            [0x48, 0xcf, _] => {
+                let rsp = vcpu.regs().map_or(0, |regs| regs.rsp);
+                self.pages.remove(&(rsp >> 12));
+                self.word(low, vcpu, rsp)
+            }
+            [0x48, 0x0f, 0x07] => vcpu.regs().map_or(0, |regs| regs.rcx),
+            [0x9d, ..] => pc + 1,
+            _ => 0,
+        };
+        self.set(vcpu, [3 | pc << 32, to]);
+    }
+
+    fn set(&mut self, vcpu: &Fd, [control, to]: [u64; 2]) {
+        let pc32 = control >> 32;
+        let mut debug = [0_u64; 9];
+        debug[0] = control & 3;
+        if control & 3 != 0 {
+            // Places to stop at, but for the one that is next.
+            for (n, at) in [self.at[0], self.at[1], to].into_iter().enumerate() {
+                if at != 0 && at & 0xffff_ffff != pc32 {
+                    debug[1 + n] = at;
+                    debug[8] |= 3 << (2 * n);
+                }
+            }
+            debug[0] |= 0x2_0000;
+        }
+        let now = [debug[0], debug[1], debug[2], debug[3], debug[8]];
+        if now == self.last {
+            return;
+        }
+        self.last = now;
+        // SAFETY: KVM_SET_GUEST_DEBUG reads so many bytes.
+        let done = unsafe { libc::ioctl(vcpu.raw(), 0x4048_ae9b, debug.as_mut_ptr()) };
+        if done < 0 {
+            eprintln!("KVM_SET_GUEST_DEBUG: {}", io::Error::last_os_error());
+        }
+    }
+}
+
 fn run_loop(common: &Common, number: u32, vcpu: &Fd, page: *mut u8) -> Result<(), Error> {
     let run = page.cast::<Run>();
     let mut heard = 0;
+    let mut steps = Steps::new();
     while !common.stop.load(SeqCst) {
         common.turns.answer(number, vcpu, &mut heard);
         common.stands.wait(|| common.stop.load(SeqCst));
@@ -1753,6 +1893,11 @@ fn run_loop(common: &Common, number: u32, vcpu: &Fd, page: *mut u8) -> Result<()
         // SAFETY: the kernel has written the page's head, and writes it no more until the next run.
         let state = unsafe { run.read_volatile() };
         match state.reason {
+            4 => {
+                // SAFETY: the address in this kind of exit.
+                let pc = unsafe { page.add(40).cast::<u64>().read_volatile() };
+                steps.take(&common.low, vcpu, pc);
+            }
             kvm::EXIT_IO => {
                 let io = state.io();
                 // SAFETY: KVM says where in its pages the value is.
@@ -1773,6 +1918,9 @@ fn run_loop(common: &Common, number: u32, vcpu: &Fd, page: *mut u8) -> Result<()
             kvm::EXIT_MMIO => {
                 let m = state.mmio();
                 let answer = device(common, vcpu, m.at, m.write.then_some(m.data))?;
+                if m.write && m.at == LOW_BASE + SERIAL {
+                    steps.hears(&common.low, vcpu, m.data as u8);
+                }
                 if !m.write {
                     // SAFETY: the value's place in this kind of exit.
                     let data = unsafe { page.add(40) };
