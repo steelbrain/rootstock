@@ -706,7 +706,8 @@ unsafe extern "sysv64" fn short_svc() {
     )
 }
 
-/// EL1's `ERET`.
+/// EL1's `ERET`. Here and on EL1's other short ways DF is 0 already, and CLD would take a Zen 4 six cycles to say so: nothing in ring 0 sets it, and it
+/// is cleared on each way from ring 3, by [`Way::init`]'s mask for `syscall` and by the vectors' own code. AC can be set, and the flags are the ARM kernel's.
 #[unsafe(naked)]
 unsafe extern "sysv64" fn short_eret() {
     naked_asm!(
@@ -721,7 +722,6 @@ unsafe extern "sysv64" fn short_eret() {
         "push r11",
         "pushfq",
         "clac",
-        "cld",
         "mov rdi, rsp",
         "call {eret}",
         "jmp {short}",
@@ -748,7 +748,6 @@ unsafe extern "sysv64" fn short_tables() {
         "push r11",
         "pushfq",
         "clac",
-        "cld",
         "call {tables}",
         "movzx eax, al",
         "test eax, eax",
@@ -790,7 +789,6 @@ unsafe extern "sysv64" fn short_quick() {
         "push r11",
         "pushfq",
         "clac",
-        "cld",
         "mov rdi, rax",
         "mov esi, ecx",
         "call {quick}",
@@ -1015,6 +1013,8 @@ fn tlbi(way: &Way, op: SysOp, value: u64) -> bool {
 
 unsafe extern "sysv64" fn eret(pushed: &mut Pushed) -> Short {
     let way = &percpu::me().way;
+    #[cfg(feature = "checks")]
+    assert!(!goes_backwards(), "DF is set in EL1's code");
     // An interrupt of the host's may have come between the stub and its `cli`. One that comes from here on waits until
     // the unit runs.
     // SAFETY: the stub is EL1's, and what comes next is a unit or the end of `enter`.

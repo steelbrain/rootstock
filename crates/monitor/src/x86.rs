@@ -423,13 +423,22 @@ pub(crate) fn interrupts_for_a_moment() {
     unsafe { asm!("sti", "nop", "nop", "cli") };
 }
 
-/// Whether interrupts are on.
-pub(crate) fn lets_interrupts_in() -> bool {
-    const IF: u64 = 1 << 9;
+fn flags() -> u64 {
     let flags: u64;
     // SAFETY: it reads the flags, by way of a word below the stack's end, where nobody has anything.
     unsafe { asm!("pushfq", "pop {}", out(reg) flags, options(preserves_flags)) };
-    flags & IF != 0
+    flags
+}
+
+/// Whether interrupts are on.
+pub(crate) fn lets_interrupts_in() -> bool {
+    flags() & 1 << 9 != 0
+}
+
+/// Whether DF is set, with which a copy goes down and not up.
+#[cfg(feature = "checks")]
+pub(crate) fn goes_backwards() -> bool {
+    flags() & 1 << 10 != 0
 }
 
 /// `rsp`.
