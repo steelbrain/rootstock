@@ -54,6 +54,7 @@ mod queue;
 mod range;
 mod relay;
 mod remainder;
+mod reopened;
 mod retain;
 mod send;
 mod slept;
@@ -137,6 +138,7 @@ pub(crate) fn run(number: usize, name: &str) {
         "range" => range::run(),
         "relay" => relay::run(),
         "remainder" => remainder::run(),
+        "reopened" | "reopened-full" => reopened::run(),
         "words" => words::run(),
         "retain" => retain::run(8),
         "retain-on-14" => retain::run(14),

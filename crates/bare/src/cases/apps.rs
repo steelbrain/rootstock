@@ -45,7 +45,7 @@ pub(crate) const fn code_at(app: usize) -> u64 {
 }
 
 /// Calls all functions from `x0` to `x1`. The sum comes back in `x0`.
-const CALLS: [u32; 8] = [
+pub(crate) const CALLS: [u32; 8] = [
     0xaa00_03e2, // mov x2, x0
     0xd280_0000, // mov x0, #0
     0xd2c0_0403, // mov x3, #0x2000000000, which is DATA
@@ -83,6 +83,16 @@ fn function(number: u32) -> [u32; LEN] {
     words
 }
 
+/// A page's functions, of all pages of all apps.
+pub(crate) fn page_of(page: u64) -> [u32; EACH * LEN] {
+    let first = page as usize * EACH;
+    let mut words = [0; EACH * LEN];
+    for (n, place) in words.as_chunks_mut::<LEN>().0.iter_mut().enumerate() {
+        place.copy_from_slice(&function((first + n) as u32));
+    }
+    words
+}
+
 pub(crate) fn run() -> ! {
     climb(Granule::K16, main)
 }
@@ -96,11 +106,7 @@ pub(crate) fn install<const N: usize>() -> [Program; N] {
         program.code(TEXT, calls);
         program.data(DATA, data);
         for page in 0..PAGES {
-            let first = (number as u64 * PAGES + page) as usize * EACH;
-            let mut words = [0; EACH * LEN];
-            for (n, place) in words.as_chunks_mut::<LEN>().0.iter_mut().enumerate() {
-                place.copy_from_slice(&function((first + n) as u32));
-            }
+            let words = page_of(number as u64 * PAGES + page);
             program.code(code_at(number) + page * PAGE, frame_of(0, &words));
         }
         program

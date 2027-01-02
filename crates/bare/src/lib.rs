@@ -262,6 +262,8 @@ pub const CASES: &[Case] = cases! {
     "large" 1
     "in-use" 1
     "sparse" 1
+    "reopened" 1 room 2048
+    "reopened-full" 1
 };
 
 /// The first line in which two answers differ.
