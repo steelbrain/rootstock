@@ -11,7 +11,7 @@ use super::LINES;
 use crate::host;
 use crate::log::log;
 pub(crate) use crate::parts::{Came, make, own};
-use crate::parts::{forget, note};
+use crate::parts::{forget, forget_own, note, note_own};
 use crate::store;
 
 /// How often a unit was not made again as there was no memory for it, on all vCPUs.
@@ -99,8 +99,12 @@ impl<T: Translate> Translate for Twice<'_, T> {
         out: &mut Unit,
     ) -> bool {
         // A page with a unit at each word has long lists.
-        if !store::has_room_to_spare() {
+        let has_lists = store::has_room_to_spare();
+        if !has_lists {
             forget();
+        }
+        if !super::has_room() {
+            forget_own();
             went_without();
             return self.0.translate(words, entry, ctx, hints, peek, out);
         }
@@ -108,7 +112,10 @@ impl<T: Translate> Translate for Twice<'_, T> {
         if !self.0.translate(words, entry, ctx, hints, &mut notes, out) {
             return false;
         }
-        note(words, ctx, entry, hints, out);
+        note_own(words, out);
+        if has_lists {
+            note(words, ctx, entry, hints);
+        }
         let mut again = Again(notes.all.into_iter());
         let mut unit = Unit::default();
         host::translator().translate(words, entry, ctx, hints, &mut again, &mut unit);

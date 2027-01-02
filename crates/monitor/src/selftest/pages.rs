@@ -719,6 +719,8 @@ fn switches(t: &Test, b: &mut Bench) {
             lows.map(LOW, data + n * size, size, form.page, USER | NOT_GLOBAL);
             // One that is the kernel's own: PAN is not about that.
             lows.map(LOW + size, data + n * size, size, form.page, NOT_GLOBAL);
+            // One where an access goes that has a small number for its address.
+            lows.map(0, data + 2 * size, size, form.page, USER | NOT_GLOBAL);
         }
     }
     // The high half as it is for all, and a page there that is for one ASID alone.
@@ -894,6 +896,39 @@ fn switches(t: &Test, b: &mut Bench) {
             assert_eq!(b.vcpu.cpu.pc, pc + 4 * (recall.len() as u64 - 1));
             // The second one is new to the host.
             assert_eq!(b.vcpu.private.recalled, LOW);
+        }
+        if in_ttbr1 {
+            continue;
+        }
+        // The first copy behind a switch, whose address was just computed: a register of the host's may have it, and the way that follows the
+        // page tables comes back to that instruction with something else there. Linux's first write to a new thread's memory went to address 1
+        // so. There is no HVC in between, at which the host would see to the tables, and with so few instructions X5 and X17 stay in the vCPU.
+        for base in [5, 17] {
+            for copy in [sttr(1, base, 0), ldtr(1, base, 0)] {
+                let first = [
+                    msr(SysReg::TTBR0_EL1, 12),
+                    ISB,
+                    add(base, 0, 8),
+                    copy,
+                    svc(WELL),
+                ];
+                for round in 0..16 {
+                    let stores = copy == sttr(1, base, 0);
+                    let [there, here] = if stores { [0, round] } else { [round, 0] };
+                    at(data + size + 8).store(there, SeqCst);
+                    b.host.translate(b.vcpu, &used);
+                    regs(b, &used);
+                    b.vcpu.private.pan = 1;
+                    let pc = t.program(b, 0, &first);
+                    way.take_short(round % 2 == 0);
+                    let registers = [&registers_of[..], &[(1, here)]].concat();
+                    assert_eq!(b.start(pc, &registers), Stopped::Left);
+                    way.take_short(false);
+                    assert_eq!(b.vcpu.cpu.pc, pc + 4 * (first.len() as u64 - 1));
+                    let came = [at(data + size + 8).load(SeqCst), b.vcpu.cpu.x[1]];
+                    assert_eq!(came, [round; 2], "{copy:#x}, {round}");
+                }
+            }
         }
     }
     b.host.translate(b.vcpu, &host::reset());

@@ -222,8 +222,9 @@ pub(crate) fn translator() -> Translator {
 /// Runs ARM code on this vCPU from the state in `vcpu`, until it stops.
 pub(crate) fn run(host: &mut Monitor, vcpu: &mut Vcpu, translator: &mut impl Translate) -> Stopped {
     let (number, machine) = (host.here.number, MACHINE.get());
-    percpu::me().way.take_short(!host.is_alone());
+    // A self-test on its own says itself which ways it takes.
     if !host.is_alone() {
+        percpu::me().way.take_short(true);
         hot::begin();
     }
     let mut runtime = Runtime::new(&machine.codes.cache, code::get(), &machine.plan, number);
@@ -1183,7 +1184,7 @@ impl Monitor {
             }
         }
 
-        if !store::has_room_to_spare() {
+        if !crate::checks::has_room() {
             again::went_without();
             return;
         }

@@ -44,7 +44,7 @@ use crate::said::{self, Place, Said};
 use crate::start::boot;
 use crate::vcpus::{self, El};
 use crate::x86::rdtsc;
-use crate::{code, guest, heap, layout};
+use crate::{code, guest, heap, layout, store};
 use again::Came;
 
 pub(crate) mod again;
@@ -475,11 +475,12 @@ impl Checks {
     }
 }
 
-/// Whether what was said may be remembered. Not [`crate::store::has_room_to_spare`]: a busy guest leaves less than that for minutes, in which no unit
-/// that stays wrongly would be found. What is remembered takes some 6 MiB at most.
-fn has_room() -> bool {
+/// Whether units may be made a second time, and what was said and made be remembered. Not [`store::has_room_to_spare`]: a busy guest leaves less than
+/// that for minutes, in which three of four units were made once alone and hardly any was compared. What is remembered takes some 10 MiB at most, and
+/// half of what units are made in stays free.
+pub(crate) fn has_room() -> bool {
     const LEFT: u64 = 3 << 20;
-    heap::left() * layout::PAGE > LEFT
+    heap::left() * layout::PAGE > LEFT.max(store::work() / 2)
 }
 
 /// An `ic` is worked off that began behind the moment `began`.
