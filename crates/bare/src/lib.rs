@@ -231,6 +231,8 @@ pub const CASES: &[Case] = cases! {
     "slide" 4
     "begins" 4
     "alive" 1 room 2048
+    "opens-again" 4 room 2048
+    "forks" 5
     "tiny" 1
     "begin" 4
     "jit" 4

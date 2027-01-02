@@ -30,6 +30,7 @@ mod events;
 mod exits;
 mod far;
 mod fill;
+mod forks;
 mod full;
 mod hash;
 mod imports;
@@ -45,6 +46,7 @@ mod late;
 mod lock;
 mod lookup;
 mod numbers;
+mod opens_again;
 mod own_page;
 mod page;
 mod pairs;
@@ -120,6 +122,8 @@ pub(crate) fn run(number: usize, name: &str) {
         "sparse" => sparse::run(),
         "begins" => begins::run(),
         "alive" => alive::run(),
+        "forks" => forks::run(),
+        "opens-again" => opens_again::run(),
         "stops" => stops::run(),
         "inside" => inside::run(),
         "invalid" => invalid::run(),
@@ -180,6 +184,8 @@ pub(crate) fn other(number: usize, name: &str) -> ! {
         "slide" => slide::other(number),
         "queue" | "queue-of-8" => queue::other(),
         "begins" => begins::other(number),
+        "forks" => forks::other(number),
+        "opens-again" => opens_again::other(number),
         "range" => range::other(),
         "relay" => relay::other(),
         "retain" | "retain-on-14" | "take" | "write" => retain::other(),
