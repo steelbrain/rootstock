@@ -15,7 +15,7 @@ use unit::Ctx;
 use super::arm::*;
 use super::{meet, rounds};
 use crate::vcpus::{self, El};
-use crate::{apic, counts, guest, host, log, percpu, start, traps, way, x86};
+use crate::{apic, counts, guest, host, log, minute, percpu, start, traps, way, x86};
 
 /// How a program says that all was well, and that it was not.
 pub(super) const WELL: u32 = 7;
@@ -149,6 +149,7 @@ fn tests(number: u32, b: &mut Bench) -> ! {
     if number != 0 {
         x86::halt();
     }
+    minute(b);
     log::log!("all well");
     // PSCI's SYSTEM_SUSPEND, which a timer's interrupt ends. The program goes on at another address with
     // SYSTEM_OFF in X0, by which it switches the machine off.
@@ -893,6 +894,21 @@ fn kept(b: &mut Bench) {
     b.el = el;
     assert_eq!(El::of(vcpu.private.ctx), El::El1);
     assert_eq!(vcpu.private.ready[0].returns, deeper);
+}
+
+/// The log's line of each minute comes from a vCPU as well that never rests, and is the only one.
+fn minute(b: &mut Bench) {
+    let at = own(b.number);
+    load(at, &[sub(0, 0, 1), cbnz(0, -1), svc(WELL)]);
+    // If nobody has looked yet, this only notes the time.
+    minute::look();
+    let began = minute::began();
+    minute::SHORT.store(true, Relaxed);
+    minute::look_soon();
+    apic::deadline(x86::rdtsc() + 100_000);
+    b.run(at, &[(0, 1_000_000)]);
+    minute::SHORT.store(false, Relaxed);
+    assert_ne!(minute::began(), began, "nobody has looked");
 }
 
 /// A loop over a call and a return, in one unit or several.

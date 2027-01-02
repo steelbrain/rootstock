@@ -13,7 +13,7 @@ use crate::budget::Budget;
 use crate::rest::Cpu;
 use crate::start::boot;
 use crate::x86::rdtsc;
-use crate::{apart, apic, better, host, idle, log, patience, percpu, system};
+use crate::{apart, apic, better, host, idle, log, minute, patience, percpu, system};
 
 /// While the host has no CPU to spare, or nothing is made yet, it looks so many times a second whether that is over.
 const LOOKS: u64 = 200;
@@ -80,13 +80,15 @@ pub(crate) fn run() -> ! {
     let mut budget = Budget::new(rdtsc(), boot().tsc_hz);
     loop {
         attend();
+        minute::look();
         let now = rdtsc();
         if !idle::has_work() {
             SLEEPS.store(true, Relaxed);
             // As in `call`.
             fence(SeqCst);
             if !idle::has_work() {
-                sleep_until(idle::next_work());
+                let times = [idle::next_work(), minute::next()].into_iter();
+                sleep_until(times.filter(|&time| time != 0).min().unwrap_or(0));
             }
             SLEEPS.store(false, Relaxed);
         } else if let Err(until) = budget.at(now) {

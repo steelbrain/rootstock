@@ -12,6 +12,7 @@ QEMU, must have the same one.
 
 - Every minute the log says for how much of it the busiest virtual processor had something to do, beside all of them together. One that is always busy among eight
   made 13 %, which looked like a machine with nothing to do.
+- That line also comes from a guest whose virtual processors are all busy without a pause. There was none until now if one had a single virtual processor that looped, say.
 
 ### Known
 

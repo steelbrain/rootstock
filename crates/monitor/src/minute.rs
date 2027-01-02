@@ -6,14 +6,18 @@
 //! a desktop as it begins has a sixth of them there and never gets to the half at which that goes. And how often a vCPU that didn't answer was
 //! [thrown out](crate::patience::is_held) of the guest: thousands in a minute are a host that fetches the machine's memory from a disk.
 //! And how often an instruction raised an [exception for a number](FLOATS), each of which costs some 0.7 us: 200,000 a minute were macOS's products of matrices.
+//! A vCPU looks whether it is time as it rests, at its timer's interrupts, and if it is the monitor's own. So the line comes from a machine that is
+//! busy with one thing for good as well, which is what somebody sends who takes it for dead. None comes if all vCPUs go on without any interrupt and the monitor has none of its own.
 //! Two more behind it have what [waits for our own locks](crate::stands) came to, and how full the store for translated code is.
 //!
 //! Beside what all vCPUs did it says what the busiest one did: one of eight that has no moment of rest makes 13 % of all, which looks like a
 //! machine with nothing to do, though a program may wait for that one alone. A thread that goes from one vCPU to another fills none of them.
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
+#[cfg(all(target_os = "none", feature = "selftest"))]
+pub(crate) use told::{SHORT, began, look_soon};
 #[cfg(target_os = "none")]
-pub(crate) use told::{look, resting};
+pub(crate) use told::{look, next, resting};
 
 /// So many instructions raised an exception that the CPU raises for a number.
 #[cfg(target_os = "none")]
@@ -98,6 +102,8 @@ impl Rested {
 
 #[cfg(target_os = "none")]
 mod told {
+    #[cfg(feature = "selftest")]
+    use core::sync::atomic::AtomicBool;
     use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
     use super::{FLOATS, Rested, Then};
@@ -111,11 +117,10 @@ mod told {
     static BEFORE: [AtomicU64; abi::MAX_CPUS as usize] =
         [const { AtomicU64::new(0) }; abi::MAX_CPUS as usize];
 
-    /// When to look again; how the minute and the second began; how many seconds there were, and the most that the host took of one.
+    /// When to look again; how the minute and the second began, which is longer where nobody looks; and the most that the host took of one.
     static NEXT: AtomicU64 = AtomicU64::new(0);
     static MINUTE: Then = Then::new();
     static SECOND: Then = Then::new();
-    static SECONDS: AtomicU64 = AtomicU64::new(0);
     static WORST: AtomicU64 = AtomicU64::new(0);
 
     /// Does `rest`, in which this vCPU has nothing to do.
@@ -127,7 +132,38 @@ mod told {
         found
     }
 
-    /// Looks once a second, and says it once a minute. For a vCPU without work.
+    /// When somebody has to [`look`] again at the latest. 0: nobody has yet.
+    pub(crate) fn next() -> u64 {
+        match MINUTE.at.load(Relaxed) {
+            0 => 0,
+            began => NEXT.load(Relaxed).max(began + length()),
+        }
+    }
+
+    fn length() -> u64 {
+        #[cfg(feature = "selftest")]
+        if SHORT.load(Relaxed) {
+            return 0;
+        }
+        60 * start::boot().tsc_hz
+    }
+
+    /// Has a minute be over at once.
+    #[cfg(feature = "selftest")]
+    pub(crate) static SHORT: AtomicBool = AtomicBool::new(false);
+
+    /// Has the next one who looks do so, however long ago the last look was.
+    #[cfg(feature = "selftest")]
+    pub(crate) fn look_soon() {
+        NEXT.store(1, Relaxed);
+    }
+
+    #[cfg(feature = "selftest")]
+    pub(crate) fn began() -> u64 {
+        MINUTE.at.load(Relaxed)
+    }
+
+    /// Looks once a second, and says it once a minute. Not for the handler of an interrupt.
     pub(crate) fn look() {
         let (now, second) = (x86::rdtsc(), start::boot().tsc_hz);
         let next = NEXT.load(Relaxed);
@@ -157,17 +193,14 @@ mod told {
         let [_, taken] = SECOND.shares(all, cpus.into(), second);
         SECOND.set(all);
         let worst = WORST.load(Relaxed).max(taken);
-        let seconds = SECONDS.load(Relaxed) + 1;
-        if seconds < 60 {
+        if now < MINUTE.at.load(Relaxed) + length() {
             WORST.store(worst, Relaxed);
-            SECONDS.store(seconds, Relaxed);
             return;
         }
         let [busy, taken] = MINUTE.shares(all, cpus.into(), second);
         let busiest = MINUTE.share(now, least());
         MINUTE.set(all);
         WORST.store(0, Relaxed);
-        SECONDS.store(0, Relaxed);
         let kib = |frames: u64| frames * FRAME / 1024;
         let [left, least, largest] = heap::stands().map(kib);
         let [joined, waits, longest] = apart::stands();

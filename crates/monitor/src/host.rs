@@ -42,7 +42,7 @@ use crate::tried::Tried;
 use crate::vcpus::{self, El};
 use crate::{
     aes, alone, apart, apic, better, code, codes, counts, guest, heap, hearing, hot, idle, log,
-    noted, own, patience, percpu, stands, start, store, way, x86,
+    minute, noted, own, patience, percpu, stands, start, store, way, x86,
 };
 
 /// What all vCPUs share.
@@ -2230,11 +2230,17 @@ impl Host for Monitor {
     }
 
     fn interrupted(&mut self, vcpu: &mut Vcpu) -> Next {
+        let marks = percpu::me().marks.get();
         // A request of another vCPU is for this one to come out of translated code, which it has done.
-        if percpu::me().marks.get() >> (apic::REQUEST - 0xe0) & 1 != 0 {
+        if marks >> (apic::REQUEST - 0xe0) & 1 != 0 {
             self.make_way();
         }
         self.system.attend(vcpu);
+        if marks >> (apic::TIMER - 0xe0) & 1 != 0 {
+            // What a vCPU says as it rests. This one may never do so.
+            hearing::say();
+            minute::look();
+        }
         if !own::is_there() && hot::lends() && !el1::due(vcpu) {
             // As for one that sleeps: nobody has to wait for it. What comes meanwhile is attended to behind it.
             away(self.here.number, || {
