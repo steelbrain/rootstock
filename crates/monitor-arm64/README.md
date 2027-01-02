@@ -1,7 +1,7 @@
 # monitor-arm64
 
 The one program in the virtual machine that an arm64e system runs in on a plain arm64 host, whose CPU lacks some of what
-Apple's CPUs have ([how](../../docs/arm64-host.md)). [`monitor`](../monitor) does the same on x86-64 hosts.
+Apple's CPUs have ([how](../../docs/arm64-host/README.md)). [`monitor`](../monitor) does the same on x86-64 hosts.
 
 It runs at EL1, and the system's kernel and programs both at EL0: on the CPU as they are, but from copies of their code in
 which some words are replaced. QEMU starts it with KVM on its plain `virt` machine, with a GICv2, in place of a kernel, and

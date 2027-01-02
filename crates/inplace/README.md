@@ -3,7 +3,7 @@
 For an arm64 host: which instructions its CPU can't do as they are, and what takes their place.
 
 On such a host guest code runs on the CPU itself, from copies of its pages in which only some words are replaced
-([docs/arm64-host.md](../../docs/arm64-host.md)). `vet` says what becomes of a word:
+([docs/arm64-host](../../docs/arm64-host/README.md)). `vet` says what becomes of a word:
 
 ```rust
 use inplace::{Fate, Guest, Tags, Thread, vet};

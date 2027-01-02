@@ -38,4 +38,4 @@ None of the following is a wrong number under macOS or Linux as far as we know. 
 bits; on x86-64 a kernel that uses all of them runs slower than one with 47 ([limits.md](limits.md#linux-kernels-with-48-bits-of-address-on-x86-64)). FEAT_FP16 and FEAT_FHM are there, but on x86-64 only machines for macOS, which are those with Apple's AES engine or vCPUs numbered in a row, are told of them:
 x86 calculates in single precision for each operation in half precision and converts before and behind it, where a program that isn't told converts once. [`el1`'s `identity.rs`](../crates/el1/src/identity.rs) has every field, beside an Apple M3's.
 
-An arm64 host has these differences and a few of its own: [arm64-host.md](arm64-host.md).
+An arm64 host has these differences and a few of its own: [arm64-host](arm64-host/README.md).

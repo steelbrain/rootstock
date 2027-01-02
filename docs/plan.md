@@ -2,7 +2,7 @@
 
 What Rootstock is to do, what is proven, what is decided and what is open. [speed.md](speed.md) says how fast it is, [suspend.md](suspend.md) how a machine is suspended,
 [differences.md](differences.md) where it differs from an ARM CPU, [interfaces](interfaces/README.md) says how the parts meet,
-[arm64-host.md](arm64-host.md) how it works on an arm64 host, and [measurements](measurements/README.md) holds the numbers behind the decisions, with what was tried and left out.
+[arm64-host](arm64-host/README.md) how it works on an arm64 host, and [measurements](measurements/README.md) holds the numbers behind the decisions, with what was tried and left out.
 
 **The goal:** arm64 and arm64e systems and programs, unchanged, on CPUs that can't run them:
 - **on x86-64**, by translating their code, as fast as the same program built for x86-64 and run on the host itself. `cargo xtask speed` measures it so, program by program;
@@ -146,12 +146,12 @@ On a page of its own: [speed.md](speed.md).
 | | Done when | Where it stands |
 |---|---|---|
 | **A1 Programs** | Programs built for Apple's CPUs, with signed returns, pointers and data, run in a process on an ARMv8.0 CPU | Passed: busybox, Lua, SQLite, OpenSSL's hashes, a C compiler and CPython with their own tests |
-| **A2 A guest** | A Linux that needs 16 KiB pages, LSE and pointer authentication starts in a virtual machine there and runs those programs | Passed, under an unchanged QEMU, on 1 to 4 vCPUs. Signed programs run at 80 to 98 % of the speed of plain ones in an ordinary machine, what lives on system calls at 30 to 67 % ([table](arm64-host.md#how-fast-it-is)) |
+| **A2 A guest** | A Linux that needs 16 KiB pages, LSE and pointer authentication starts in a virtual machine there and runs those programs | Passed, under an unchanged QEMU, on 1 to 4 vCPUs. Signed programs run at 80 to 98 % of the speed of plain ones in an ordinary machine, what lives on system calls at 30 to 67 % ([table](arm64-host/README.md#how-fast-it-is)) |
 | **A3 A kernel that signs** | A bare kernel with keys of its own, and programs with a key each, says what an Apple chip says | Passed. As no signature is checked here, it shows that a right kernel runs right, not that a wrong one is caught |
 | **A4 16 bytes at once** | The litmus tests of 16 bytes pass for a guest that is told that it has FEAT_LSE2 | Passed. It costs programs 11 % in the mean. Stores by way of SP or X29 are left out |
 | **A5 Much code** | A program laid out as macOS's shared library cache runs right | Passed, for one program at a time |
 
-Everything ran on one kind of CPU, a Cortex-A72. A full macOS isn't part of this. What such a CPU could do for itself if it has pointer authentication is in [arm64-host.md](arm64-host.md#a-host-with-feat_pauth); it was not tried.
+Everything ran on one kind of CPU, a Cortex-A72. A full macOS isn't part of this. What such a CPU could do for itself if it has pointer authentication is in [arm64-host](arm64-host/README.md#a-host-with-feat_pauth); it was not tried.
 
 ### What the monitor takes of the host's memory
 

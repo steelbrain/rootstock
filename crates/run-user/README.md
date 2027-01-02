@@ -1,7 +1,7 @@
 # run-user
 
 Runs ARM code in an ordinary process: translated on x86-64, on Linux or macOS, and in place on arm64 Linux
-([how](../../docs/arm64-host.md)). The translator and the replaced instructions are tested here, without the monitor.
+([how](../../docs/arm64-host/README.md)). The translator and the replaced instructions are tested here, without the monitor.
 
 - `Tester` runs single instructions and short sequences on given registers and memory. It is the `Machine` that
   [`a64-tests`](../a64-tests) compares with a real chip.

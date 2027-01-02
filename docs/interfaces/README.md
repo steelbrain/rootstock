@@ -31,7 +31,7 @@ code with the **translator**, and lets it run on the CPU: ARM programs (EL0) in 
 load is one x86 load. The x86 page tables are filled by the monitor from the ARM ones, page by page, when first touched. Devices stay in QEMU.
 
 For a single program the same translator and runtime work in an ordinary Linux process, `run-user`, which also answers its system calls; the tests use it too.
-On an arm64 host nothing is translated: `inplace` replaces only the instructions that the CPU lacks ([arm64-host.md](../arm64-host.md)).
+On an arm64 host nothing is translated: `inplace` replaces only the instructions that the CPU lacks ([arm64-host](../arm64-host/README.md)).
 
 ## 2. Crates
 
@@ -52,7 +52,7 @@ On an arm64 host nothing is translated: `inplace` replaces only the instructions
 | `suspend` | The state of a machine as bytes: out of one monitor, and into another. Pure logic | yes |
 | `gic` | GICv3 distributor, redistributors, CPU interface. Pure logic | yes |
 | `regret` | Which bounds throw something away, and in a monitor that counts: how often that was needed again, and what it cost. `cache`, `mmu` and `runtime` tell it; without the feature `counts` every call is empty | yes |
-| `inplace` | For arm64 hosts ([how](../arm64-host.md)): which instructions the host's CPU can't do, and what takes their place. Pure logic | yes |
+| `inplace` | For arm64 hosts ([how](../arm64-host/README.md)): which instructions the host's CPU can't do, and what takes their place. Pure logic | yes |
 | `monitor` | The program: start, x86 tables, vectors, system registers, exceptions, timers, all vCPUs, devices' exits | yes, own allocator |
 | `monitor-arm64` | The same program for arm64 hosts, by `inplace` instead of the translator: start, page tables, copies of code and their stubs, all vCPUs | the program |
 | `abi` | What QEMU (or `run-vm`) and the monitor share; writes the C header | yes |

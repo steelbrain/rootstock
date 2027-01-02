@@ -8,7 +8,7 @@ Only what has run. [plan.md](plan.md#what-is-proven-and-where) says how each was
 |---|---|
 | A static arm64 Linux program, as a command | x86-64 Linux or macOS, or arm64 Linux. No rights, no virtual machine |
 | A whole system on x86-64 | Linux, the right to use `/dev/kvm`, and a time-stamp counter that Linux finds steady ([clocks](limits.md#the-hosts-clock)). Windows 11 [as a trial](windows.md) |
-| A whole system on arm64 | Linux with `/dev/kvm`, and QEMU ([arm64-host.md](arm64-host.md)) |
+| A whole system on arm64 | Linux with `/dev/kvm`, and QEMU ([arm64-host](arm64-host/README.md)) |
 
 A virtual machine on x86-64 takes an Intel Core of the 5th generation or later, or an AMD Zen. A Pentium, Celeron or Atom will do only if it has
 the same instructions, AVX2 among them, which many of them don't.
