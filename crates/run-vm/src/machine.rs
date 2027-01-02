@@ -393,8 +393,11 @@ const SLOW: Duration = Duration::from_millis(100);
 
 /// Memory for the machine, unmapped at the end.
 pub(crate) struct Memory {
+    /// At the start of a large page of the host's.
     host: NonNull<u8>,
     len: usize,
+    /// What it lies in.
+    mapping: (NonNull<u8>, usize),
 }
 // SAFETY: it is plain memory, and every shared use of it goes through atomics or raw copies.
 unsafe impl Send for Memory {}
@@ -410,26 +413,37 @@ impl Memory {
 
     /// `pages`: `MADV_NORMAL`, for what the host does by itself, `MADV_HUGEPAGE` or `MADV_NOHUGEPAGE`.
     fn with(len: u64, pages: i32) -> Result<Memory, Error> {
+        const LARGE: usize = 2 << 20;
         let len = len as usize;
+        // Linux puts a mapping at the start of a large page only if its length is a multiple of that, and KVM maps large ones only where they
+        // begin at the same place for the machine as for the host. So there is room to begin there.
+        let whole = len + LARGE;
         let (access, flags) = (
             libc::PROT_READ | libc::PROT_WRITE,
             libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE,
         );
         // SAFETY: a new mapping at an address of the kernel's choice.
-        let at = unsafe { libc::mmap(std::ptr::null_mut(), len, access, flags, -1, 0) };
-        let host = (at != libc::MAP_FAILED)
-            .then(|| NonNull::new(at.cast()))
+        let at = unsafe { libc::mmap(std::ptr::null_mut(), whole, access, flags, -1, 0) };
+        let from = (at != libc::MAP_FAILED)
+            .then(|| NonNull::new(at.cast::<u8>()))
             .flatten();
-        let Some(host) = host else {
+        let Some(from) = from else {
             return Err(Error::new(format!(
                 "mapping {len} bytes: {}",
                 io::Error::last_os_error()
             )));
         };
+        let before = from.align_offset(LARGE);
+        // SAFETY: that is less than a large page, and the mapping has room for one more than `len`.
+        let host = unsafe { from.add(before) };
         // A refusal is no matter: what runs there is the same.
-        // SAFETY: the range is the mapping just made.
-        unsafe { libc::madvise(at, len, pages) };
-        Ok(Memory { host, len })
+        // SAFETY: the range is in the mapping just made.
+        unsafe { libc::madvise(host.as_ptr().cast(), len, pages) };
+        Ok(Memory {
+            host,
+            len,
+            mapping: (from, whole),
+        })
     }
 
     pub(crate) fn put(&self, at: u64, bytes: &[u8]) -> Result<(), Error> {
@@ -594,7 +608,7 @@ impl Memory {
 impl Drop for Memory {
     fn drop(&mut self) {
         // SAFETY: the mapping is ours, and nothing refers to it any more.
-        unsafe { libc::munmap(self.host.as_ptr().cast(), self.len) };
+        unsafe { libc::munmap(self.mapping.0.as_ptr().cast(), self.mapping.1) };
     }
 }
 
@@ -1876,6 +1890,25 @@ fn registers(number: u32, vcpu: &Fd) -> Result<String, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A wide machine's monitor has the state of the one before behind its own memory, whose length is no multiple of a large page then. It ran from
+    /// pages of 4 KiB, a tenth slower.
+    #[test]
+    fn memory_of_any_length_begins_at_a_large_page_so_that_the_machine_gets_those()
+    -> Result<(), Error> {
+        for len in [PAGE, 2 * MIB, 138 * MIB, 138 * MIB + 2 * PAGE] {
+            // Several, as one may lie there by chance.
+            for _ in 0..3 {
+                let memory = Memory::new(len)?;
+                assert!(
+                    (memory.host.as_ptr() as u64).is_multiple_of(2 * MIB),
+                    "{len:#x}"
+                );
+                memory.put(len - 8, &7_u64.to_le_bytes())?;
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn the_monitors_code_is_counted_by_the_pages_that_lead_to_it() -> Result<(), Error> {

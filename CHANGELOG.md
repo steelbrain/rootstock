@@ -17,6 +17,12 @@ QEMU, must have the same one.
 
 - On a guest kernel with 48 bits of address, as most distributions' have, about one start in 128 of a program built with Go 1.26 or later is many times slower. It has been so since these kernels start, and [README.md](README.md#known-limits) says why.
 
+### Faster
+
+- `run-vm` runs a Linux whose kernel has 48 bits of address, as most distributions' standard kernels have, some 11 % faster where many short programs run: 64 compilers, one after the other, take 170 ms of CPU for 192
+  on a Zen 4. The monitor's memory didn't begin at a large page of the host's then, so the machine had it in pages of 4 KiB. A suspended machine that goes on gains in the same way if its
+  memory lay so. QEMU begins it there already, so nothing changes for macOS.
+
 ## 0.1.0-beta.8 - 2027-01-01
 
 Monitor ABI 8, as in 0.1.0-beta.7. A machine that was suspended under beta.3 or a later one can go on with this one, as the form in which it is saved is still read. But
