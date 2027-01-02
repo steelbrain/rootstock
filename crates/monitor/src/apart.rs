@@ -105,7 +105,7 @@ pub(crate) fn take(count: u64) -> Option<*mut u8> {
             return None;
         }
         // What waits may be enough. Every other vCPU comes by, whatever it does or waits for, but the host may let one stand for seconds, or a
-        // device of the VMM's. Most of who asks here can't do without. What can waits no longer than it may keep its vCPU.
+        // device of the VMM's.
         let now = x86::rdtsc();
         let until = now + start::boot().tsc_hz * MOST;
         let (since, until) = *waits.get_or_insert((now, until));

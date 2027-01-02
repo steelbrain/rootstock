@@ -499,9 +499,11 @@ pub(crate) fn run_next(cpu: usize) {
     }
 }
 
-/// Whether the host has too few CPUs for its vCPUs: they waited for one for more than an eighth of the time lately. For work that nobody
-/// waits for, and for a wait that is longer on a host that has enough. [`lacks_a_cpu`] is no rule for these: KVM marks a vCPU as well while the VMM does something for it, and with a few thousand
-/// such exits a second, as a desktop's devices have, some look finds one marked every few microseconds, though half of the CPUs are idle.
+/// Whether the host has too few CPUs for its vCPUs: they waited for one for more than an eighth of the time since this was asked last. For a wait
+/// that is longer on a host that has enough. So the first answer after a pause is the whole pause's, for 5 ms. That costs a few microseconds a
+/// lock at most: both ways the vCPU sleeps until its kick, and only whether a masked interrupt ends that sleep goes by this. [`lacks_a_cpu`] is no
+/// rule for it: KVM marks a vCPU as well while the VMM does something for it, and with a few thousand such exits a second, as a desktop's devices
+/// have, some look finds one marked every few microseconds, though half of the CPUs are idle.
 pub(crate) fn is_crowded() -> bool {
     /// When to look again, when the last look was, what it saw of the time without a CPU, and whether that was much.
     static NEXT: AtomicU64 = AtomicU64::new(0);
