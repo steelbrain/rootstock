@@ -66,7 +66,6 @@ impl Translate for Either {
                 tagged: hints.tagged,
                 ends: hints.ends,
                 splits: &unit::Words::NONE,
-                ways: hints.ways,
                 plan: &self.plan,
                 limit,
             };
@@ -84,13 +83,8 @@ impl Translate for Either {
                 offset % 16 != 0
             };
             ENTRIES.with_borrow_mut(|entries| entries.push(entry));
-            // Every other unit has short jumps, as those have that are made with what is known of branches: here nothing.
-            let hints = Hints {
-                ways: entry.is_multiple_of(2).then_some([&unit::Words::NONE; 2]),
-                ..*hints
-            };
             self.translator
-                .translate(words, entry, ctx, &hints, &mut peek, out);
+                .translate(words, entry, ctx, hints, &mut peek, out);
             MAPPED.fetch_add(u32::from(out.maps.len() > 1), Ordering::Relaxed);
         }
         assert_eq!(out.check(), Ok(()));
@@ -836,7 +830,6 @@ fn a_store_that_is_missing_is_told() {
                 tagged: &[],
                 ends: &unit::Words::NONE,
                 splits: &unit::Words::NONE,
-                ways: None,
                 plan: &plan,
                 limit: 512,
             };

@@ -48,7 +48,6 @@ fn no_instruction_needs_what_an_interrupt_loses() {
                         tagged,
                         ends: &unit::Words::NONE,
                         splits: &unit::Words::NONE,
-                        ways: None,
                         plan,
                         limit: 8,
                     };
@@ -80,7 +79,6 @@ fn nor_do_instructions_done_together() {
                     tagged: &[],
                     ends: &unit::Words::NONE,
                     splits: &unit::Words::NONE,
-                    ways: None,
                     plan: &plan,
                     limit: 4096,
                 };

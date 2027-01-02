@@ -7,16 +7,14 @@ use by_hand::Translator;
 use cache::{Found, PAGE as ARM_PAGE, SiteId};
 use runtime::{Access, Frame, Hints, Left, Translate};
 use state::{BIAS, Features, Plan, Vcpu};
-use unit::{Ctx, Home, SpaceId, Stub, Words};
+use unit::{Ctx, Home, SpaceId, Stub};
 
-use super::units::{
-    Bytes, LOAD, MOV_EAX_7, NOP, STORE, WORDS, cache, find, key, make_cache, place,
-};
+use super::units::{Bytes, LOAD, MOV_EAX_7, NOP, STORE, cache, find, make_cache, place};
 use super::{end, meet};
 use crate::paging::{USER_DATA, map};
 use crate::percpu::{features, me, taken};
 use crate::vcpus::{self, El};
-use crate::{apic, code, guest, heap, layout, log, start, traps, way, x86};
+use crate::{apic, code, guest, heap, layout, log, start, way, x86};
 
 /// The flags that a frame has: CF, PF, AF, ZF, SF and OF.
 const FLAGS: [u32; 6] = [0, 2, 4, 6, 7, 11];
@@ -200,11 +198,6 @@ pub(super) fn run(number: u32) -> ! {
             ("interruptions at once", interruptions_at_once),
             ("interruptions", interruptions),
             ("interruptions everywhere", interruptions_everywhere),
-            ("stops", stops),
-            ("interruption at a stop", |b| {
-                in_turn(b, interruption_at_a_stop);
-            }),
-            ("stops from elsewhere", stops_from_elsewhere),
         ] {
             meet();
             if number == 0 {
@@ -866,142 +859,6 @@ fn interruptions_everywhere(b: &mut Bench) {
     assert_eq!(frame.gpr[8], passes);
     log::log!(
         "vCPU {}: {passes} passes, {in_stub} interruptions in the stub, {noted} before the entry",
-        b.number()
-    );
-}
-
-/// The unit of a page gets [stops](cache::Cache::stop_at_ways) where both ways on from its branch begin, whichever it had.
-fn stop(b: &Bench, page: u64) {
-    let key = key(b.el, page);
-    cache().go_by(&key, &mut || ());
-    cache().stop_at_ways(&key, &WORDS, [&Words::NONE; 2], &mut || ());
-    have_waited();
-}
-
-/// What the monitor does with an `int3` when it has the machine's cache.
-fn pass(f: &mut traps::Frame) -> bool {
-    let at = f.rip - 1;
-    // SAFETY: this vCPU is in a unit, if that is where it has met one.
-    let passes = f.vector == way::BREAK && unsafe { cache().pass(at) };
-    if passes {
-        f.rip = at;
-    }
-    passes
-}
-
-/// What is done at a stop is done once, and an access there faults with the state that it had.
-fn stops(b: &mut Bench) {
-    me().hook.set(Some(pass));
-    let page = b.next;
-    // inc r8; mov rax, [rdi]; inc r9
-    let mut frame = b.frame(
-        Bytes::of(&[0x49, 0xff, 0xc0])
-            .then(&LOAD)
-            .then(&[0x49, 0xff, 0xc1])
-            .begins([3, 6])
-            .call(Stub::DsbIsh),
-    );
-    let start = frame.rip;
-    for steps in [false, true] {
-        frame.gpr[7] = NOWHERE;
-        (frame.rip, frame.gpr[8], frame.gpr[9]) = (start, 0, 0);
-        stop(b, page);
-        let mut done = 0;
-        let mut enter = |b: &mut Bench, frame: &mut Frame| {
-            loop {
-                frame.eflags |= if steps { Frame::TRAP } else { 0 };
-                let left = b.enter(frame);
-                if left != Left::Interrupted {
-                    return left;
-                }
-                done += 1;
-            }
-        };
-        for _ in 0..2 {
-            assert_eq!(enter(b, &mut frame), fault(NOWHERE, false));
-            assert_eq!((frame.rip - start, frame.gpr[8], frame.gpr[9]), (3, 1, 0));
-        }
-        // One is there again, right where it goes on.
-        stop(b, page);
-        frame.gpr[7] = b.ram();
-        assert_eq!(enter(b, &mut frame), Left::Stub(Stub::DsbIsh));
-        assert_eq!((frame.gpr[8], frame.gpr[9]), (1, 1));
-        assert!(!steps || done >= 3, "{done}");
-    }
-    me().hook.set(None);
-}
-
-/// What deals with a stop may wait for a lock, and let interrupts in there. One that comes then is told of before the unit goes on.
-fn interruption_at_a_stop(b: &mut Bench) {
-    let page = b.next;
-    // inc r8; inc r9
-    let mut frame = b.frame(
-        Bytes::of(&[0x49, 0xff, 0xc0])
-            .then(&[0x49, 0xff, 0xc1])
-            .begins([3, 6])
-            .call(Stub::DsbIsh),
-    );
-    let start = frame.rip;
-    (frame.gpr[8], frame.gpr[9]) = (0, 0);
-    stop(b, page);
-    me().hook.set(Some(|f| {
-        let passes = pass(f);
-        if passes {
-            apic::timer_waits();
-            x86::interrupts_for_a_moment();
-        }
-        passes
-    }));
-    let before = taken(apic::TIMER);
-    assert_eq!(b.enter(&mut frame), Left::Interrupted);
-    assert_eq!(taken(apic::TIMER) - before, 1);
-    assert!([0, 3].contains(&(frame.rip - start)));
-    me().hook.set(Some(pass));
-    // The next `enter` would tell of it once more, and that does no harm.
-    assert!(me().way.take_noted());
-    assert_eq!(b.enter(&mut frame), Left::Stub(Stub::DsbIsh));
-    assert_eq!((frame.gpr[8], frame.gpr[9]), (1, 1));
-    me().hook.set(None);
-}
-
-/// Interrupts come while a vCPU goes over stops, which it and another one put there again and again.
-fn stops_from_elsewhere(b: &mut Bench) {
-    // inc r8; inc r9; jmp back
-    let endless = Bytes::of(&[0x49, 0xff, 0xc0])
-        .then(&[0x49, 0xff, 0xc1])
-        .then(&[0xeb, 0xf8])
-        .begins([3, 6]);
-    // Each vCPU's page.
-    static PAGES: [AtomicU64; abi::MAX_CPUS as usize] =
-        [const { AtomicU64::new(0) }; abi::MAX_CPUS as usize];
-    PAGES[b.number() as usize].store(b.next, Relaxed);
-    let mut frame = b.frame(endless);
-    (frame.gpr[8], frame.gpr[9]) = (0, 0);
-    let start = frame.rip;
-    me().hook.set(Some(pass));
-    meet();
-    let next = (b.number() + 1) % start::boot().cpus;
-    let pages = [b.number(), next].map(|number| PAGES[number as usize].load(Relaxed));
-    let (before, mut at) = (cache().stops_passed(), [0; 3]);
-    let passed = || cache().stops_passed() - before;
-    // Where setting the timer takes a machine longer than it is set ahead, few rounds come to the code at all: then some more.
-    let more = (0..40_000).take_while(|_| passed() <= 100);
-    for time in mine(b, 4000).chain(more) {
-        pages.into_iter().for_each(|page| stop(b, page));
-        apic::deadline(x86::rdtsc() + time % 40 * 1000);
-        assert_eq!(b.enter(&mut frame), Left::Interrupted);
-        let inside = frame.rip - start;
-        assert!([0, 3, 6].contains(&inside), "at {inside}");
-        at[inside as usize / 3] += 1;
-        let steps = frame.gpr[8] - u64::from(inside == 3);
-        assert_eq!(frame.gpr[9], steps, "at {inside}");
-    }
-    meet();
-    me().hook.set(None);
-    let passed = passed();
-    assert!(passed > 100, "vCPUs have come to {passed} stops");
-    log::log!(
-        "vCPU {}: interrupted at {at:?}, {passed} stops passed by all",
         b.number()
     );
 }

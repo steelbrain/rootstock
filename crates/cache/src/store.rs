@@ -7,7 +7,7 @@
 //! |---|---|
 //! | Header | [`MAGIC`], the [`Identity`], the batch's place in the ring, its length and number of records, a sum of these and the index |
 //! | Index | For each record: the [`PageDigest`] of its ARM page, a sum of itself, its context, its length, the number of the start that wrote it, its `Kind`, and by six bits each the words that its units are entered at |
-//! | Records | One after the other: units made from a page in a context, each as [`Image`] has it, or what is known of the page |
+//! | Records | One after the other: units made from a page in a context, each as [`Image`] has it, or what a run has noted |
 //!
 //! Of the newest batches alone a start reads where the records are, from the listings of them, as the `table` has the rows of the others.
 //! A record is read and checked when its page first runs. What a batch has of a page's units is one unit, if it is made from the
@@ -207,16 +207,15 @@ impl fmt::Display for Differs {
     }
 }
 
-/// What a record is. One that this monitor doesn't know is passed over. The numbers 1 and 4 are taken: monitors up to
-/// 0.1.0-beta.8 had them for units made a second time, which was off for users.
+/// What a record is. One that this monitor doesn't know is passed over. The numbers 1, 3 and 4 are taken: monitors up to
+/// 0.1.0-beta.9 had them for units made a second time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Kind {
     /// The units that were made when somebody needed them.
     Units = 0,
-    /// A [`Profile`]. It is good for any monitor, so it is in a batch of its own, whose identity is always [`PROFILES`].
+    /// A [`Profile`]. These are in batches of their own, whose identity is always [`PROFILES`]. Monitors up to 0.1.0-beta.9 had some of pages
+    /// with code there, too.
     Profile = 2,
-    /// As [`Kind::Units`], and in place of all the page's units before it.
-    Anew = 3,
 }
 
 impl Kind {
@@ -224,7 +223,6 @@ impl Kind {
         match code {
             0 => Some(Kind::Units),
             2 => Some(Kind::Profile),
-            3 => Some(Kind::Anew),
             _ => None,
         }
     }
@@ -233,28 +231,16 @@ impl Kind {
 /// The identity of the batches with profiles.
 const PROFILES: [u8; IDENTITY] = [0xff; IDENTITY];
 
-/// What earlier runs of a page have shown, for whoever makes units of it. The store doesn't look into it: whoever writes it says
-/// in it by which rules.
+/// What a run has [noted](last) for later ones. There are two or three in a file, each as of a page that no code has.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Profile(Arc<[u8]>);
+struct Profile(Arc<[u8]>);
 
 impl Profile {
-    /// The bytes of one of a page's at most.
-    pub const MOST: usize = 512;
-
-    /// `None`: it is too long.
-    #[must_use]
-    pub fn new(bytes: &[u8]) -> Option<Profile> {
-        (bytes.len() <= Profile::MOST).then(|| Profile::of_a_run(bytes))
-    }
-
-    /// The [note](last) of a run: there are two or three in a file, so it may be longer.
-    fn of_a_run(bytes: &[u8]) -> Profile {
+    fn new(bytes: &[u8]) -> Profile {
         Profile(bytes.into())
     }
 
-    #[must_use]
-    pub fn bytes(&self) -> &[u8] {
+    fn bytes(&self) -> &[u8] {
         &self.0
     }
 }
@@ -296,13 +282,9 @@ pub struct Batch {
 /// What a batch has of a page.
 #[derive(Default)]
 struct OfPage {
-    /// The number of the start that used it last, if that isn't this one.
-    start: Option<u32>,
     /// When it last got something.
     age: u64,
     units: Vec<Image>,
-    /// They stand for all that were written before.
-    anew: bool,
     profile: Option<Profile>,
 }
 
@@ -331,12 +313,7 @@ impl Batch {
         done
     }
 
-    /// From now on these are the units of a page, and those that were written before are not.
-    fn renew(&mut self, page: PageDigest, ctx: Ctx, units: Vec<Image>) {
-        self.put((page, ctx), |its| (its.units, its.anew) = (units, true));
-    }
-
-    /// Adds what is known of a page, in place of what was to be written of it.
+    /// Adds what a run has noted, in place of what was to be written of that.
     fn add_profile(&mut self, page: PageDigest, ctx: Ctx, profile: Profile) {
         self.put((page, ctx), |its| its.profile.replace(profile));
     }
@@ -347,7 +324,6 @@ impl Batch {
         self.pages.push_back((self.ages, page));
         let its = self.pages_with.entry(page).or_default();
         its.age = self.ages;
-        its.start = None;
         its
     }
 
@@ -387,9 +363,6 @@ impl Batch {
             self.put(page, |its| {
                 let since = replace(its, before);
                 its.age = since.age;
-                if since.anew {
-                    (its.units, its.anew) = (Vec::new(), true);
-                }
                 its.units.extend(since.units);
                 its.profile = since.profile.or(its.profile.take());
             });
@@ -436,7 +409,6 @@ impl Batch {
         let mut rows = Vec::with_capacity(self.records * INDEX_ROW);
         let mut records = Vec::with_capacity(self.records);
         for (&(page, ctx), its) in &self.pages_with {
-            let start = its.start.unwrap_or(start);
             let mut record = |bytes: &[u8], from: usize, kind: Kind, units: &[Image]| {
                 let record = Record {
                     page,
@@ -456,8 +428,7 @@ impl Batch {
             if !its.units.is_empty() {
                 let from = bytes.len();
                 join(&its.units, &mut bytes);
-                let kind = [Kind::Units, Kind::Anew][usize::from(its.anew)];
-                record(&bytes, from, kind, &its.units);
+                record(&bytes, from, Kind::Units, &its.units);
             }
             if let Some(profile) = &its.profile {
                 let from = bytes.len();
@@ -488,22 +459,6 @@ impl Batch {
     /// The units that it has of a page, in the order they came.
     fn units(&self, page: &(PageDigest, Ctx)) -> &[Image] {
         self.pages_with.get(page).map_or(&[], |its| &its.units)
-    }
-
-    /// Whether the page's units before those here count no more.
-    fn is_anew(&self, page: &(PageDigest, Ctx)) -> bool {
-        self.pages_with.get(page).is_some_and(|its| its.anew)
-    }
-
-    /// Notes that a page's units were used last in an earlier start.
-    fn used_by(&mut self, page: &(PageDigest, Ctx), start: Option<u32>) {
-        if let Some(its) = self.pages_with.get_mut(page) {
-            its.start = start;
-        }
-    }
-
-    fn has(&self, page: &(PageDigest, Ctx)) -> bool {
-        self.pages_with.contains_key(page)
     }
 
     fn profile(&self, page: &(PageDigest, Ctx)) -> Option<&Profile> {
@@ -878,7 +833,7 @@ impl Store {
             };
             // Whoever made it: the table is for all.
             let its = place(&index.identity);
-            for (record, _) in index.records(at) {
+            for record in index.records(at) {
                 let record = record.salted(its);
                 add(record);
                 unlisted.add(&record);
@@ -996,7 +951,7 @@ pub fn torn(file: &dyn File) -> (usize, Vec<Torn>) {
             continue;
         };
         let (batch, place) = (ring.blocks().at(at), place(&index.identity));
-        for (number, (record, _)) in index.records(at).enumerate() {
+        for (number, record) in index.records(at).enumerate() {
             let range = record.range();
             let bytes = batch + range.start..batch + range.end;
             let its = file
@@ -1028,9 +983,8 @@ pub fn units(file: &dyn File, mut each: impl FnMut(&Image)) {
             at += 1;
             continue;
         };
-        let has_units = |kind| matches!(kind, Kind::Units | Kind::Anew);
-        for (record, _) in index.records(at) {
-            if record.kind().is_some_and(has_units)
+        for record in index.records(at) {
+            if record.kind() == Some(Kind::Units)
                 && let range = record.range()
                 && let Ok(bytes) = file.one(ring.blocks().at(at) + range.start, range.len())
             {
@@ -1151,14 +1105,15 @@ impl Index {
         sum(sum(0, fixed), rows).to_le_bytes()
     }
 
-    /// Where the records are of a batch with this place, each with the number of the start that used it last.
-    fn records(&self, place: u64) -> impl Iterator<Item = (Record, u32)> {
+    /// Where the records are of a batch with this place.
+    fn records(&self, place: u64) -> impl Iterator<Item = Record> {
         let mut next = HEADER + size_of_val(&*self.rows);
         let records = self.rows.iter().map_while(move |row| {
             let mut read = Reader(row);
             let (page, sum) = (read.array().ok()?, read.array().ok()?);
             let (ctx, len) = (read.u32().ok()?, read.u32().ok()?);
-            let (start, [kind, ..]) = (read.u32().ok()?, read.array::<4>().ok()?);
+            // And the number of the start that used it last, for monitors up to 0.1.0-beta.9.
+            let (_, [kind, ..]) = (read.u32().ok()?, read.array::<4>().ok()?);
             let entries = u64::from_le_bytes(read.array().ok()?);
             let from = next;
             next = next.checked_add(len as usize)?;
@@ -1172,7 +1127,7 @@ impl Index {
                 ctx: Ctx(ctx),
                 entries,
             };
-            Some(is_known.then_some((record, start)))
+            Some(is_known.then_some(record))
         });
         records.flatten()
     }

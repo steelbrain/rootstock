@@ -72,8 +72,6 @@ pub struct Request<'a> {
     pub ends: &'a Words,
     /// Those that end it everywhere: see [`unit::Hints::splits`].
     pub splits: &'a Words,
-    /// The ways that conditional branches were seen to take: see [`unit::Hints::ways`].
-    pub ways: Option<[&'a Words; 2]>,
     pub plan: &'a Plan,
     /// ARM instructions at most.
     pub limit: u32,
@@ -142,15 +140,8 @@ fn translate_with(
     if request.ctx.has(Ctx::EL1) {
         region.open_for_users();
     }
-    if let Some(ways) = request.ways {
-        region.put_aside(ways, &mut buffers.region);
-    }
     let mut emitter = Emitter::new(request.plan, request.ctx, &region, out, &mut buffers.emit);
     emitter.know_tagged(request.tagged);
-    // Made once more while a vCPU had nothing to do, to stay.
-    if request.ways.is_some() {
-        emitter.shorten_jumps();
-    }
     emitter.run(emit);
     buffers.region.take_back(region);
 }
@@ -229,7 +220,6 @@ mod tests {
                     tagged: &[],
                     ends: &Words::NONE,
                     splits: &Words::NONE,
-                    ways: None,
                     plan: &plan,
                     limit: 1,
                 };
@@ -272,7 +262,6 @@ mod tests {
                 tagged: &[],
                 ends: &Words::NONE,
                 splits: &Words::NONE,
-                ways: None,
                 plan: &plan,
                 limit: 5,
             };
@@ -309,7 +298,6 @@ mod tests {
             tagged: &[],
             ends: &Words::NONE,
             splits: &Words::NONE,
-            ways: None,
             plan: &Plan::new(Features::default()),
             limit: 3,
         };
@@ -325,60 +313,5 @@ mod tests {
         let behind = |at| unit.side.iter().find(|row| row.host == at);
         let behind = calls.map(|at| behind(at).map(|row| (row.word, row.commit)));
         assert_eq!(behind.collect::<Vec<_>>(), [Some((1, u16::MAX))]);
-    }
-
-    #[test]
-    fn code_that_was_not_seen_to_run_stands_behind_the_rest() {
-        let words = [
-            0xeb01_001f, // cmp x0, x1
-            0x5400_0060, // b.eq to 4
-            0x9100_0442, // add x2, x2, #1
-            0x9100_0463, // add x3, x3, #1
-            0x5400_0061, // b.ne to 7
-            0x9100_0484, // add x4, x4, #1
-            0xd65f_03c0, // ret
-            0xd65f_03c0, // ret
-        ];
-        let made = |ways: Option<[&[u32]; 2]>| {
-            let ways = ways.map(|ways| {
-                ways.map(|words| {
-                    let mut all = Words::NONE;
-                    words.iter().for_each(|&word| all.add(word));
-                    all
-                })
-            });
-            let mut unit = Unit::default();
-            let request = Request {
-                words: &words,
-                entry: 0,
-                ctx: Ctx(0),
-                tagged: &[],
-                ends: &Words::NONE,
-                splits: &Words::NONE,
-                ways: ways.as_ref().map(|[on, to]| [on, to]),
-                plan: &Plan::new(Features::default()),
-                limit: 100,
-            };
-            translate(&request, &mut NoPeek, &mut unit);
-            assert_eq!(unit.check(), Ok(()));
-            unit
-        };
-        // The words in the order in which their code begins.
-        let order = |ways| {
-            let mut order: Vec<u32> = Vec::new();
-            for row in &made(ways).side {
-                if !order.contains(&row.word) {
-                    order.push(row.word);
-                }
-            }
-            order
-        };
-        assert_eq!(order(Some([&[4], &[1]])), [0, 1, 4, 5, 6, 2, 3, 7]);
-        assert_eq!(order(Some([&[1], &[4]])), [0, 1, 2, 3, 4, 7, 5, 6]);
-        assert_eq!(order(Some([&[1, 4], &[4]])), [0, 1, 2, 3, 4, 5, 6, 7]);
-        // Nothing is aside where a branch was never seen, or both ways.
-        let as_it_is = order(None);
-        assert_eq!(order(Some([&[], &[]])), as_it_is);
-        assert_eq!(order(Some([&[1, 4], &[1, 4]])), as_it_is);
     }
 }

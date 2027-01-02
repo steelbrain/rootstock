@@ -695,7 +695,6 @@ fn unit(words: &[u32]) -> Unit {
         tagged: &[],
         ends: &unit::Words::NONE,
         splits: &unit::Words::NONE,
-        ways: None,
         plan: &plan,
         limit: 512,
     };

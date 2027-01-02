@@ -1,8 +1,6 @@
-//! Runs the measuring programs of [`bare`] on one or more monitors, by turns: `case [--wide] PROGRAMS [--counts | --small-pages | --small-code | --code | --file | --forgotten | --rest | --x86 KERNEL | --rounds N [--file]]
+//! Runs the measuring programs of [`bare`] on one or more monitors, by turns: `case [--wide] PROGRAMS [--counts | --small-pages | --small-code | --code | --file | --forgotten | --x86 KERNEL | --rounds N [--file]]
 //! MONITOR... -- [NAME...]`. `cargo xtask case` builds the files and starts this. With `--counts`, ROOTSTOCK_TIMELINE=FILE leaves what each vCPU did when in
-//! FILE-NAME, one for each case: the form is in the monitor's `timeline.rs`. With `--rest` each monitor starts with an empty translation
-//! file, once with some seconds of rest in the case and behind it and once with none, and then once more with what is in that file. With `--rounds`
-//! each is started once a round, and what a part takes is compared
+//! FILE-NAME, one for each case: the form is in the monitor's `timeline.rs`. With `--rounds` each is started once a round, and what a part takes is compared
 //! with the first one's in the same round, and for the last monitor with the best that it ever took: many times that is an error.
 
 #[cfg(any(test, all(target_os = "linux", target_arch = "x86_64")))]
@@ -19,7 +17,7 @@ mod on_kvm {
     use std::time::Duration;
 
     use abi::Span;
-    use bare::{CASES, COUNTED, Case, DISK, ENGINE, FAR, FAR_LEN, LOAD, PROGRAMS, RAM, RESTS_AT};
+    use bare::{CASES, COUNTED, Case, DISK, ENGINE, FAR, FAR_LEN, LOAD, PROGRAMS, RAM};
     use run_vm::{Control, End, Machine, Wide, flat};
 
     use crate::apart::{against, word};
@@ -29,8 +27,6 @@ mod on_kvm {
     type Error = Box<dyn std::error::Error>;
 
     const STARTS: usize = 5;
-    /// Of `--rest`, in seconds.
-    const REST: u64 = 4;
     /// The entry that makes a monitor with self-tests run one, by the number in `arm_x0`.
     const SELFTEST: u64 = u64::MAX;
     /// What a case writes for this program alone.
@@ -127,7 +123,7 @@ mod on_kvm {
             [programs, monitors @ ..] => (programs, "", monitors),
             [] => {
                 return Err(
-                    "usage: case [--wide] PROGRAMS [--counts | --small-pages | --small-code | --code | --file | --forgotten | --rest | --x86 KERNEL | --rounds N [--file]] MONITOR... -- [NAME...]"
+                    "usage: case [--wide] PROGRAMS [--counts | --small-pages | --small-code | --code | --file | --forgotten | --x86 KERNEL | --rounds N [--file]] MONITOR... -- [NAME...]"
                         .into(),
                 );
             }
@@ -180,7 +176,7 @@ mod on_kvm {
                         small_pages: false,
                         small_code: None,
                         is_x86: false,
-                        store: rounds_with_file.then(|| (stores[which].as_path(), None)),
+                        store: rounds_with_file.then(|| stores[which].as_path()),
                         forgotten: false,
                     };
                     let start =
@@ -208,19 +204,10 @@ mod on_kvm {
                             store: None,
                             forgotten: false,
                         };
-                        // A page is one large unit only if it comes from the file.
-                        let has_file = case.name == "in-use";
-                        if has_file && monitors.last() == Some(file) {
-                            // Long enough for what the monitor has vCPUs without work for: it begins after two seconds, and looks at what came of
-                            // that after two more.
-                            place.store = Some((&store, Some(REST + 2)));
-                            let told = run(place, &programs, number, case, Look::Whose, rings)?;
-                            holds_are_short(&told.log)?;
-                        }
-                        if has_file {
-                            place.store = Some((&store, Some(REST)));
+                        // It is of a machine whose memory is full of what came from the file.
+                        if case.name == "in-use" {
+                            place.store = Some(&store);
                             run(place, &programs, number, case, Look::Times, rings)?;
-                            place.store = Some((&store, None));
                         }
                         let told = run(place, &programs, number, case, Look::Whose, rings)?;
                         if let Some(file) = std::env::var_os("ROOTSTOCK_TIMELINE") {
@@ -236,7 +223,7 @@ mod on_kvm {
                         if case.name == "events" && monitors.last() == Some(file) {
                             drops_pages_at_once(&told.log)?;
                         }
-                        if has_file {
+                        if case.name == "in-use" {
                             std::fs::remove_file(&store)?;
                             makes_room_sparingly(&told.log)?;
                         }
@@ -277,7 +264,7 @@ mod on_kvm {
                     };
                     let stores: Vec<_> = (0..2 * monitors.len()).map(store).collect();
                     let forgotten = how == "--forgotten";
-                    let (has_file, rests) = (how == "--file" || forgotten, how == "--rest");
+                    let has_file = how == "--file" || forgotten;
                     let (mut names, mut places): (Vec<_>, Vec<_>) = monitors
                         .iter()
                         .zip(&loaded)
@@ -295,7 +282,7 @@ mod on_kvm {
                             })
                         })
                         .unzip();
-                    if rests || forgotten {
+                    if forgotten {
                         (names, places) = (Vec::new(), Vec::new());
                     }
                     let (own, _) = stores.as_chunks::<2>();
@@ -305,18 +292,9 @@ mod on_kvm {
                             small_pages: false,
                             small_code: None,
                             is_x86: false,
-                            store: Some((store, None)),
+                            store: Some(store),
                             forgotten: false,
                         };
-                        for (store, rest) in
-                            [(store, 0), (other, REST)].into_iter().filter(|_| rests)
-                        {
-                            for (new, has) in [(Some(rest), "empty"), (None, "as that left it")] {
-                                names.push(format!("{file}, file {has}, rest {rest} s"));
-                                let store = Some((store.as_path(), new));
-                                places.push(Place { store, ..place });
-                            }
-                        }
                         if has_file {
                             // What the others find there.
                             run(place, &programs, number, case, Look::Times, rings)?;
@@ -327,7 +305,7 @@ mod on_kvm {
                         }
                         if forgotten {
                             // One of its own, as the other place's lies in the host's memory.
-                            let store = Some((other.as_path(), None));
+                            let store = Some(other.as_path());
                             let place = Place { store, ..place };
                             run(place, &programs, number, case, Look::Times, rings)?;
                             names
@@ -464,31 +442,6 @@ mod on_kvm {
         Ok(())
     }
 
-    /// Whether the monitor has no lock for long in work that nobody waits for: whoever wants it stands meanwhile. Names the places that have.
-    fn holds_are_short(log: &str) -> Result<(), Error> {
-        /// The host may take the CPU away in any hold, which the monitor doesn't always know. In `in-use` a place that had the lock 176,000
-        /// times had it for long 11 times by that, and 264 to 951 times as it went through each unit with the lock.
-        const CHANCE: u64 = 100;
-        let Some((_, last)) = log.rsplit_once("pairs of places") else {
-            return Err("no count of holds".into());
-        };
-        let is_long = |line: &&str| {
-            let spare = line.split_once("in spare work ").map(|(_, its)| its);
-            let long = spare.and_then(|its| its.split_once(" of ")?.0.parse::<u64>().ok());
-            long.is_some_and(|long| long > CHANCE)
-        };
-        let holds = last
-            .lines()
-            .filter_map(|line| line.split_once("counts: held: "));
-        let long: Vec<&str> = (holds.map(|(_, line)| line.trim()))
-            .filter(is_long)
-            .collect();
-        if long.is_empty() {
-            return Ok(());
-        }
-        Err(format!("spare work holds locks for long: {}", long.join("; ")).into())
-    }
-
     /// Whether units go by their age or for the place that they take themselves, and no more for that than it takes.
     fn makes_room_sparingly(log: &str) -> Result<(), Error> {
         /// Of so many that go, at most one may go for a block of its gates or guesses.
@@ -547,8 +500,8 @@ mod on_kvm {
         small_code: Option<bool>,
         /// Its self-tests do as an x86-64 kernel what the ARM programs do.
         is_x86: bool,
-        /// The translation file, and for a new one the seconds of rest in the case and behind it.
-        store: Option<(&'a Path, Option<u64>)>,
+        /// The translation file.
+        store: Option<&'a Path>,
         /// The host gives up what it has of that all the time.
         forgotten: bool,
     }
@@ -671,7 +624,7 @@ mod on_kvm {
         machine.cpus = case.cpus;
         machine.small_pages = place.small_pages;
         machine.small_own_pages = place.small_code;
-        machine.store = place.store.map(|(store, _)| store.to_owned());
+        machine.store = place.store.map(Path::to_owned);
         machine.forgets = place.forgotten.then_some(Duration::from_millis(50));
         // It asks what a disk costs, and a real one takes another time each time.
         let asks_a_disk = case.name == "sparse" && place.store.is_some();
@@ -689,10 +642,6 @@ mod on_kvm {
         if place.is_x86 {
             machine.arm_entry = SELFTEST;
             machine.arm_x0 = *case.x86.first().ok_or("no x86-64 kernel does this case")?;
-        }
-        if let Some((store, Some(rest))) = place.store {
-            std::fs::File::create(store)?;
-            machine.arm_x0 |= rest << RESTS_AT;
         }
         let whole = matches!(look, Look::Whose);
         if whole {

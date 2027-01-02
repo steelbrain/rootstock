@@ -6,18 +6,17 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst, fence};
 
 use by_hand::Translator;
-use cache::{Cache, Key};
+use cache::Cache;
 use run_user::{Code, Thread};
 use runtime::{
     AfterFault, CodePage, Exception, Fault, Frame, Host, Left, Memory, Next, PAGE_WORDS, Runtime,
     Stopped, SysReg, Translate, Undone,
 };
 use state::{Cpu, Features, Plan, Vcpu};
-use unit::{Ctx, SpaceId, Words};
+use unit::SpaceId;
 
 pub(crate) const VCPUS: usize = 4;
 pub(crate) const CODE_AT: u64 = 0x100_0000_0000;
-const INT3: u8 = 0xcc;
 const SPACE: SpaceId = SpaceId(0);
 
 /// A vCPU that begins at one of the words.
@@ -34,8 +33,6 @@ pub(crate) struct Machine {
     cache: Cache,
     pub(crate) plan: Plan,
     pub(crate) meanwhile: Meanwhile,
-    /// How many stops vCPUs have come to.
-    pub(crate) passed: AtomicUsize,
     /// How often vCPUs went into units.
     pub(crate) entered: AtomicUsize,
     /// How many atomic accesses were done by hand.
@@ -75,13 +72,6 @@ pub(crate) enum Meanwhile {
     Drops,
     /// Another one has stored something, and put back what the vCPU's pair is about. There is no interrupt.
     Changes,
-    /// There is a stop where each way of a conditional branch begins, and no interrupt: the vCPU goes on one instruction at a time, and
-    /// goes by the stops that it comes to.
-    Stops,
-    /// The same, but the other one has taken all stops away when the vCPU is at its first.
-    StopsAndGoesBy,
-    /// The same, but the interrupt comes at the first stop.
-    InterruptsAtStop,
 }
 
 /// One vCPU's host.
@@ -91,10 +81,6 @@ struct Vm<'a> {
     /// Host instructions until an interrupt. Without it there is none, and nothing is stepped.
     interrupt_in: Option<u64>,
     interrupted: bool,
-    /// Whether there are stops.
-    stops: bool,
-    /// How many it has come to.
-    passed: usize,
     is_strict: bool,
     /// Another one has stored something since this was last asked.
     is_changed: bool,
@@ -112,7 +98,6 @@ impl Machine {
             cache: Cache::new(user, kernel, VCPUS, 1 << 10),
             plan: Plan::new(Features::default()),
             meanwhile: Meanwhile::Nothing,
-            passed: AtomicUsize::new(0),
             entered: AtomicUsize::new(0),
             by_hand: AtomicUsize::new(0),
             exchanged: Mutex::default(),
@@ -148,8 +133,6 @@ impl Machine {
             thread: Thread::new(self.code, &self.plan).unwrap(),
             interrupt_in,
             interrupted: false,
-            stops: false,
-            passed: 0,
             is_strict: false,
             is_changed: false,
             check,
@@ -158,19 +141,7 @@ impl Machine {
             .run(vcpu, &mut vm, translator);
         assert_eq!(stopped, Stopped::Left);
         assert_eq!(vcpu.cpu.pc, self.end(), "it stopped at a word");
-        self.passed.fetch_add(vm.passed, SeqCst);
-        // Those that it hasn't come to.
-        self.cache.go_by(&self.key(vcpu.private.ctx), &mut || ());
         vm.interrupted
-    }
-
-    /// The page, for code of this kind.
-    fn key(&self, ctx: Ctx) -> Key {
-        Key {
-            frame: cache::frame(0, PAGE_WORDS),
-            va_page: CODE_AT,
-            ctx,
-        }
     }
 
     pub(crate) fn end(&self) -> u64 {
@@ -180,7 +151,6 @@ impl Machine {
 
 impl Host for Vm<'_> {
     unsafe fn enter(&mut self, vcpu: &mut Vcpu, frame: &mut Frame) -> Left {
-        let ctx = vcpu.private.ctx;
         self.machine.entered.fetch_add(1, SeqCst);
         // SAFETY: the caller's word, here and below. The programs reach nothing but a `Shared`.
         let mut enter = |frame: &mut Frame| unsafe { self.thread.enter(vcpu, frame) };
@@ -201,17 +171,6 @@ impl Host for Vm<'_> {
                     Meanwhile::Drops => {
                         self.machine.cache.drop_frame(0);
                     }
-                    _ => {
-                        let key = self.machine.key(ctx);
-                        self.stops = self.machine.cache.stop_at_ways(
-                            &key,
-                            &self.machine.words,
-                            [&Words::NONE; 2],
-                            &mut || (),
-                        );
-                        self.interrupted = true;
-                        break;
-                    }
                 }
                 return Left::Interrupted;
             }
@@ -220,35 +179,6 @@ impl Host for Vm<'_> {
             let left = enter(frame);
             if left != Left::Interrupted || asked {
                 return left;
-            }
-        }
-        // One instruction at a time, as a stop is seen by that alone here.
-        while self.stops {
-            frame.eflags |= Frame::TRAP;
-            let left = enter(frame);
-            if left != Left::Interrupted {
-                return left;
-            }
-            let at = frame.rip - 1;
-            // SAFETY: the vCPU was there or before it, in the unit, which nobody has freed.
-            if unsafe { (at as *const u8).read_volatile() } == INT3 {
-                let how = self.machine.meanwhile;
-                if how == Meanwhile::StopsAndGoesBy {
-                    self.machine.cache.go_by(&self.machine.key(ctx), &mut || ());
-                }
-                // SAFETY: the same.
-                assert!(unsafe { self.machine.cache.pass(at) }, "no stop of ours");
-                self.passed += 1;
-                frame.rip = at;
-                if how == Meanwhile::InterruptsAtStop {
-                    // The others go, as nothing else sees them.
-                    self.machine.cache.go_by(&self.machine.key(ctx), &mut || ());
-                    self.stops = false;
-                    return Left::Interrupted;
-                }
-            }
-            if asked {
-                return Left::Interrupted;
             }
         }
         enter(frame)

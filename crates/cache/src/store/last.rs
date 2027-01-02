@@ -168,7 +168,7 @@ impl Wanted {
                 bytes.push(0);
             }
         }
-        has_some.then(|| Profile::of_a_run(&bytes))
+        has_some.then(|| Profile::new(&bytes))
     }
 }
 

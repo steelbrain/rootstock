@@ -19,7 +19,6 @@
 //!   `kicks`: how one that waits for a lock is told that it has it.
 //!   `waits`: how the CPU does that without running.
 //! - `x86`: the instructions Rust has no word for. `apic`: interrupts between vCPUs, and the timer.
-//! - `idle`: what is done while a vCPU has no work. `noted`: which ways branches take, which is such work.
 //! - `own`: a vCPU that the VMM has made beside the ARM system's. It looks whether a minute is over where no other one does.
 //! - `log`: text for the VMM, and the end after a fault of our own. `counts`: where the time goes. `hearing`:
 //!   for how long a vCPU let no interrupt in. `late`: what a halted vCPU saw late. `quiet`: what stands when no vCPU has had work for seconds. `exits`: what leaving the
@@ -88,8 +87,6 @@ mod heap;
 mod hearing;
 #[cfg(target_os = "none")]
 mod host;
-#[cfg(target_os = "none")]
-mod idle;
 #[cfg(any(target_os = "none", test))]
 mod joined;
 #[cfg(all(target_os = "none", feature = "counts"))]
@@ -100,8 +97,6 @@ mod layout;
 mod log;
 #[cfg(any(target_os = "none", test))]
 mod minute;
-#[cfg(target_os = "none")]
-mod noted;
 #[cfg(test)]
 #[cfg(not(target_os = "none"))]
 mod orders;

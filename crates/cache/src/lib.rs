@@ -53,13 +53,11 @@ mod placed;
 mod queue;
 mod runs;
 mod soon;
-mod stops;
 pub mod store;
 mod stretch;
 #[cfg(test)]
 mod tests;
 mod trial;
-mod ways;
 mod x86;
 
 use alloc::boxed::Box;
@@ -104,10 +102,8 @@ pub use runs::{Asked, Look, Mapping, OfTable, Said, Says, Sender, Walks};
 use runs::{Asking, Looks, Names, Runs, Turn};
 pub use soon::Soon;
 use soon::Went;
-use stops::Stops;
 use store::PageDigest;
 use trial::Trial;
-pub use ways::{Rests, Round};
 pub use x86::GATE_SHUT;
 use x86::{
     EXIT_CALL, EXIT_LEN, EXIT_WORD, FRONT, FRONT_GATE_LEN, GATE_LEN, GATE_OPCODE, SHUT_JMP,
@@ -374,8 +370,6 @@ pub struct Cache {
     /// The memory of the code of EL0 and EL1, as `entries`, and what is free of it.
     codes: [Entries; 2],
     spaces: [Space; 2],
-    /// Those of all units, which `inner` has as well.
-    stops: Arc<Stops>,
     /// Who has yet to take in what code was written. `inner` says so when it has.
     fresh: Arc<Fresh>,
     /// On the heap, so that who makes a cache moves only a pointer about.
@@ -441,7 +435,6 @@ struct Inner {
     second_len: u32,
     /// For each level, memory for the next lookup table: where it is, and how many of its bytes are empty entries already.
     making: [Option<(u32, u32)>; 2],
-    stops: Arc<Stops>,
     fresh: Arc<Fresh>,
     /// The units, and what changes about them.
     placed: Units,
@@ -1110,7 +1103,6 @@ impl Cache {
         let records = Arc::new(Pages::new(user.code.len() + kernel.code.len(), waits));
         let codes = [user.code.entries(), kernel.code.entries()];
         let code = [user.code, kernel.code].map(|area| Pool::new(area, waits));
-        let stops = Arc::new(Stops::new(waits));
         let fresh = Arc::new(Fresh::new(cpus));
         let entries_of = [user.tables.entries(), kernel.tables.entries()];
         Cache {
@@ -1118,7 +1110,6 @@ impl Cache {
             entries: entries_of,
             codes,
             spaces: [code[0].space.clone(), code[1].space.clone()],
-            stops: stops.clone(),
             fresh: fresh.clone(),
             records: records.clone(),
             left: placed.left(),
@@ -1142,7 +1133,6 @@ impl Cache {
                     table_len,
                     second_len: 0,
                     making: [None; 2],
-                    stops,
                     fresh,
                     placed,
                     gates: [None; 2],
@@ -1964,7 +1954,7 @@ impl Cache {
             let place = (level, at);
             if let Some(mut inner) = self.lock_for(exit.0) {
                 inner.know(to, since);
-                inner.link(place, to, true, &self.moments);
+                inner.link(place, to, &self.moments);
                 self.keep_lists(&mut inner);
             }
             return Some((pc, Some(to)));
@@ -2093,7 +2083,7 @@ impl Cache {
         let Some(mut inner) = self.lock_for(exit.0) else {
             return false;
         };
-        let linked = inner.link(place, to, true, &self.moments);
+        let linked = inner.link(place, to, &self.moments);
         if linked {
             inner.know(to, regret::now());
         }
@@ -3417,13 +3407,7 @@ impl Inner {
     }
 
     /// Links the exit at a place in a level's area.
-    fn link(
-        &mut self,
-        (level, exit): (usize, u32),
-        to: Found,
-        came: bool,
-        moments: &Moments,
-    ) -> bool {
+    fn link(&mut self, (level, exit): (usize, u32), to: Found, moments: &Moments) -> bool {
         const LINKED: usize = 0;
         const GONE: usize = 1;
         const ASLEEP: usize = 2;
@@ -3466,7 +3450,7 @@ impl Inner {
             self.linking[FULL] += 1;
             return false;
         };
-        self.add_link(level, exit, to.unit.slot, is_past_gate, came);
+        self.add_link(level, exit, to.unit.slot, is_past_gate);
         self.code[level].area.store(at, distance);
         if !straight && from_run == target_run {
             // For [`Inner::straighten`]. Most pages that come to a run have none of these.
@@ -3514,7 +3498,7 @@ impl Inner {
                 self.awake(key.ctx, pc, |its| its == run)
             };
             if let Some(to) = to {
-                self.link((level, exit), to, false, moments);
+                self.link((level, exit), to, moments);
             }
         }
     }
@@ -4271,7 +4255,6 @@ impl Inner {
             let Some(unit) = self.placed.take(slot) else {
                 continue;
             };
-            self.stops.forget(slot);
             let level = level(unit.ctx);
             self.unfreed[level] -= guesses;
             for block in gates {

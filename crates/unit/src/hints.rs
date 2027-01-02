@@ -48,9 +48,6 @@ pub struct Hints<'a> {
     /// Where a debugger has a breakpoint for a program: the unit ends in front of these as well, whoever is entered there,
     /// and a branch to its own first word leaves it if that is one of them.
     pub splits: &'a Words,
-    /// Which ways the page's conditional branches have been seen to take, a bit for each: on to the next word, and to where
-    /// they lead. Code on ways that were never seen, though the other one was, stands behind the rest. `None`: that is not known.
-    pub ways: Option<[&'a Words; 2]>,
 }
 
 impl Hints<'_> {
@@ -58,6 +55,5 @@ impl Hints<'_> {
         tagged: &[],
         ends: &Words::NONE,
         splits: &Words::NONE,
-        ways: None,
     };
 }

@@ -11,16 +11,9 @@ use alloc::vec::Vec;
 use core::mem::{offset_of, take};
 
 use state::{BIAS, Cpu, host};
+use unit::BEGINS_AT;
 
 use crate::emptied;
-
-mod shorten;
-
-pub(crate) use shorten::Moves;
-use shorten::{
-    Kind, Loose, MOST, MOST_BEFORE_A_LOOP, MOST_BEFORE_A_QUARTER, before_loop, before_quarter,
-    nops, prefixes,
-};
 
 /// A general register, by its number in the encoding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -343,9 +336,6 @@ pub(crate) struct Asm {
     /// Displacements to constants: where they are, which constant, and the bytes between the
     /// displacement and the instruction's end.
     to_constants: Vec<(u32, u16, u8)>,
-    /// What [`Asm::finish`] looks at to make jumps short, in the order of the code. Empty if it isn't to.
-    loose: Vec<Loose>,
-    shortens: bool,
     /// The registers that hold no ARM register.
     scratch: u32,
     vector_scratch: u32,
@@ -381,9 +371,6 @@ pub(crate) struct Asm {
 pub(crate) struct Buffers {
     constants: Vec<u128>,
     to_constants: Vec<(u32, u16, u8)>,
-    loose: Vec<Loose>,
-    /// Where the last [`Asm::finish`] has moved the places in the code to.
-    pub(crate) moves: Moves,
 }
 
 /// A place to go back to.
@@ -391,7 +378,6 @@ pub(crate) struct Buffers {
 pub(crate) struct Mark {
     code: usize,
     to_constants: usize,
-    loose: usize,
 }
 
 /// `vmovdqa`, `vmovdqu` and back, `vmovq` to a vector register and from one, `vpextrq` and `vpinsrq`.
@@ -530,8 +516,6 @@ impl Asm {
             pairs: Vec::new(),
             tables: Vec::new(),
             to_constants: take(&mut buffers.to_constants),
-            loose: take(&mut buffers.loose),
-            shortens: false,
             scratch: SCRATCH,
             vector_scratch: vector_scratch.iter().fold(0, |set, v| set | 1 << v),
             vector_free: 0,
@@ -573,7 +557,6 @@ impl Asm {
         Mark {
             code: self.code.len(),
             to_constants: self.to_constants.len(),
-            loose: self.loose.len(),
         }
     }
 
@@ -581,7 +564,6 @@ impl Asm {
     pub(crate) fn rewind(&mut self, mark: Mark) {
         self.code.truncate(mark.code);
         self.to_constants.truncate(mark.to_constants);
-        self.loose.truncate(mark.loose);
         (self.asked, self.unasked) = (0, false);
         self.flags_lost = None;
         self.changed = None;
@@ -1405,30 +1387,17 @@ impl Asm {
     /// A jump over a few instructions, closed by [`Asm::land`].
     pub(crate) fn skip_if(&mut self, on: Cc) -> Short {
         self.bytes(&[0x70 | on as u8, 0]);
-        self.loosen(Kind::Skip);
         Short(self.code.len())
     }
 
     pub(crate) fn skip(&mut self) -> Short {
         self.bytes(&[0xeb, 0]);
-        self.loosen(Kind::Skip);
         Short(self.code.len())
-    }
-
-    /// Notes what ends here, up to [`MOST`].
-    fn loosen(&mut self, kind: Kind) {
-        if self.shortens && self.loose.len() < MOST {
-            self.loose.push(Loose {
-                end: self.position(),
-                kind,
-            });
-        }
     }
 
     /// Jumps if `rcx` is 0, and leaves EFLAGS alone.
     pub(crate) fn skip_if_rcx_zero(&mut self) -> Short {
         self.bytes(&[0xe3, 0]);
-        self.loosen(Kind::Skip);
         Short(self.code.len())
     }
 
@@ -1439,20 +1408,13 @@ impl Asm {
         self.code[from - 1] = distance as u8;
     }
 
-    /// Has [`Asm::finish`] make jumps short that don't go far. Nothing has been emitted yet.
-    ///
-    /// Whoever noted places in the code moves them by [`Buffers::moves`] then.
-    pub(crate) fn shorten_jumps(&mut self) {
-        self.shortens = true;
-    }
-
     /// A jump to a place in the unit, which [`Asm::aim`] says, or by a relocation.
     pub(crate) fn jump_if(&mut self, on: Cc) -> Near {
-        self.near(&[ESCAPE, 0x80 | on as u8, 0, 0, 0, 0], Kind::Jump)
+        self.near(&[ESCAPE, 0x80 | on as u8, 0, 0, 0, 0])
     }
 
     pub(crate) fn jump(&mut self) -> Near {
-        self.near(&[0xe9, 0, 0, 0, 0], Kind::Jump)
+        self.near(&[0xe9, 0, 0, 0, 0])
     }
 
     /// The same, with NOPs in front so that its last byte lies in the `quarter`th four bytes of 16.
@@ -1460,34 +1422,21 @@ impl Asm {
     /// A Zen 4 guesses where a jump through a register goes by the last taken jumps, and all that it sees of each is in which
     /// quarter it ends: not its other bits, and not where it went. A Core sees nearly all of them.
     pub(crate) fn jump_in(&mut self, quarter: u8) -> Near {
-        let count = if self.shortens && self.loose.len() < MOST {
-            MOST_BEFORE_A_QUARTER
-        } else {
-            before_quarter(self.position() + 4, quarter)
-        };
-        self.pad(count.into());
-        self.loosen(Kind::Quarter { count, quarter });
+        self.pad(before_quarter(self.position() + 4, quarter).into());
         self.jump()
     }
 
     /// A loop of some `about` bytes begins next, which has a few instructions: NOPs, so that it lies in one cache line.
     pub(crate) fn head(&mut self, about: u32) {
-        let count = if self.shortens && self.loose.len() < MOST {
-            MOST_BEFORE_A_LOOP
-        } else {
-            before_loop(self.position(), about)
-        };
-        self.pad(count.into());
-        self.loosen(Kind::Head { count });
+        self.pad(before_loop(self.position(), about).into());
     }
 
     pub(crate) fn call(&mut self) -> Near {
-        self.near(&[0xe8, 0, 0, 0, 0], Kind::Long)
+        self.near(&[0xe8, 0, 0, 0, 0])
     }
 
-    fn near(&mut self, bytes: &[u8], kind: Kind) -> Near {
+    fn near(&mut self, bytes: &[u8]) -> Near {
         self.bytes(bytes);
-        self.loosen(kind);
         Near(self.code.len())
     }
 
@@ -1495,23 +1444,21 @@ impl Asm {
     /// begins here, which has no operand in memory: in front of it these prefixes do nothing. NOPs would be operations of
     /// their own, and one between a comparison and its jump would make two of them.
     fn align_displacement(&mut self, behind: u8) {
-        let count = prefixes(self.position(), behind);
-        for _ in 0..count {
+        for _ in 0..prefixes(self.position(), behind) {
             self.byte(CS);
         }
-        self.loosen(Kind::Prefixes { count, behind });
     }
 
     /// A jump whose displacement the cache writes.
     pub(crate) fn exit(&mut self) -> Near {
         self.align_displacement(1);
-        self.near(&[0xe9, 0, 0, 0, 0], Kind::Long)
+        self.near(&[0xe9, 0, 0, 0, 0])
     }
 
     /// The same with a condition.
     pub(crate) fn exit_if(&mut self, on: Cc) -> Near {
         self.align_displacement(2);
-        self.near(&[ESCAPE, 0x80 | on as u8, 0, 0, 0, 0], Kind::Long)
+        self.near(&[ESCAPE, 0x80 | on as u8, 0, 0, 0, 0])
     }
 
     /// A call whose displacement the cache writes.
@@ -1916,8 +1863,6 @@ impl Asm {
     /// The finished code, with its constants behind it, at a multiple of 16. Units are placed at
     /// multiples of 64, so that holds in memory too.
     pub(crate) fn finish(&mut self, buffers: &mut Buffers) -> Vec<u8> {
-        let moves = &mut buffers.moves;
-        self.shorten(moves);
         if !self.to_constants.is_empty() {
             self.code.resize(self.code.len().next_multiple_of(16), 0xcc);
             let start = self.code.len();
@@ -1925,7 +1870,7 @@ impl Asm {
                 self.code.extend_from_slice(&constant.to_le_bytes());
             }
             for &(at, index, immediate) in &self.to_constants {
-                let at = moves.to(at) as usize;
+                let at = at as usize;
                 let end = at + 4 + usize::from(immediate);
                 let distance = (start + usize::from(index) * 16 - end) as u32;
                 self.code[at..at + 4].copy_from_slice(&distance.to_le_bytes());
@@ -1934,17 +1879,64 @@ impl Asm {
         for (from, places) in take(&mut self.tables) {
             self.code.resize(self.code.len().next_multiple_of(4), 0xcc);
             let start = self.position();
-            self.aim(Near(moves.to(from.end()) as usize), start);
+            self.aim(from, start);
             for place in places {
-                let distance = moves.to(place).wrapping_sub(start);
+                let distance = place.wrapping_sub(start);
                 self.code.extend_from_slice(&distance.to_le_bytes());
             }
         }
         buffers.constants = emptied(take(&mut self.constants));
         buffers.to_constants = emptied(take(&mut self.to_constants));
-        buffers.loose = emptied(take(&mut self.loose));
         take(&mut self.code)
     }
+}
+
+/// How many prefixes an instruction at `start` gets, so that what is `behind` bytes from the start of the rest is 4-aligned.
+fn prefixes(start: u32, behind: u8) -> u8 {
+    ((start + u32::from(behind)).wrapping_neg() % 4) as u8
+}
+
+/// How many bytes a jump moves whose last byte would be at `last`, so that it lies in this quarter of 16 bytes.
+fn before_quarter(last: u32, quarter: u8) -> u8 {
+    let [last, first] = [(last % 16) as u8, quarter % 4 * 4];
+    if last / 4 == first / 4 {
+        0
+    } else {
+        first.wrapping_sub(last) % 16
+    }
+}
+
+/// A CPU takes no instructions from two cache lines in one cycle. So a loop that it goes round in one or two cycles takes one more if it
+/// lies in two: on a Zen 4, 1.56 for 0.80 with the one that clears memory. From some 12 instructions on it makes no difference. 48 here
+/// has units grow by 0.6 % and not by 0.2, for loops that gain less.
+const SHORT_LOOP: u32 = 32;
+const LINE: u32 = 64;
+
+/// How many bytes a loop of so many moves that would begin at `start` of a unit, so that it lies in one line. 0 for a longer one.
+fn before_loop(start: u32, bytes: u32) -> u8 {
+    let place = (start + BEGINS_AT) % LINE;
+    if bytes <= SHORT_LOOP && place + bytes > LINE {
+        (LINE - place) as u8
+    } else {
+        0
+    }
+}
+
+/// So many bytes that do nothing.
+fn nops(count: usize) -> impl Iterator<Item = &'static [u8]> {
+    const NOPS: [&[u8]; 8] = [
+        &[0x90],
+        &[0x66, 0x90],
+        &[0x0f, 0x1f, 0x00],
+        &[0x0f, 0x1f, 0x40, 0x00],
+        &[0x0f, 0x1f, 0x44, 0x00, 0x00],
+        &[0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00],
+        &[0x0f, 0x1f, 0x80, 0x00, 0x00, 0x00, 0x00],
+        &[0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
+    ];
+    (0..count)
+        .step_by(NOPS.len())
+        .map(move |at| NOPS[(count - at).min(NOPS.len()) - 1])
 }
 
 /// Whether an instruction for 256 bits reads 128 of memory.

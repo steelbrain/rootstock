@@ -1,6 +1,6 @@
 //! Where in the CPU's cache lines a unit's code lies. That changes no answer, and only a clock would tell.
 use state::{Features, Plan};
-use unit::{BEGINS_AT, Ctx, Hints, NoPeek, Unit, Words};
+use unit::{BEGINS_AT, Ctx, Hints, NoPeek, Unit};
 use xlate::Maker;
 
 const RET: u32 = 0xd65f_03c0;
@@ -39,31 +39,21 @@ fn the_code_of_a_short_loop_lies_in_one_cache_line() {
         for body in [CLEARS, COPIES, COUNTS] {
             for before in 0..32 {
                 let words = [&vec![BEFORE; before][..], body, &[RET]].concat();
-                let last = (before + body.len() - 1) as u32;
-                let mut both = Words::NONE;
-                both.add(last);
-                // Made at once, and made again when it was seen to go round.
-                for ways in [None, Some([&both, &both])] {
-                    let hints = Hints {
-                        ways,
-                        ..Hints::NONE
-                    };
-                    let mut unit = Unit::default();
-                    maker.make(&words, 0, Ctx::EL1, &hints, &mut NoPeek, &mut unit);
-                    let [(head, end)] = jumps_back(&unit.code)[..] else {
-                        panic!("not one loop in {:02x?}", unit.code);
-                    };
-                    let line = |at: u32| (at + BEGINS_AT) / 64;
-                    assert_eq!(
-                        line(head),
-                        line(end - 1),
-                        "{} instructions behind {before}: {head} to {end}",
-                        body.len()
-                    );
-                    padded += u32::from((head + BEGINS_AT) % 64 == 0);
-                }
+                let mut unit = Unit::default();
+                maker.make(&words, 0, Ctx::EL1, &Hints::NONE, &mut NoPeek, &mut unit);
+                let [(head, end)] = jumps_back(&unit.code)[..] else {
+                    panic!("not one loop in {:02x?}", unit.code);
+                };
+                let line = |at: u32| (at + BEGINS_AT) / 64;
+                assert_eq!(
+                    line(head),
+                    line(end - 1),
+                    "{} instructions behind {before}: {head} to {end}",
+                    body.len()
+                );
+                padded += u32::from((head + BEGINS_AT) % 64 == 0);
             }
         }
     }
-    assert!(padded > 20, "only {padded} begin with a line");
+    assert!(padded > 10, "only {padded} begin with a line");
 }

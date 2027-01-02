@@ -144,16 +144,12 @@ fn ended(all: &Unit, part: Range<u32>) -> Words {
     words
 }
 
-/// Which ways branches went: an idle vCPU makes units anew by that.
-pub(crate) type Seen = [Words; 2];
-
 /// What was known of a page as a unit of it was made: [`Hints`], as lists.
 #[derive(Clone, PartialEq, Eq)]
 struct Known {
     tagged: Vec<u16>,
     ends: Vec<u16>,
     splits: Vec<u16>,
-    ways: Option<[Vec<u16>; 2]>,
 }
 
 impl Known {
@@ -166,7 +162,6 @@ impl Known {
             tagged: hints.tagged.to_vec(),
             ends: list(hints.ends),
             splits: list(hints.splits),
-            ways: hints.ways.map(|ways| ways.map(list)),
         }
     }
 }
@@ -282,7 +277,7 @@ fn parts(all: &Unit) -> Option<Vec<u32>> {
 pub(crate) fn make(
     all: &Unit,
     (page, ctx): (&[u32], Ctx),
-    (now, tagged, ways): (&Words, &[u16], Option<&Seen>),
+    (now, tagged): (&Words, &[u16]),
     (translator, peek): (&mut impl Translate, &mut dyn Peek),
 ) -> Option<Vec<Came>> {
     let parts = parts(all)?;
@@ -297,7 +292,7 @@ pub(crate) fn make(
     let (mut used, mut entries) = (Words::NONE, BTreeMap::new());
     for (at, &host) in parts.iter().enumerate() {
         let end = parts.get(at + 1).copied().unwrap_or(u32::MAX);
-        let guess = Guess::of(all, host..end, (&before, &first[at..], now), (tagged, ways));
+        let guess = Guess::of(all, host..end, (&before, &first[at..], now), tagged);
         // It was asked for at one of the words that it is entered at, most often the first.
         let mut asked: Vec<_> = all.entries.iter().collect();
         asked.retain(|entry| (host..end).contains(&entry.host));
@@ -361,13 +356,10 @@ fn as_known(
 ) -> Came {
     let mut again_as = |known: &Known| {
         let (ends, splits) = (but_for(&words(&known.ends), own), words(&known.splits));
-        let ways = known.ways.as_ref();
-        let ways = ways.map(|ways| [words(&ways[0]), words(&ways[1])]);
         let hints = Hints {
             tagged: &known.tagged,
             ends: &ends,
             splits: &splits,
-            ways: ways.as_ref().map(|[on, to]| [on, to]),
         };
         again(&hints)
     };
@@ -400,7 +392,6 @@ struct Guess<'a> {
     /// Where it says itself that it ended, of a page without units before, and of one with some.
     ends: [Words; 3],
     tagged: &'a [u16],
-    ways: Option<&'a Seen>,
 }
 
 impl<'a> Guess<'a> {
@@ -413,7 +404,7 @@ impl<'a> Guess<'a> {
         all: &Unit,
         part: Range<u32>,
         (before, later, now): (&Words, &[Option<u32>], &Words),
-        (tagged, ways): (&'a [u16], Option<&'a Seen>),
+        tagged: &'a [u16],
     ) -> Box<Guess<'a>> {
         let own = has(all, part.start);
         let mut but = own.clone();
@@ -423,12 +414,7 @@ impl<'a> Guess<'a> {
             but_for(before, &own),
             but_for(now, &but),
         ];
-        Box::new(Guess {
-            own,
-            ends,
-            tagged,
-            ways,
-        })
+        Box::new(Guess { own, ends, tagged })
     }
 
     /// Makes the part again with that. It `came` as something else with what this start knows.
@@ -438,24 +424,19 @@ impl<'a> Guess<'a> {
         let ends = || (0..ends.len()).filter(those).map(|at| &ends[at]);
         let tagged = &[self.tagged, &[]][..1 + usize::from(!self.tagged.is_empty())];
         let mut its = came;
-        // By a vCPU that needed it, or by an idle one.
-        let anew = self.ways.map(|[on, to]| Some([on, to]));
-        for ways in core::iter::once(None).chain(anew) {
-            for tagged in tagged {
-                for ends in ends() {
-                    let hints = Hints {
-                        tagged,
-                        ends,
-                        splits: &Words::NONE,
-                        ways,
-                    };
-                    its = match again(&hints) {
-                        Came::Same => return Came::Same,
-                        Came::Other(at) if its == Came::Elsewhere => Came::Unknown(at, false),
-                        other if its == Came::Elsewhere => other,
-                        _ => its,
-                    };
-                }
+        for tagged in tagged {
+            for ends in ends() {
+                let hints = Hints {
+                    tagged,
+                    ends,
+                    splits: &Words::NONE,
+                };
+                its = match again(&hints) {
+                    Came::Same => return Came::Same,
+                    Came::Other(at) if its == Came::Elsewhere => Came::Unknown(at, false),
+                    other if its == Came::Elsewhere => other,
+                    _ => its,
+                };
             }
         }
         its

@@ -1,9 +1,5 @@
 //! The calls to the machine's firmware, by `hvc`.
 use core::arch::asm;
-use core::sync::atomic::{AtomicU64, Ordering::SeqCst};
-
-use crate::cases::now;
-use crate::gic;
 
 const CPU_OFF: u64 = 0x8400_0002;
 pub(crate) const CPU_SUSPEND: u64 = 0xc400_0001;
@@ -23,37 +19,10 @@ pub(crate) fn call(function: u64, arguments: [u64; 3]) -> u64 {
     answer
 }
 
-/// For how many seconds the machine rests before it is switched off, and where a case [rests](rest) in between.
-pub(crate) static RESTS: AtomicU64 = AtomicU64::new(0);
-
 /// Switches the machine off.
 pub(crate) fn off() -> ! {
-    rest();
     call(SYSTEM_OFF, [0; 3]);
     end()
-}
-
-/// Has nothing to do for as long as the machine [rests](RESTS), but wakes up each millisecond, as kernels do. False if it is to do no such thing.
-pub(crate) fn rest() -> bool {
-    let seconds = RESTS.load(SeqCst);
-    if seconds == 0 {
-        return false;
-    }
-    let second = read!("cntfrq_el0");
-    let end = now() + seconds * second;
-    gic::start();
-    gic::join();
-    gic::mark(gic::ENABLE, gic::VIRTUAL);
-    while now() < end {
-        // Its line goes down, for the interrupt is never taken.
-        set!("cntv_tval_el0", second / 1000);
-        set!("cntv_ctl_el0", 1);
-        // SAFETY: waits for the interrupt, which is masked and ends it all the same.
-        unsafe { asm!("msr daifset, #2", "wfi", options(nomem, nostack)) };
-    }
-    // Programs that run from here on don't mask it.
-    set!("cntv_ctl_el0", 0);
-    true
 }
 
 /// Switches on another vCPU, which finds its way by [`programs::other`](crate::programs::other).

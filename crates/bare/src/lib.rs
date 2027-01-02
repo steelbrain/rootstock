@@ -4,8 +4,7 @@
 //! The programs are one flat file, `src/main.rs` built for `aarch64-unknown-none-softfloat`. It is
 //! loaded at [`LOAD`] and entered there, at EL1 with the MMU off and interrupts masked, with the
 //! program's number in the lower half of `x0`: its place in [`PROGRAMS`]. The 16 bits above say how many times
-//! as much as usual those are to do that look for races, or 0, and the last ones how many seconds to rest
-//! behind it ([`RESTS_AT`]). The program writes what it saw to the serial port and switches the machine off by PSCI.
+//! as much as usual those are to do that look for races, or 0. The program writes what it saw to the serial port and switches the machine off by PSCI.
 //!
 //! What it writes is to be the same on every correct machine. Where the architecture leaves a
 //! choice, the program hides it or says so in a line with a `#` in front, and [`differences`] skips
@@ -183,10 +182,6 @@ macro_rules! cases {
 
 /// In the upper half of a case's `x0`: the monitor counts, and is to tell of each part by itself.
 pub const COUNTED: u64 = 2;
-
-/// From this bit of `x0` on: so many seconds the vCPU that ends the program has nothing to do before it does. The monitor uses
-/// such times.
-pub const RESTS_AT: u32 = 48;
 
 /// All cases. Their places for `x0` are behind those of [`PROGRAMS`].
 pub const CASES: &[Case] = cases! {

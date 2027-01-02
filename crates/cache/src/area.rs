@@ -418,6 +418,7 @@ impl Entries {
     }
 
     /// Writes one, while other CPUs may be running it.
+    #[cfg(feature = "checks")]
     pub(crate) fn store_byte(&self, at: u32, byte: u8) {
         step();
         self.shared(at).store(byte, Ordering::Release);

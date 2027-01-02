@@ -261,7 +261,6 @@ impl Together {
             tagged: &[],
             ends: &Words::NONE,
             splits: &Words::NONE,
-            ways: None,
             plan,
             limit: 100,
         };

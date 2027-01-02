@@ -733,13 +733,7 @@ fn a_block_is_taken_and_given_back_once_wherever_it_is_interrupted() {
     let states = Mutex::new(Vec::new());
     let mut last = None;
     for plan in [Plan::new, Plan::for_macos, Plan::for_wide] {
-        for meanwhile in [
-            Meanwhile::Nothing,
-            Meanwhile::Drops,
-            Meanwhile::Stops,
-            Meanwhile::StopsAndGoesBy,
-            Meanwhile::InterruptsAtStop,
-        ] {
+        for meanwhile in [Meanwhile::Nothing, Meanwhile::Drops] {
             let mut machine = Machine::new(TAKE_AND_FREE);
             (machine.plan, machine.meanwhile) = (plan(Features::default()), meanwhile);
             let first =
@@ -769,13 +763,6 @@ fn a_block_is_taken_and_given_back_once_wherever_it_is_interrupted() {
             assert!(
                 at as usize > TAKE_AND_FREE.len(),
                 "it was never interrupted"
-            );
-            let passed = machine.passed.load(SeqCst);
-            let stops = !matches!(meanwhile, Meanwhile::Nothing | Meanwhile::Drops);
-            assert_eq!(
-                passed > at as usize / 2,
-                stops,
-                "{meanwhile:?}: {passed} of {at}"
             );
         }
     }

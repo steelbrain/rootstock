@@ -73,8 +73,6 @@ const NOT_YET: &[&str] = &[
     "cache/store/kept.rs FOR_A_WORD",
     "cache/store/kept.rs OUTDATED",
     "cache/store/kept.rs REFUSED",
-    // It leaves the file, and is made again.
-    "cache/store/kept.rs STARTS",
     // What a start doesn't read ahead it waits for, and what nobody wants is read in vain.
     "cache/store/kept.rs AHEAD",
     // Where more was read of the file than its units were worth, a page's units are made again. The file's tally has how often.
@@ -134,7 +132,6 @@ const OTHERS: &[(&str, &[&str])] = &[
             "image/side/forms.rs ONES",
             "image/source.rs DIGEST",
             "image/source.rs FEW",
-            "cache/stops.rs MOST",
             "cache/store.rs ALIGN",
             "cache/store.rs FIXED",
             "cache/store.rs IDENTITY",
@@ -175,7 +172,6 @@ const OTHERS: &[(&str, &[&str])] = &[
             "monitor/frames.rs FRAME",
             "monitor/apart.rs NOWHERE",
             "monitor/host.rs PAGE",
-            "monitor/idle.rs WORDS",
             "monitor/joined.rs TABLES",
             "monitor/layout.rs LARGE",
             "monitor/layout.rs PAGE",
@@ -217,7 +213,6 @@ const OTHERS: &[(&str, &[&str])] = &[
             "image/side.rs MOST",
             "cache/store.rs LOOKS",
             "cache/store.rs MOST",
-            "cache/store.rs MOST",
             "cache/store.rs MOST_ROWS",
             "cache/store.rs RECORDS",
             "image/join.rs MOST",
@@ -249,8 +244,6 @@ const OTHERS: &[(&str, &[&str])] = &[
             "monitor/host.rs LONGEST",
             "monitor/host.rs TRIES",
             "monitor/lock.rs MOST",
-            "monitor/noted.rs FIRST",
-            "monitor/noted.rs MOST",
             "monitor/patience.rs LONG",
             "monitor/patience.rs SOON",
             "monitor/patience.rs TURNS",
@@ -279,7 +272,6 @@ const OTHERS: &[(&str, &[&str])] = &[
             "cache/parts.rs PLACES",
             "cache/store.rs USED",
             "cache/store/table.rs LINES",
-            "cache/ways.rs PLACES",
             "mmu/shadow.rs GROUPS",
             "mmu/shadow.rs PIECES",
             "cache/pages/index.rs EACH",
@@ -313,7 +305,6 @@ const OTHERS: &[(&str, &[&str])] = &[
     (
         "The machine does not start with more, or ends there",
         &[
-            "monitor/idle.rs MOST",
             "monitor/layout.rs RAM_END",
             "monitor/percpu.rs len",
             "monitor/store.rs STORE_MAX",
@@ -347,14 +338,11 @@ const OTHERS: &[(&str, &[&str])] = &[
             "cache/store/kept.rs held",
             "cache/store/kept.rs index",
             "cache/store/kept.rs is_much",
-            "cache/ways.rs FIRST",
-            "cache/ways.rs MOST",
             "mmu/shadow/watch.rs LONGEST",
             "monitor/hearing.rs LONG",
             "monitor/hearing.rs RESTED",
             "monitor/hearing.rs TELL",
             "monitor/joined.rs MANY",
-            "monitor/noted.rs STOPS",
             "monitor/rest.rs length",
             "monitor/store.rs KERNELS",
             "monitor/store.rs MINUTE",
@@ -684,7 +672,7 @@ fn a_bound_is_known_by_what_ends_or_begins_there() {
 #[test]
 fn a_share_has_the_name_of_what_it_is_for() {
     let names = [
-        ("    profiles: bytes / 32,", Some("profiles")),
+        ("    entries: bytes / 32,", Some("entries")),
         ("let mut half = self.at_hand.most / 2;", Some("half")),
         ("if size > self.most / 2 {", Some("most")),
         ("let left = u64::from(area.len()) / 4;", Some("left")),

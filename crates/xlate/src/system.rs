@@ -800,7 +800,6 @@ mod tests {
             tagged: &[],
             ends: &unit::Words::NONE,
             splits: &unit::Words::NONE,
-            ways: None,
             plan: &Plan::new(Features::default()),
             limit: 100,
         };

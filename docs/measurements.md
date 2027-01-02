@@ -257,7 +257,7 @@ A small interpreter whose every jump Zen 4 guesses wrong in place (11 million of
 
 **Short jumps inside a unit** were chosen by a guess at how far their target is, as it isn't made yet when they are written; a unit whose guess was wrong was made a second time, with long ones. It is not in. (To shorten
 them at the unit's end cost about 100 instructions for each ARM word, about 5 % of what the translator takes.) User cycles on a Core Ultra 9 against the same code without it, in pairs as above: `tcc` +0.4 %, `lua` -0.1 %, `sqlite` +0.5 %, `awk` +0.2 %,
-`gzip` 0.0 %, 21 to 62 pairs each, and `sqlite` asked the second cache for 8 % more code, though there was less of it (2026-12-26, `dist`).
+`gzip` 0.0 %, 21 to 62 pairs each, and `sqlite` asked the second cache for 8 % more code, though there was less of it (2026-12-26, `dist`). Later they were in at the unit's end, for units that a vCPU at rest made once more, and went with [those](#where-code-lies-and-what-a-cpu-guesses).
 
 **The flags within a byte's reach** ([interfaces.md](interfaces.md), section 3; 1.4 to 2 % less code) were in before Zen 4 had said much. Measured again there with many layouts, still beside other work: `lua` +0.6 % (60 pairs, quarters at -0.6 and +2.5 %) and `python` +0.5 % (106 pairs,
 -1.7 and +3.0 %), with as many instructions, and 1 % fewer mispredictions in both. That is no loss that these quarters let one see. The Core has -0.2 to -2.2 % in five programs.
@@ -279,6 +279,26 @@ cycles leaves out runs in which that one took part.
   that is aside 128 bytes further away, changes nothing. Beyond 32 calls each one more is a wrong return, some 22 cycles in raw code, wherever it lies.
 - **`tree`, `sort` and fannkuch** go by how often the decoder finds that the CPU had guessed a branch's target wrong (PMCx091 in AMD's manual for these models): 2.2 million times for 0.01 in `tree`, 15.9 for 0.1 to 1.3 in `sort`, 6.0 for 0.4 to 0.6 in fannkuch. One costs some 12 to 16 cycles there, and less in
   `json`. At 16 cycles each, all of them are 1.1 % of the cycles of the 31 programs as they lie, so no rule against them was looked for.
+
+**Making known code once more, with what never ran behind the rest,** was in and is out again. While a vCPU had nothing to do, the monitor asked by `int3`s which ways the branches of a page take, wrote that into the translation file, and made the page's units
+once more: what no way that was taken leads to came last, and jumps inside a unit were short. The next start had these units. In a program made for it, `cargo xtask case sides`, of whose code half never runs, that took 21 % off the time on a Zen 5 and 7 % on a Xeon 6973P-C; in the same program without
+the sides, nothing. Real programs, by the clock in a machine with 4 vCPUs, the middle of 10 turns on each machine, 2026-12-29, the time with a file of such units against the same file without them, each start of the machine by turns:
+
+| | AMD | Intel | Two equal ones |
+|---|--:|--:|--:|
+| SQLite | +1.4, +1.7, +0.6 % | +0.4 % | 0.0 to +0.8 % |
+| Lua, 0.1 to 0.2 s | -1.3, -0.8, -0.9 % | -0.9 % | -0.8 to +1.0 % |
+| Python | +0.7 % | -0.4, +0.2, -0.3 % | 0.0 to +0.2 % |
+| Python started 12 times | -0.8 % | -0.4, -0.2, -1.9 % | -1.1 to +0.2 % |
+| A C compiler | 0.0, -0.4 % | +0.1, -0.8 % | -1.1 to +0.4 % |
+| `sort` | +1.1, -5.6 % | +1.4, +0.4 % | -0.7 to +0.3 % |
+| `awk` | -0.2, -1.4 % | -3.6, -4.0 % | -0.9 to +0.4 % |
+
+The machines were GitHub's: EPYC 7763, 9V74 and 9V45, Xeon 6973P-C, 6975P-C and 8573C. Where a program's first units were made with the ways known already, starts of short programs took 3 to 6 % longer, as such units take longer to make. `awk` on Intel is one hot loop in one layout, and it took 2.5 % longer with units
+from a file than with new ones to begin with. A login of macOS took as much CPU time as before, 32.2 vCPU-seconds for 100 G ARM instructions, and samples of its programs gave the whole at most 0.6 % (2026-12-28). It took 40 to 70 seconds of a CPU in the first hour of a new machine, and 5 to 20 in later ones.
+
+Such units took more room as well, not less. In the translation file of a first start of macOS 27.3 (30 December 2026), 9,086 of the programs' pages were there as first made and as made once more: 186 MB of code and notes, and 227 MB, from
+1.3 % more ARM words. 47,061 units had become 9,375, each with most of its page, so one place of a page brought nearly all of it: for a quarter of the old places a start would place 179 MB and not 67. Of the kernel's 883 pages it was 21.8 MB and 30.6.
 
 What counts is how much of it there is: 10 % more cache lines of hot code cost `python` and `tcc` about 1 % of their cycles on a Core Ultra 9.
 

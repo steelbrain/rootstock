@@ -11,9 +11,7 @@ use regret::Bound;
 
 use crate::area::fetch;
 use crate::chunks::CHUNK;
-use crate::x86::{
-    CAME, EXIT_BACK, EXIT_CALL, EXIT_LEN, EXIT_LINK, EXIT_WORD, LINKED, NO_LINK, displacement,
-};
+use crate::x86::{EXIT_BACK, EXIT_CALL, EXIT_LEN, EXIT_LINK, EXIT_WORD, NO_LINK, displacement};
 use crate::{Area, Found, Inner, Key, LINE, NONE, Placed, UnitId, level, slots_of};
 
 /// Of an exit that jumps to another unit, or to its own.
@@ -282,25 +280,12 @@ impl Inner {
     }
 
     fn link_at(&self, level: usize, exit: u32) -> Option<u32> {
-        let link = self.code[level].area.load(exit + EXIT_LINK) & NO_LINK;
+        let link = self.code[level].area.load(exit + EXIT_LINK);
         (link != NO_LINK).then_some(link)
     }
 
-    /// Whether a vCPU has come to it. `None`: that is not known.
-    pub(crate) fn has_come(&self, level: usize, exit: u32) -> Option<bool> {
-        let data = self.code[level].area.load(exit + EXIT_LINK);
-        (data & (CAME | LINKED) != LINKED).then_some(data & CAME != 0)
-    }
-
-    /// Notes that an exit is linked to a unit now, whether past its gate, and whether as a vCPU came to it.
-    pub(crate) fn add_link(
-        &mut self,
-        level: usize,
-        exit: u32,
-        to: u32,
-        is_straight: bool,
-        came: bool,
-    ) {
+    /// Notes that an exit is linked to a unit now, and whether past its gate.
+    pub(crate) fn add_link(&mut self, level: usize, exit: u32, to: u32, is_straight: bool) {
         self.unlink(level, exit);
         let link = self.links.add(Link {
             exit,
@@ -309,7 +294,7 @@ impl Inner {
             after: NONE,
         });
         self.attach(link);
-        self.name_link(level, exit, link, if came { CAME } else { LINKED });
+        self.name_link(level, exit, link);
     }
 
     /// Puts a link into its list.
@@ -389,11 +374,10 @@ impl Inner {
         }
     }
 
-    /// Only who has the lock reads that. `who` is added to what is known of who came.
-    fn name_link(&mut self, level: usize, exit: u32, link: u32, who: u32) {
+    /// Only who has the lock reads that.
+    fn name_link(&mut self, level: usize, exit: u32, link: u32) {
         let area = &mut self.code[level].area;
-        let data = link | who | area.load(exit + EXIT_LINK) & !NO_LINK;
-        area.copy(exit + EXIT_LINK, &data.to_le_bytes());
+        area.copy(exit + EXIT_LINK, &link.to_le_bytes());
     }
 
     /// Forgets where an exit is linked to. The jump itself stays.
@@ -401,7 +385,7 @@ impl Inner {
         let Some(link) = self.link_at(level, exit) else {
             return;
         };
-        self.name_link(level, exit, NO_LINK, 0);
+        self.name_link(level, exit, NO_LINK);
         self.detach(link);
         self.links.take(link);
     }
@@ -427,7 +411,7 @@ impl Inner {
             if its.after != NONE {
                 self.links.at(its.after).before = to;
             }
-            self.name_link(level(self.placed.of(slot).ctx), its.exit, to, 0);
+            self.name_link(level(self.placed.of(slot).ctx), its.exit, to);
             if let Some(Straightened::To { link: next, .. }) = &mut self.straightened
                 && *next == from
             {

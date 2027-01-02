@@ -10,8 +10,6 @@
 //!   is asked for in about the order of the first one, and twice more, for other units, at any time.
 //! - `TABLE_CASE=first`: how much of the file that it writes the first start of macOS reads again, as each page gets its units a few at a time.
 //!   An eighth of such a start, with an eighth of the room.
-//! - `TABLE_CASE=notes`: how often what is known of a page is read again, when somebody goes over all pages again and again: each is asked for
-//!   when it gets its stops, and once more when 8,000 others had theirs.
 //! - `TABLE_CASE=cold`: three logins, one behind the other, with a file of `TABLE_GIB` (1) GiB of which it has four fifths. Each wants 61,000 pages within
 //!   a minute, four beside each other and then others, from all over it, and all of them twice. First what a look costs when the host has the
 //!   file in its memory, and how often a block of the table is read, by how much of the table may be at hand. Then with nothing of the file in
@@ -26,8 +24,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use cache::store::{
-    ALIGN, Act, Begins, Fetched, File, Host, Identity, Kept, MAGIC, PageDigest, Part, Profile,
-    Room, Sink,
+    ALIGN, Act, Begins, Fetched, File, Host, Identity, Kept, MAGIC, PageDigest, Part, Room, Sink,
 };
 use cache::{Image, Waits};
 use unit::{Ctx, EntryPoint, FlagsAt, MapId, Row, Unit, Words};
@@ -787,67 +784,10 @@ fn first() -> Result<(), &'static str> {
     Ok(())
 }
 
-fn notes() -> Result<(), &'static str> {
-    const PAGES: u64 = 60_000;
-    /// So many have their stops at one time.
-    const AT_ONCE: usize = 8_000;
-    // As long as those in the file of a start of macOS: half has 72 bytes at most, and a tenth 128 or more.
-    let long = |number: u64| match page(number << 3).0 % 10 {
-        0 => 34,
-        1..6 => 60,
-        6..9 => 100,
-        _ => 140,
-    };
-    // Half of the pages of that start had notes.
-    for one_in in [2, 1] {
-        let disk = Sparse {
-            size: 1 << 30,
-            has: 1,
-            ..Sparse::default()
-        };
-        let is_known = |number: &u64| number.is_multiple_of(one_in);
-        let kept = Kept::open(&disk, IDENTITY, ROOM);
-        for number in (0..PAGES).filter(is_known) {
-            let known = Profile::new(&vec![1; long(number)]).ok_or("a profile has a length")?;
-            kept.profiled(page(number), Ctx(0), &known);
-            while !kept.rest(number, 1_000) && !disk.ready() {}
-        }
-        while !kept.save() {}
-        for mib in [8, 12, 16, 20, 24, 32] {
-            let file = Fetched::new(Quick(&disk), Waits::SPINNING);
-            let profiles = mib << 20;
-            let kept = Kept::open(&file, IDENTITY, Room { profiles, ..ROOM });
-            let pages: Vec<u64> = (0..PAGES).collect();
-            let mut rounds = Vec::new();
-            for _ in 0..3 {
-                let (before, since) = (disk.records.load(Relaxed), used());
-                let mut there = 0;
-                for some in pages.chunks(AT_ONCE) {
-                    for number in some.iter().chain(some) {
-                        let known = kept.profile(page(*number), Ctx(0));
-                        there += u32::from(known.is_some());
-                    }
-                }
-                let read = disk.records.load(Relaxed) - before;
-                rounds.push(format!(
-                    "{read} read for {there}, {:.0} ms of a CPU",
-                    (used() - since) * 1e3
-                ));
-            }
-            println!(
-                "1 of {one_in} pages has notes, {mib} MiB: {}",
-                rounds.join("; ")
-            );
-        }
-    }
-    Ok(())
-}
-
 /// Twelve starts with a file of 1 GiB. Each uses the same pages, of 130 MB, and four vCPUs make 200 MB of others without a pause, for a
-/// disk that takes 1 GB a second. The first start also makes units of some pages that no later one asks for, and notes what is known of them.
+/// disk that takes 1 GB a second.
 fn full() -> Result<(), &'static str> {
     const USED: u64 = 20_000;
-    const DEAR: std::ops::Range<u64> = 1 << 32..(1 << 32) + 5_000;
     const OTHERS: u64 = 30_000;
     const STARTS: u64 = 12;
     let first = |start: u64| 1 << 33 | start << 20;
@@ -866,12 +806,6 @@ fn full() -> Result<(), &'static str> {
         if start == 0 {
             for number in 0..USED {
                 kept.add(page(number), Ctx(0), 0, &unit);
-                while !kept.rest(number, 1_000) && !disk.ready() {}
-            }
-            let profile = Profile::new(&[1; 500]).ok_or("a profile has room")?;
-            for number in DEAR {
-                kept.add(page(number), Ctx(0), 0, &unit);
-                kept.profiled(page(number), Ctx(0), &profile);
                 while !kept.rest(number, 1_000) && !disk.ready() {}
             }
         } else {
@@ -944,13 +878,6 @@ fn full() -> Result<(), &'static str> {
         spread("  of it on a CPU", cpu);
     }
     let kept = Kept::open(&disk, IDENTITY, ROOM);
-    let dear = DEAR.filter(|number| has(&kept, *number)).count();
-    let known = DEAR.filter(|number| kept.profile(page(*number), Ctx(0)).is_some());
-    println!(
-        "of {} units made with care in the first start, and what is known of their pages: {dear} and {}",
-        DEAR.end - DEAR.start,
-        known.count()
-    );
     for start in 0..STARTS {
         let its = first(start)..first(start) + OTHERS;
         let there = its.filter(|number| has(&kept, *number)).count();
@@ -1120,7 +1047,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Ok("login") => login()?,
         Ok("start") => start()?,
         Ok("first") => first()?,
-        Ok("notes") => notes()?,
         Ok("cold") => cold(gib)?,
         _ => long(gib)?,
     }

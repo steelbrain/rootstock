@@ -343,12 +343,6 @@ extern "C" fn sides_too() {
     samples.add(took, 1);
     samples.tell();
     vcpu.as_it_goes(name);
-    // It goes on after the rest, so that somebody can look what it does.
-    if crate::psci::rest() {
-        for _ in 0..WARM {
-            vcpu.goes();
-        }
-    }
 }
 
 pub(crate) fn other(cpu: usize) -> ! {

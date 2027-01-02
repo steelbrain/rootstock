@@ -37,7 +37,6 @@ It works on two areas of memory for each exception level that its user maps, and
 - `src/x86.rs`: the few x86 bytes the cache writes itself. `src/guesses.rs`: what branches to an address in a register remember. A unit as
   bytes is in [`image`](../image).
 - `src/pages.rs`: pages of code without a space, by number, and `src/pages/`: the indexes that find them without a lock. docs/interfaces.md, section 12.8.
-- `src/ways.rs`: which ways the conditional branches of a page take, by where vCPUs stop (`src/stops.rs`) and by the units' exits.
 - `src/frames.rs`: what is known of a few frames, and an answer without the lock for all others.
 - `src/store.rs`: the form in which units are kept in a file. `src/store/kept.rs`: that file while a machine runs: what it
   had at the start, what is on its way there, and the units at hand of both. What the file is and who writes it, a host
@@ -82,4 +81,4 @@ start of macOS's size.
 
 `--bench table` fills a translation file, of `TABLE_GIB` GiB, and times what a page costs that goes there, one that the file
 has or doesn't have, and the next start. `TABLE_CASE=full` shows what goes from a full one,
-`TABLE_CASE=notes` how much a round over all pages reads of what is known of them, and `TABLE_FILE=PATH` does the first with a file on a disk.
+and `TABLE_FILE=PATH` does the first with a file on a disk.

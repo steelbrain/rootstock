@@ -347,6 +347,12 @@ mod on {
         let (wait, place) = WAIT.so_far();
         (wait, place, STOOD.so_far().0)
     }
+
+    /// A stretch that goes on has its beginning at the next look. For whoever knows that nobody looks.
+    #[cfg(feature = "selftest")]
+    pub(crate) fn forget() {
+        STRETCH.iter().for_each(|word| word.store(0, Relaxed));
+    }
 }
 
 #[cfg(test)]

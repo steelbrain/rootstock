@@ -24,7 +24,6 @@ fn asks(word: u32, ctx: Ctx, plan: &Plan) -> Option<Stub> {
         tagged: &[],
         ends: &Words::NONE,
         splits: &Words::NONE,
-        ways: None,
         plan,
         limit: 1,
     };

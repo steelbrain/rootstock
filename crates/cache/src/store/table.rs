@@ -43,7 +43,7 @@ const ROWS: usize = (ALIGN - HEADER) / ROW;
 /// one in some thousand.
 const FULL: u64 = 34;
 /// The ring has so many blocks for one of the table at most. A record of units takes some 6.5 KiB on
-/// average, and what is known of a page half a KiB. In a file that is full its blocks have some 50 rows then, and the oldest leave soon.
+/// average. In a file that is full its blocks have some 50 rows then, and the oldest leave soon.
 const SHARE: u64 = 64;
 /// So often a block is read whose sum isn't right: it may be written just then.
 const TRIES: usize = 3;

@@ -24,9 +24,7 @@ use runtime::{
 };
 use state::host::RETURNS;
 use state::{Cpu, Features, Plan, Ready, Vcpu};
-use unit::{
-    CALL, Ctx, EntryPoint, Exit, FlagsAt, JMP, MapId, Reloc, Row, SpaceId, Stub, Unit, Words,
-};
+use unit::{CALL, Ctx, EntryPoint, Exit, FlagsAt, JMP, MapId, Reloc, Row, SpaceId, Stub, Unit};
 
 use super::tlb::{self, Cpus, Drop, KERNEL, KERNEL_ROOT, PAGE, PART, Program};
 use super::turns::{self, Choice, Ran, step, wait, wait_for};
@@ -68,8 +66,6 @@ pub(crate) enum Do {
     Dsb,
     /// EL0 asks for another unit in place of the one that it is in, which goes alone.
     Met,
-    /// Has all units of EL0 go by [where they stopped](Cache::go_by), and stop where any way on begins.
-    Stops,
     /// Goes on once this has been said so often.
     Await(usize),
     /// The same, but it sleeps in the monitor until then.
@@ -84,10 +80,6 @@ pub(crate) enum All {
     Cpus,
     Here,
 }
-
-/// In place of a program: one without work, who is away, so that nobody waits for it. It has units stop while all others run. Such ones are
-/// the last of a history.
-pub(crate) const HELPS: Program = (0, 1);
 
 /// What a history starts with.
 #[derive(Clone, Debug)]
@@ -136,8 +128,6 @@ const STUB_LEN: u32 = 5;
 /// So far behind the others is the stub for a branch that asks.
 const ASKS: u64 = 16;
 
-const INT3: u8 = 0xcc;
-
 /// `rsp` of an empty return stack, and the bytes of a pair.
 const EMPTY: u64 = 1 << 16;
 const PAIR: u64 = 16;
@@ -151,8 +141,6 @@ pub(crate) enum Event {
     Waits,
     /// Another vCPU's store to a table or to code, or its `TLBI`, comes while a vCPU looks for the code that it goes to next.
     Overtaken,
-    /// It comes to a stop, and by the time that it is let on that was put back, or is there anew.
-    Stopped,
     /// A unit goes by [`Do::Met`].
     Met,
     /// A page of code is used at another address than it was made for.
@@ -170,8 +158,6 @@ struct Guest {
     events: AtomicU32,
     /// How many stores to tables and code and `TLBI`s there were.
     changes: AtomicU64,
-    /// How often stops were put back.
-    stopped: AtomicU64,
     /// The code that somebody ran last at each page.
     ran: Mutex<BTreeMap<u64, (u64, u16)>>,
     /// How many `TLBI`s for all vCPUs there were.
@@ -445,29 +431,6 @@ impl<'a> Own<'a> {
         (its_pc, host)
     }
 
-    /// Goes over the first byte of the instruction at `at`, as a CPU and `way` do. An `int3` that it finds there may be gone, or be there
-    /// again, by the time that somebody looks whose it is.
-    fn go_over(&self, at: u64) {
-        // SAFETY: a unit's byte, which the cache writes with atomic stores.
-        let byte = unsafe { &*(at as *const AtomicU8) };
-        step();
-        if byte.load(SeqCst) != INT3 {
-            return;
-        }
-        let before = self.guest.stopped.load(SeqCst);
-        step();
-        // SAFETY: this vCPU is in the unit.
-        let goes_on = unsafe { self.shared.cache.pass(at) };
-        assert!(
-            goes_on,
-            "vCPU {} is at an int3 that nobody put there",
-            self.number
-        );
-        if self.guest.stopped.load(SeqCst) != before {
-            self.guest.has(Event::Stopped);
-        }
-    }
-
     /// Where the jump at `at` leads.
     fn jump(at: u64) -> u64 {
         let from = (at + 1) as *const AtomicU32;
@@ -689,7 +652,6 @@ impl<'a> Own<'a> {
                 return Left::Interrupted;
             }
             let (pc, host) = self.check(frame.rip);
-            self.go_over(frame.rip);
             let el1 = vcpu.private.ctx.has(Ctx::EL1);
             if !el1 {
                 let now = if frame.rip == host { pc } else { pc + 4 };
@@ -798,7 +760,7 @@ impl<'a> Own<'a> {
                 Some(Do::Program(_) | Do::Switch(_)) => return asks(frame, Stub::SysWrite),
                 Some(Do::Tlbi(..)) => return asks(frame, Stub::Tlbi),
                 Some(Do::Dsb) => return asks(frame, Stub::DsbIsh),
-                Some(Do::Sleep(_) | Do::Stops) => return asks(frame, Stub::Wfi),
+                Some(Do::Sleep(_)) => return asks(frame, Stub::Wfi),
             };
             if !matches!(next, Some(Do::Loop(_))) {
                 self.list.pop_front();
@@ -862,56 +824,6 @@ impl<'a> Own<'a> {
     fn el1(vcpu: &mut Vcpu) -> Next {
         vcpu.private.ctx = Ctx::EL1;
         Next::Goto(KERNEL)
-    }
-}
-
-/// The work that any vCPU may do for the others, or one that [`HELPS`].
-struct Helper<'a> {
-    guest: &'a Guest,
-    shared: &'a Shared,
-}
-
-impl Helper<'_> {
-    /// Whether it was such work.
-    fn does(&self, does: &Do) -> bool {
-        match does {
-            Do::Stops => self.put_stops(),
-            _ => return false,
-        }
-        true
-    }
-
-    /// All that one does who does nothing else. The cache doesn't know of it.
-    fn goes_through(&self, list: &[Do]) {
-        for does in list {
-            step();
-            match does {
-                &Do::Await(times) => {
-                    while self.guest.told.load(SeqCst) < times {
-                        wait();
-                    }
-                }
-                Do::Tell | Do::Start => self.guest.tell(does),
-                _ => assert!(self.does(does), "{does:?} is a vCPU's to do"),
-            }
-        }
-    }
-
-    /// As a vCPU without work does it, a page at a time. Each word is said to be a branch to itself.
-    fn put_stops(&self) {
-        /// `cbz x0, .`
-        const BRANCH: u32 = 0xb400_0000;
-        let cache = &self.shared.cache;
-        let mut last = None;
-        while let Some(key) = cache.next_page(last.as_ref()) {
-            if key.ctx == Ctx(0) {
-                cache.go_by(&key, &mut step);
-                self.guest.stopped.fetch_add(1, SeqCst);
-                let words = [BRANCH; PAGE_WORDS];
-                cache.stop_at_ways(&key, &words, [&Words::NONE; 2], &mut step);
-            }
-            last = Some(key);
-        }
     }
 }
 
@@ -1084,12 +996,7 @@ impl Host for Own<'_> {
     fn wait(&mut self, _: &mut Vcpu, _: u32) -> Next {
         let does = self.list.pop_front();
         let Some(Do::Sleep(times)) = does else {
-            let helper = Helper {
-                guest: self.guest,
-                shared: self.shared,
-            };
-            assert!(does.is_some_and(|does| helper.does(&does)), "another list");
-            return Next::Resume;
+            unreachable!("another list");
         };
         self.shared.cache.away(self.number);
         while self.guest.told.load(SeqCst) < times {
@@ -1126,8 +1033,7 @@ impl Memory for Own<'_> {
 struct One;
 
 impl One {
-    /// Of code that is this word. Where stops may be, the unit has other bytes than those of other code.
-    fn unit(entry: u32, word: u32, out: &mut Unit) {
+    fn unit(entry: u32, out: &mut Unit) {
         const NOP: u8 = 0x90;
         out.used.push(entry..entry + 2);
         out.entries.push(EntryPoint {
@@ -1161,23 +1067,20 @@ impl One {
         out.code.resize(SITE as usize, NOP);
         out.relocs.push(Reloc::Site { at: SITE + 1 });
         out.code.extend([JMP, 0, 0, 0, 0, NOP]);
-        for host in [0, SECOND] {
-            out.code[host as usize] = 0x40 | (word >> 5) as u8 & 7;
-        }
     }
 }
 
 impl Translate for One {
     fn translate(
         &mut self,
-        words: &[u32],
+        _: &[u32],
         entry: u32,
         _: Ctx,
         _: &Hints<'_>,
         _: &mut dyn Peek,
         out: &mut Unit,
     ) -> bool {
-        One::unit(entry, words[entry as usize], out);
+        One::unit(entry, out);
         true
     }
 
@@ -1285,65 +1188,60 @@ pub(crate) fn run(history: &History, choice: Choice, all_are_few: bool) -> Went 
     words.insert(KERNEL_TABLE, KERNEL_FRAME | 1 << 54 | 1 << 10 | 3);
     let all = history.cpus.len();
     let programs: Vec<Program> = history.cpus.iter().map(|cpu| cpu.0).collect();
-    let count = programs.iter().take_while(|&&its| its != HELPS).count();
-    let (programs, helpers) = programs.split_at(count);
-    assert!(helpers.iter().all(|&its| its == HELPS), "they are the last");
     let guest = Guest {
-        cpus: Mutex::new(Cpus::new(words, programs)),
+        cpus: Mutex::new(Cpus::new(words, &programs)),
         each: (0..all).map(|_| Each::default()).collect(),
         told: AtomicUsize::new(0),
         events: AtomicU32::new(0),
         changes: AtomicU64::new(0),
-        stopped: AtomicU64::new(0),
         ran: Mutex::default(),
         tlbis: AtomicU64::new(0),
         kept: Mutex::default(),
     };
     let mut memory = [const { Vec::new() }; 4];
-    let marks: Vec<_> = (0..count).map(|_| Marks::unused()).collect();
+    let marks: Vec<_> = (0..all).map(|_| Marks::unused()).collect();
     let (shared, link) = shared(&mut memory, history.units, &marks);
     let plan = Plan::new(Features::default());
-    let tasks = history.cpus.iter().enumerate().map(|(number, cpu)| {
-        let (guest, shared, plan) = (&guest, &shared, &plan);
-        let marks = marks.get(number).map(|marks| marks.0);
-        let task = move || {
-            let Some(marks) = marks else {
-                let helper = Helper { guest, shared };
-                helper.goes_through(&cpu.1);
+    let tasks = history
+        .cpus
+        .iter()
+        .zip(&marks)
+        .enumerate()
+        .map(|(number, (cpu, marks))| {
+            let (guest, shared, plan) = (&guest, &shared, &plan);
+            let marks = marks.0;
+            let task = move || {
+                let vcpu = &mut *Box::new(Vcpu::RESET);
+                let mut own = Own {
+                    number,
+                    marks,
+                    guest,
+                    shared,
+                    regime: regime(cpu.0),
+                    codes: Codes::new(number),
+                    list: cpu.1.iter().copied().collect(),
+                    to: 0,
+                    returns: [const { Vec::new() }; 2],
+                    told: Moment::default(),
+                    unkept: false,
+                    stops: BTreeMap::new(),
+                    is_at: None,
+                    stubs: link,
+                    own: 0,
+                    since: 0,
+                    may_switch: false,
+                    switched: None,
+                };
+                vcpu.private.ctx = Ctx::EL1;
+                vcpu.cpu.pc = KERNEL;
+                let at = At(link);
+                let mut runtime = Runtime::new(&shared.cache, &at, plan, number);
+                let stopped = runtime.run(vcpu, &mut own, &mut One);
+                assert_eq!(stopped, Stopped::Left);
                 guest.each[number].idle.store(true, SeqCst);
-                return;
             };
-            let vcpu = &mut *Box::new(Vcpu::RESET);
-            let mut own = Own {
-                number,
-                marks,
-                guest,
-                shared,
-                regime: regime(cpu.0),
-                codes: Codes::new(number),
-                list: cpu.1.iter().copied().collect(),
-                to: 0,
-                returns: [const { Vec::new() }; 2],
-                told: Moment::default(),
-                unkept: false,
-                stops: BTreeMap::new(),
-                is_at: None,
-                stubs: link,
-                own: 0,
-                since: 0,
-                may_switch: false,
-                switched: None,
-            };
-            vcpu.private.ctx = Ctx::EL1;
-            vcpu.cpu.pc = KERNEL;
-            let at = At(link);
-            let mut runtime = Runtime::new(&shared.cache, &at, plan, number);
-            let stopped = runtime.run(vcpu, &mut own, &mut One);
-            assert_eq!(stopped, Stopped::Left);
-            guest.each[number].idle.store(true, SeqCst);
-        };
-        Box::new(task) as Box<dyn FnOnce() + '_>
-    });
+            Box::new(task) as Box<dyn FnOnce() + '_>
+        });
     let ran = turns::run(choice, all_are_few, tasks.collect());
     let cache = &shared.cache;
     if cache.taken_over() != 0 {
@@ -1398,7 +1296,6 @@ fn what_is_global_is_found_again_where_tables_mean_something_else() {
             told: AtomicUsize::new(0),
             events: AtomicU32::new(0),
             changes: AtomicU64::new(0),
-            stopped: AtomicU64::new(0),
             ran: Mutex::default(),
             tlbis: AtomicU64::new(0),
             kept: Mutex::default(),
@@ -1408,7 +1305,7 @@ fn what_is_global_is_found_again_where_tables_mean_something_else() {
         let (shared, link) = shared(&mut memory, 4, &marks);
         let has = || marks[0].0.iter().any(|mark| mark.load(SeqCst) != 0);
         let mut unit = Unit::default();
-        One::unit(0, SVC, &mut unit);
+        One::unit(0, &mut unit);
         let image = Image::new(&unit, &[SVC; PAGE_WORDS]).unwrap();
         let key = Key {
             frame: cache::frame(FRAME, PAGE_WORDS),
@@ -1482,7 +1379,6 @@ fn a_table_says_the_same_as_long_as_its_entries_and_the_rights_above_it_stay() {
         told: AtomicUsize::new(0),
         events: AtomicU32::new(0),
         changes: AtomicU64::new(0),
-        stopped: AtomicU64::new(0),
         ran: Mutex::default(),
         tlbis: AtomicU64::new(0),
         kept: Mutex::default(),

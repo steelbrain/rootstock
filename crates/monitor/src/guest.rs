@@ -2,9 +2,12 @@
 //! VMM's. ARM code has both through its own page tables ([`tables`](crate::tables)).
 use core::sync::atomic::Ordering::Relaxed;
 
+#[cfg(feature = "checks")]
 use alloc::vec::Vec;
 
+#[cfg(feature = "checks")]
 use cache::Key;
+#[cfg(feature = "checks")]
 use runtime::PAGE_WORDS;
 
 use crate::counts::{self, Exit};
@@ -150,6 +153,7 @@ fn window(pa: u64) -> *mut u8 {
 }
 
 /// The words that a page has now. None, if it is not in the RAM.
+#[cfg(feature = "checks")]
 pub(crate) fn words<'a>(key: &Key, to: &'a mut Vec<u32>) -> &'a [u32] {
     let words = if key.frame & 1 == 0 {
         PAGE_WORDS

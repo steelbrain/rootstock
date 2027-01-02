@@ -46,16 +46,14 @@ enum By {
 enum How {
     /// Nothing but the words.
     Plain,
-    /// As [`Told`] has it.
-    Told,
-    /// The same, and joined to one unit as [`Joined`] has it.
+    /// And joined to one unit as [`Joined`] has it.
     Joined,
 }
 
 /// A translator whose units are as the next start finds them in the translation file: made one after the other from several places of the
 /// page, joined, and read back.
 struct Joined {
-    told: Told,
+    translator: Translator,
     /// Otherwise each is as it was made.
     joins: bool,
 }
@@ -71,7 +69,9 @@ impl Translate for Joined {
         out: &mut Unit,
     ) -> bool {
         if !self.joins {
-            return self.told.translate(words, entry, ctx, hints, peek, out);
+            return self
+                .translator
+                .translate(words, entry, ctx, hints, peek, out);
         }
         let mut mix = words.iter().fold(entry, |mix, word| {
             (mix ^ word).wrapping_mul(0x9e37_79b9).rotate_left(13)
@@ -99,7 +99,7 @@ impl Translate for Joined {
             };
             let mut unit = Unit::default();
             if !self
-                .told
+                .translator
                 .translate(words, word, ctx, &hints, peek, &mut unit)
             {
                 return false;
@@ -122,65 +122,6 @@ impl Translate for Joined {
         };
         assert!(one.is_of(words));
         one.unit().map(|unit| *out = unit).is_some()
-    }
-
-    fn goes_on(&self, word: u32, ctx: Ctx) -> bool {
-        self.told.goes_on(word, ctx)
-    }
-
-    fn operate(&mut self, number: u16, cpu: &mut Cpu, word: u32) {
-        self.told.operate(number, cpu, word);
-    }
-
-    fn access(
-        &mut self,
-        number: u16,
-        vcpu: &mut Vcpu,
-        word: u32,
-        host: &mut dyn Host,
-    ) -> Result<(), Undone> {
-        self.told.access(number, vcpu, word, host)
-    }
-
-    fn reach(&mut self, vcpu: &Vcpu, word: u32) -> Option<Reach> {
-        self.told.reach(vcpu, word)
-    }
-}
-
-/// The translator, which may be told of the ways that branches were seen to take.
-struct Told {
-    translator: Translator,
-    /// It is told of some at random. Many of them are wrong, and the units are to be right.
-    by_chance: bool,
-}
-
-impl Translate for Told {
-    fn translate(
-        &mut self,
-        words: &[u32],
-        entry: u32,
-        ctx: Ctx,
-        hints: &Hints<'_>,
-        peek: &mut dyn Peek,
-        out: &mut Unit,
-    ) -> bool {
-        let (mut on, mut to) = (Words::NONE, Words::NONE);
-        for (at, word) in (0u32..).zip(words) {
-            // One way or the other for three of four, and for the rest both or none.
-            let mix = (word ^ at.wrapping_mul(0x9e37_79b9)).wrapping_mul(0x85eb_ca6b) >> 29;
-            if mix % 2 == 0 && mix != 0 || mix == 1 {
-                on.add(at);
-            }
-            if mix % 2 != 0 {
-                to.add(at);
-            }
-        }
-        let hints = Hints {
-            ways: self.by_chance.then_some([&on, &to]),
-            ..*hints
-        };
-        self.translator
-            .translate(words, entry, ctx, &hints, peek, out)
     }
 
     fn goes_on(&self, word: u32, ctx: Ctx) -> bool {
@@ -279,10 +220,7 @@ fn compare(
     let turns = plans.len() as u32;
     for (turn, plan) in (0..).zip(plans) {
         let translator = Joined {
-            told: Told {
-                translator: Translator::new(plan.clone()),
-                by_chance: how != How::Plain,
-            },
+            translator: Translator::new(plan.clone()),
             joins: how == How::Joined,
         };
         // The chip's kernel had addresses of 47 bits, and this one of 48.
@@ -381,30 +319,18 @@ hold_large! {
     vector_memory_blocks_at_edges_by_hand: EDGES VectorMemory Hand 100;
 }
 
-macro_rules! told {
-    ($how:ident $($name:ident: $first:ident $kind:ident $by:ident $count:literal;)*) => {
+macro_rules! hold_joined {
+    ($($name:ident: $first:ident $kind:ident $by:ident $count:literal;)*) => {
         $(#[test]
         fn $name() -> Result<(), Box<dyn Error>> {
-            hold_large(Kind::$kind, By::$by, How::$how, $count, $first)
+            hold_large(Kind::$kind, By::$by, How::Joined, $count, $first)
         }
         )*
     };
 }
 
-// Code that stands aside, as a branch was seen to go the other way, does the same as in its place.
-told! { Told
-    integer_blocks_with_code_aside: LARGE Integer Themselves 100;
-    memory_blocks_with_code_aside: LARGE Memory Themselves 100;
-    float_blocks_with_code_aside: LARGE Float Themselves 50;
-    vector_blocks_with_code_aside: LARGE Vector Themselves 50;
-    memory_blocks_with_code_aside_that_fault: LARGE Memory Faults 30;
-    integer_blocks_with_code_aside_interrupted: LARGE Integer Interrupts 40;
-    memory_blocks_with_code_aside_interrupted: LARGE Memory Interrupts 40;
-    vector_blocks_with_code_aside_interrupted: LARGE Vector Interrupts 40;
-}
-
 // The one unit that the translation file makes of a page's, entered in the middle and with straight ways between its parts.
-told! { Joined
+hold_joined! {
     integer_blocks_joined: LARGE Integer Themselves 60;
     memory_blocks_joined: LARGE Memory Themselves 60;
     vector_memory_blocks_joined: LARGE VectorMemory Themselves 60;
@@ -425,12 +351,6 @@ fn small_blocks_joined() -> Result<(), Box<dyn Error>> {
     hold(Kind::Float, By::Themselves, How::Joined, 5, 2)?;
     hold(Kind::Vector, By::Themselves, How::Joined, 4, 1000)?;
     hold(Kind::Vector, By::Interrupts, How::Joined, 60, 1000)
-}
-
-#[test]
-fn small_integer_blocks_with_code_aside() -> Result<(), Box<dyn Error>> {
-    hold(Kind::Integer, By::Themselves, How::Told, 8, 2)?;
-    hold(Kind::Integer, By::Interrupts, How::Told, 200, 2)
 }
 
 /// How often each encoding is tried.

@@ -656,9 +656,7 @@ struct Block {
     /// It is one of several calls in a row, each led to by a branch of its own: where the checks of an engine's fast code go that
     /// fail.
     fails: bool,
-    /// [`Step::went`] of its last one.
-    went: u8,
-    /// It ends the program, or leads only to what does, or stands aside: so it hardly ever runs.
+    /// It ends the program, or leads only to what does: so it hardly ever runs.
     dies: bool,
     /// The innermost loop around it is entered here.
     goes_round: bool,
@@ -1107,14 +1105,14 @@ fn blocks(region: &Region, entry: usize, cuts: bool, blocks: &mut Blocks) -> usi
             );
         // A call that nothing comes behind doesn't come back.
         block.border = is_border(last);
-        block.dies = brk || calls(last) && !is_next || last.aside;
+        block.dies = brk || calls(last) && !is_next;
         // Where a branch with known targets goes to another one is not worth a guess.
         let all = u32::from(last.next) + u32::from(last.jumps());
         let known = u32::from(next != none) + u32::from(jump != none);
         block.out = all
             .max(1)
             .saturating_sub(known + (block.more.end - block.more.start));
-        (block.cond, block.went) = (last.kind == Kind::Cond, last.went);
+        block.cond = last.kind == Kind::Cond;
         let was_short = is_short;
         is_short = calls(last) && block.end - block.start <= SHORT;
         has_rows |= was_short && is_short;
@@ -1368,28 +1366,17 @@ fn frequencies(blocks: &mut Blocks, order: &[u16], first: usize, parts: &mut [Pa
             to: two,
             out,
             cond,
-            went,
             often,
             part,
             border,
             ..
         } = *block;
         let more = block.more.start as usize..block.more.end as usize;
-        // Of the ways that it has, one that was seen to be taken when the other was not is the only one.
-        let only = matches!(went, 1 | 2).then_some(usize::from(went == 2));
         let lives = |to: u16| u32::from(!all[usize::from(to)].dies);
-        let (out, lives) = match only {
-            None => {
-                let more = ways[more.clone()].iter().map(|&to| lives(to));
-                (out, lives(two[0]) + lives(two[1]) + more.sum::<u32>())
-            }
-            Some(way) => {
-                let is_out = out != 0 && usize::from(two[way]) == none;
-                (is_out.into(), lives(two[way]))
-            }
-        };
+        let others = ways[more.clone()].iter().map(|&to| lives(to));
+        let lives = lives(two[0]) + lives(two[1]) + others.sum::<u32>();
         // One of its two ways is a check that fails.
-        let is_check = *has_checks && cond && went == 0 && out + lives == 2 && {
+        let is_check = *has_checks && cond && out + lives == 2 && {
             let fails = |to: u16| {
                 let to = &all[usize::from(to)];
                 usize::from(!to.dies && to.fails)
@@ -1399,7 +1386,7 @@ fn frequencies(blocks: &mut Blocks, order: &[u16], first: usize, parts: &mut [Pa
         };
         // One leaves a loop and the unit, and the other stays in the loop: a compiler that makes traces as a program runs has such a guard
         // behind nearly every load and sum.
-        let is_way_out = !is_check && cond && went == 0 && out == 1 && lives == 1 && {
+        let is_way_out = !is_check && cond && out == 1 && lives == 1 && {
             let mut around = part;
             while around != 0 && !parts[around].is_loop() {
                 around = parts[around].parent;
@@ -1447,11 +1434,7 @@ fn frequencies(blocks: &mut Blocks, order: &[u16], first: usize, parts: &mut [Pa
             to.often += share * u32::from(to.seen != Seen::No);
             share
         };
-        let taken = match only {
-            None => two.map(&mut take),
-            Some(0) => [take(two[0]), 0],
-            Some(_) => [0, take(two[1])],
-        };
+        let taken = two.map(&mut take);
         for way in more {
             shares[way] = take(ways[way]);
         }
@@ -1794,26 +1777,6 @@ mod tests {
         // Two calls that a program makes one behind the other are no such place.
         let runs = often(&[cbnz(3), ADD, RET, CALL, CALL, RET]);
         assert_eq!(runs[2], (3, ONCE / 2));
-    }
-
-    #[test]
-    fn a_branch_that_was_seen_goes_where_it_went() {
-        let code = [ADD, cbnz(3), ADD, RET, ADD, RET];
-        // Whether it went on, and whether to its target.
-        let often = |went: [bool; 2]| {
-            let mut seen = [unit::Words::NONE; 2];
-            for (seen, _) in seen.iter_mut().zip(went).filter(|(_, went)| *went) {
-                seen.add(1);
-            }
-            let mut region = reach(&code);
-            region.put_aside([&seen[0], &seen[1]], &mut region::Buffers::default());
-            let (blocks, _) = parted_region(&region);
-            [blocks.all[1].often, blocks.all[2].often]
-        };
-        assert_eq!(often([false, false]), [ONCE / 2; 2]);
-        assert_eq!(often([true, true]), [ONCE / 2; 2]);
-        assert_eq!(often([true, false]), [ONCE, 1]);
-        assert_eq!(often([false, true]), [1, ONCE]);
     }
 
     /// A loop with its condition behind the rest, where it is entered.

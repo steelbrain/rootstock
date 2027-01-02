@@ -23,7 +23,7 @@ use a64::{Cond, Inst, Reg, Shift, Size, V};
 use state::{Cpu, Plan, Vcpu, Work, host, wide};
 use unit::{Ctx, EntryPoint, Exit, FlagsAt, Low, MapId, Reloc, Row, Stub, Unit};
 
-use crate::asm::{self, Alu, Asm, Cc, Gpr, Mark, Mem, Moves, Near, RAX, RCX, RDX, Rm, Width, Xmm};
+use crate::asm::{self, Alu, Asm, Cc, Gpr, Mark, Mem, Near, RAX, RCX, RDX, Rm, Width, Xmm};
 use crate::emptied;
 use crate::lone::{self, Lows};
 use crate::maker::base;
@@ -252,11 +252,6 @@ pub(crate) struct Emitter<'a> {
     at: usize,
     /// The step the region is entered at.
     entry: usize,
-    /// Whether the steps that stand [aside](Step::aside) are being emitted, and not those before them.
-    aside: bool,
-    /// Where the branch leads that is being emitted, if that is what comes next. Behind the branch are steps that stand aside or, where
-    /// it is among those, that don't: if it is one that goes there at times, a jump leads to them.
-    turned: Option<usize>,
     /// How many ARM instructions it has taken in.
     fused: u16,
     /// How many of them are done where the code is now, with the registers and flags they leave.
@@ -316,8 +311,6 @@ pub(crate) struct Emitter<'a> {
     /// The first of the rows since the last place that whoever comes from elsewhere may be at, if something is known by now
     /// that they don't bring: of the vector registers, or that EFLAGS has the flags as well as memory.
     known_since: Option<usize>,
-    /// Where the NOPs in front of a loop begin and end, while its first instruction has no row yet.
-    headed: Option<(Mark, u32)>,
     /// The code of the row that is being written counts on that.
     counted_on: Cell<bool>,
     /// What [`Emitter::put_back`] goes back to.
@@ -338,37 +331,6 @@ pub(crate) struct Emitter<'a> {
     /// What becomes of all this. The code comes last.
     out: &'a mut Unit,
     buffers: &'a mut Buffers,
-}
-
-/// Has all that `out` notes of its code say where that is now.
-fn move_notes(out: &mut Unit, moves: &mut Moves) {
-    if !moves.any() {
-        return;
-    }
-    for row in &mut out.side {
-        let start = moves.to(row.host);
-        if row.commit != NEVER {
-            row.commit = (moves.to(row.host + u32::from(row.commit)) - start) as u16;
-        }
-        row.host = start;
-    }
-    for low in &mut out.low {
-        (low.first, low.last) = (moves.to(low.first), moves.to(low.last));
-    }
-    for exit in &mut out.exits {
-        // It names the last byte of an opcode, and that has a displacement behind it.
-        exit.host = moves.to(exit.host + 1) - 1;
-    }
-    for reloc in &mut out.relocs {
-        let (Reloc::GuestPc { at, .. }
-        | Reloc::Stub { at, .. }
-        | Reloc::Known { at, .. }
-        | Reloc::Site { at }) = reloc;
-        *at = moves.to(*at);
-    }
-    for entry in &mut out.entries {
-        entry.host = moves.to(entry.host);
-    }
 }
 
 /// The saved form of NZCV.
@@ -410,8 +372,6 @@ impl<'a> Emitter<'a> {
             steps,
             entry,
             at: 0,
-            aside: false,
-            turned: None,
             fused: 1,
             done: 0,
             rowed: 0,
@@ -441,7 +401,6 @@ impl<'a> Emitter<'a> {
             row_named: None,
             row_enters: false,
             known_since: None,
-            headed: None,
             counted_on: Cell::new(false),
             displaced: None,
             places,
@@ -458,12 +417,6 @@ impl<'a> Emitter<'a> {
     }
 
     // ------------------------------------------------------------------ tags
-
-    /// Has the unit's jumps take two bytes where they can. That takes a pass over it, some 100 instructions for each word, so
-    /// it is for units that are made once and run often.
-    pub(crate) fn shorten_jumps(&mut self) {
-        self.asm.shorten_jumps();
-    }
 
     /// The words that have met what they are not made for. In a context with TBI the accesses at them take the tag out of
     /// their address, and so do all that have the same base register as one of them: what one field of a structure is read
@@ -500,10 +453,6 @@ impl<'a> Emitter<'a> {
     pub(crate) fn run(&mut self, emit: Emit) {
         let entry = self.entry;
         self.stretches(emit);
-        if self.steps.iter().any(|step| step.aside) {
-            (self.aside, self.at) = (true, 0);
-            self.stretches(emit);
-        }
         let is_door = self.is_door(entry);
         if !is_door && self.doors.iter().all(|&(step, _)| step != entry) {
             self.now = self.maps.plan();
@@ -516,15 +465,11 @@ impl<'a> Emitter<'a> {
         self.finish(emit);
     }
 
-    /// Emits those steps that stand aside, or those that don't, in the order of their addresses.
+    /// Emits the steps, in the order of their addresses.
     fn stretches(&mut self, emit: Emit) {
         let (entry, steps) = (self.entry, self.steps);
         let mut comes = false;
         while let Some(step) = steps.get(self.at) {
-            if step.aside != self.aside {
-                self.at += 1;
-                continue;
-            }
             if step.leader {
                 *self.zeros.for_good() = Zeros::where_ways_meet(self.lows.get(self.at));
                 *self.tested.for_good() = Tested::default();
@@ -553,23 +498,12 @@ impl<'a> Emitter<'a> {
             }
             let last = &steps[self.at + usize::from(self.fused) - 1];
             self.at += usize::from(self.fused);
-            comes = (last.next || self.turned.is_some()) && self.fall_through(last);
+            comes = last.next && self.fall_through(last);
         }
     }
 
     /// From the end of `last` to the next word, wherever its code is. False if that is not what comes now.
     fn fall_through(&mut self, last: &Step) -> bool {
-        if let Some(to) = self.turned.take() {
-            // The branch is taken here, so until its target has everything it may be done again.
-            let there = &self.steps[to];
-            if there.needs != 0 {
-                self.save(last.word, 1);
-            }
-            self.rearrange(self.leads_to(to), last.word, NEVER);
-            self.open_users(there.open, last.word, NEVER);
-            self.at = to;
-            return true;
-        }
         let next = last.word + 1;
         let follows = self.steps.get(self.at).filter(|step| step.word == next);
         let Some(follows) = follows else {
@@ -588,10 +522,6 @@ impl<'a> Emitter<'a> {
             // Here the function comes back to, in the plan.
             debug_assert!(self.now == self.maps.plan(), "a call from another map");
             self.doors.push((self.at, self.asm.position()));
-        }
-        if follows.aside != self.aside {
-            self.go_on_in(self.at, next);
-            return false;
         }
         if let Some(there) = self.maps.fixed(self.at) {
             self.rearrange(there, next, NEVER);
@@ -706,7 +636,6 @@ impl<'a> Emitter<'a> {
             self.asm.head(u32::from(step.turns) * 6 + 2);
             // Whoever goes round comes in behind that.
             self.places[self.at] = Some(self.asm.position());
-            self.headed = Some((before.asm, self.asm.position()));
         }
         let mut result = self.emit_or_leave(&step.inst, emit, &before);
         let lost = self.lost.or(self.asm.flags_lost()).is_some();
@@ -805,10 +734,8 @@ impl<'a> Emitter<'a> {
             return true;
         };
         step.leader
-            || step.follows
             || at == self.entry
             || before.word + 1 != step.word
-            || before.aside != step.aside
             || before.kind != Kind::Next
             || is_system(&before.inst)
     }
@@ -1006,7 +933,6 @@ impl<'a> Emitter<'a> {
     /// Takes back all since `before`, which is the last [`Emitter::begin_anew`]. A row comes next.
     fn rewind(&mut self, before: &Before) {
         self.asm.rewind(before.asm);
-        self.headed = None;
         self.flags = before.flags;
         self.zeros.take_back();
         self.tested.take_back();
@@ -1016,7 +942,7 @@ impl<'a> Emitter<'a> {
             "a row was begun anew in between"
         );
         (self.now, self.gains) = (before.now, before.gains);
-        (self.displaced, self.turned) = (None, None);
+        self.displaced = None;
         self.out.relocs.truncate(before.relocs);
         self.out.exits.truncate(before.exits);
         self.cold.truncate(before.cold);
@@ -1042,13 +968,6 @@ impl<'a> Emitter<'a> {
     /// The same where only the first `done` of the instructions done together have their code by now. The code
     /// of the others gets a row of its own, for ways that come in there with the state before them.
     fn end_row(&mut self, word: u32, done: u8) {
-        if let Some((front, behind)) = self.headed.take()
-            && self.asm.position() == behind
-        {
-            // Nothing is there but the NOPs in front of a loop. They may go later, and no row may be empty then.
-            self.asm.rewind(front);
-            self.places[self.at] = Some(self.asm.position());
-        }
         let start = self.asm.started();
         let lost = self.lost.or(self.asm.flags_lost());
         // With the flags in EFLAGS alone, overwriting them is a change like any other.
@@ -1378,7 +1297,6 @@ impl<'a> Emitter<'a> {
             self.asm.aim(jump, place.unwrap_or_default());
         }
         self.doors.sort_unstable();
-        // A call that stands aside may come back to the step that the unit is entered at.
         self.doors.dedup_by_key(|&mut (step, _)| step);
         let mut doors = self.doors.iter().peekable();
         // What the code counts on there, whoever comes from elsewhere may not have.
@@ -1391,7 +1309,7 @@ impl<'a> Emitter<'a> {
         };
         for (at, step) in self.steps.iter().enumerate() {
             let door = doors.next_if(|&&(to, _)| to == at).map(|&(_, host)| host);
-            let is_place = step.leader && !step.follows && !counts(at) && self.is_door(at);
+            let is_place = step.leader && !counts(at) && self.is_door(at);
             let place = self.places[at].filter(|_| is_place);
             debug_assert!(
                 door.is_none() || !counts(at),
@@ -1423,7 +1341,6 @@ impl<'a> Emitter<'a> {
         self.out.low.sort_by_key(|low| low.first);
         let buffers = &mut *self.buffers;
         self.out.code = self.asm.finish(&mut buffers.asm);
-        move_notes(self.out, &mut buffers.asm.moves);
         self.maps.finish(&mut self.out.maps, &mut buffers.maps);
         buffers.places = emptied(take(&mut self.places));
         buffers.doors = emptied(take(&mut self.doors));
@@ -1920,22 +1837,6 @@ impl<'a> Emitter<'a> {
 
     /// Goes to an ARM word if `test` holds, at the end of a branch to there. Flags are where that word expects them.
     pub(crate) fn go_if(&mut self, test: Test, word: i64) {
-        let next = self.at + usize::from(self.fused);
-        let is_aside =
-            |step: &&Step| step.aside != self.aside && step.word == self.steps[next - 1].word + 1;
-        if let Some(behind) = self.steps.get(next).filter(is_aside) {
-            // Where it leads comes next, if that is the next of those that are being emitted.
-            let on = self.steps[next..]
-                .iter()
-                .position(|step| step.aside == self.aside);
-            if let Some(on) = on.map(|on| next + on)
-                && self.region.find(word) == Some(on)
-            {
-                self.go_with(test.not(), behind.word.into(), None);
-                self.turned = Some(on);
-                return;
-            }
-        }
         self.go_with(test, word, None);
     }
 

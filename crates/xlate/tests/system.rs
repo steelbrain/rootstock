@@ -367,7 +367,6 @@ fn a_register_that_the_runtime_reads_at_times_is_new_once_the_unit_has_stored_it
             tagged: &[],
             ends: &unit::Words::NONE,
             splits: &unit::Words::NONE,
-            ways: None,
             plan: &plan,
             limit: 512,
         };

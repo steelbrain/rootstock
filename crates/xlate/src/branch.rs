@@ -437,7 +437,6 @@ mod tests {
             tagged: &[],
             ends: &unit::Words::NONE,
             splits: &unit::Words::NONE,
-            ways: None,
             plan: &Plan::new(Features::default()),
             limit: words.len() as u32,
         };
@@ -542,33 +541,30 @@ mod tests {
             .chain([1 << 20])
             .flat_map(i32::to_le_bytes)
             .collect();
-        for ways in [None, Some([&unit::Words::NONE; 2])] {
-            let mut unit = Unit::default();
-            let request = Request {
-                words: &words,
-                entry: 0,
-                ctx: Ctx::default(),
-                tagged: &[],
-                ends: &unit::Words::NONE,
-                splits: &unit::Words::NONE,
-                ways,
-                plan: &Plan::new(Features::default()),
-                limit: words.len() as u32,
-            };
-            translate(&request, &mut Table(&entries), &mut unit);
-            assert_eq!(unit.check(), Ok(()));
-            let mut jumps = [0; 4];
-            for rows in unit.side.windows(2) {
-                if (5..words.len())
-                    .step_by(2)
-                    .any(|word| word == rows[0].word as usize)
-                {
-                    jumps[(rows[1].host as usize - 1) / 4 % 4] += 1;
-                }
+        let mut unit = Unit::default();
+        let request = Request {
+            words: &words,
+            entry: 0,
+            ctx: Ctx::default(),
+            tagged: &[],
+            ends: &unit::Words::NONE,
+            splits: &unit::Words::NONE,
+            plan: &Plan::new(Features::default()),
+            limit: words.len() as u32,
+        };
+        translate(&request, &mut Table(&entries), &mut unit);
+        assert_eq!(unit.check(), Ok(()));
+        let mut jumps = [0; 4];
+        for rows in unit.side.windows(2) {
+            if (5..words.len())
+                .step_by(2)
+                .any(|word| word == rows[0].word as usize)
+            {
+                jumps[(rows[1].host as usize - 1) / 4 % 4] += 1;
             }
-            // A turn is there twice.
-            assert_eq!(jumps, [CASES / 2; 4]);
         }
+        // A turn is there twice.
+        assert_eq!(jumps, [CASES / 2; 4]);
     }
 
     /// Memory in which each pointer leads 1 MiB ahead, or is not there yet.
@@ -634,7 +630,6 @@ mod tests {
                     tagged,
                     ends: &unit::Words::NONE,
                     splits: &unit::Words::NONE,
-                    ways: None,
                     plan: &Plan::new(Features::default()),
                     limit: words.len() as u32,
                 };

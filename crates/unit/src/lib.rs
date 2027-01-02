@@ -7,7 +7,6 @@
 extern crate alloc;
 
 mod hints;
-pub mod notes;
 
 use alloc::vec::Vec;
 use core::ops::{Range, RangeInclusive};

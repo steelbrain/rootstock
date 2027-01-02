@@ -1387,14 +1387,7 @@ fn resume(way: &Way, f: &mut traps::Frame, el: El) -> Back {
     }
 }
 
-/// Goes on behind a stop that a test's own handler has dealt with. That may have waited for a lock, and an interrupt come meanwhile.
-#[cfg(feature = "selftest")]
-pub(crate) fn passed(f: &mut traps::Frame) -> Back {
-    let way = &percpu::me().way;
-    in_code(way, f).map_or(Back::Any, |el| resume(way, f, el))
-}
-
-/// The vector of `int3`, which stands in units at [`cache::Cache::stop_at_ways`].
+/// The vector of `int3`, which the cache's checks put into units for a while.
 pub(crate) const BREAK: u64 = 3;
 
 /// Deals with an exception, if it was translated code's or came on a way out of it.
@@ -1413,20 +1406,15 @@ pub(crate) fn exception(f: &mut traps::Frame) -> Option<Back> {
             f.flags &= !TRAP;
             Back::Any
         }
-        (BREAK, Some(el)) => {
+        #[cfg(feature = "checks")]
+        (BREAK, Some(_)) => {
             let at = f.rip - 1;
-            #[cfg(feature = "checks")]
             // SAFETY: the vCPU was in the unit, and has let go of nothing since.
-            if unsafe { host::cache().pass_jump(at) } {
-                f.rip = at;
-                return Some(leave(way, f, Left::Interrupted));
-            }
-            // SAFETY: the vCPU was in the unit, and has let go of nothing since.
-            if !unsafe { host::cache().pass(at) } {
+            if !unsafe { host::cache().pass_jump(at) } {
                 return None;
             }
             f.rip = at;
-            resume(way, f, el)
+            leave(way, f, Left::Interrupted)
         }
         (PROTECTION, Some(_)) => leave(way, f, Left::Fault(None)),
         (FLOAT, Some(_)) => {

@@ -243,7 +243,6 @@ pub struct Request<'a> {
     pub tagged: &'a [u16],    // words that have met addresses with a tag, or zeros and infinities that x86 has another answer to
     pub ends: &'a Words,      // words of the page, a bit each, that its units are entered at already
     pub splits: &'a Words,    // words that end a unit wherever they are, and however it is entered: a debugger has a breakpoint there
-    pub ways: Option<[&'a Words; 2]>, // the conditional branches that were seen to go on, and those that were seen to jump
     pub plan: &'a Plan,
     pub limit: u32,           // ARM instructions at most
 }
@@ -294,11 +293,8 @@ pub enum Reloc { GuestPc { at: u32, add: i64 }, Stub { at: u32, id: Stub }, Know
   then the load that it belongs to faults, with the state before it. Only if the page goes between the host's look (`peek`) and its answer does the guest hear of the fault at the first of them, with the state before that.
 - **A unit ends where another of its page begins.** `ends` has all words at which units of the page are entered already, those in the translation file among them, and the unit goes only as far as the first of them on each
   way: code that several ways lead to is translated for one of them. So nothing is walked or translated in vain. That holds in a loop too: whoever began in the middle of
-  it has all of it, and is gone on in by whoever comes from outside. Where a page is made again (`runtime::renew`), the first unit that comes to a loop from outside has all of it, or each turn would pay for the border from then on. A unit made earlier
+  it has all of it, and is gone on in by whoever comes from outside. A unit made earlier
   stays as it is when a later one begins in the middle of it, so both have the words from there to the next entry. `ends` is part of no key: the way on is an exit like any other, so a unit is right whatever `ends` said.
-- **Code that never ran stands behind the code that did.** Where `ways` says that a conditional branch was seen to go only one way, what is reached by its other way alone is emitted after the rest, and the branch
-  is turned round if its target then comes next. So the CPU fetches what runs without the lines in between. A branch that was never seen, or both ways, changes nothing. `ways` is part of no key, as the unit has the same
-  words, and does the same whichever way a branch goes. The ways between the two kinds of code are jumps, with the registers and flags where every jump has them; but where only such a branch leads is no entry for anybody else.
 - **A vCPU that comes back to the middle of a unit goes on in that unit**, at a row that says it may be entered (`enter`, below). An interrupt or a fault can stop it at any instruction, and the way back is a jump there that no code
   has. The unit need not be the one that it left, nor the vCPU the same: `Cache::find_back` asks what `find` asks, and gives the last entries before the word, and `Cache::row_near` looks for it behind these, then among all rows of their units,
   both without the lock. A vCPU remembers some of these places with where the registers are there, and the row that an interrupt or a fault has just stopped it at (`Cache::left_at`), and goes there without a walk, as by a lookup table (`Cache::again`). No table or link ever leads to such a place, as the registers are not where units meet.
@@ -315,7 +311,7 @@ pub enum Reloc { GuestPc { at: u32, add: i64 }, Stub { at: u32, id: Stub }, Know
   A `jcc` is one only if nothing is left to do on the way: every register is where the plan has it, NZCV is saved, the pages of programs aren't open to EL1, and no load-exclusive waits for its store. Otherwise it leads to a
   piece behind the unit's main way that does this and ends with a `jmp` of its own, and that is linked. In front of a BL all of it is done in any case. The displacement is aligned to 4 bytes, by prefixes that do nothing.
 - **An exit is known by the place of its stub**, which the cache writes behind the unit's code: `call Link` and 12 bytes of data, which are the word it goes to, how far in front of them the displacement is that is to be written, and the
-  number of its link, with two bits that say whether a vCPU has come there. Only an exit that is linked has a record elsewhere, of 16 bytes, for the list of those that lead to one unit.
+  number of its link. Only an exit that is linked has a record elsewhere, of 16 bytes, for the list of those that lead to one unit.
 - **A unit changes no guest-visible state it did not get from the ARM code**, and calls nothing but stubs.
 
 ```rust
@@ -371,7 +367,7 @@ read to the translator adds it here, with what compares it. There are three kind
 | the word behind a call | whether the unit goes on there | nothing: form only. A return goes where its address says |
 | a switch's words before the branch, its table, and the word before each case | which cases are in the unit | the branch tests the address that it computed, and looks up one that it doesn't know. The cases' own words are in `used` |
 | the pointer of a stub between libraries | the way out behind it | the code compares the pointer that it loaded |
-| `tagged`, `ends`, `splits`, `ways` | where a tag is taken off, where the unit ends, what stands aside | nothing: form only |
+| `tagged`, `ends`, `splits` | where a tag is taken off, where the unit ends | nothing: form only |
 | whether a load of SHA-512's rounds could fault | the rounds as one instruction | the load itself, which faults if it can't be done |
 | `Ctx`, the page size, what the CPU can do | the code | they are part of the key, and of the number that the translation file is for |
 
@@ -584,15 +580,6 @@ impl Cache {
     pub fn is_new(&self, k: &Key) -> bool;
     pub fn place_more(&self, k: Key, since: Moment, units: &[Image], at: &dyn Addresses) -> bool;
     pub fn link_page(&self, k: &Key);
-    /// Which ways the page's conditional branches take, asked for while they run. From `stop_at_ways` on an `int3` stands in the units that are there where each way begins that isn't known, and the first vCPU
-    /// that comes to one takes it out by `pass` and goes on: false if the `int3` was no such. `ways` adds those that were taken since, true if any is new, and `go_by` takes the other `int3`s out.
-    /// All but `pass` take the lock for one unit or some at a time, and call `breathe` between.
-    pub fn stop_at_ways(&self, k: &Key, words: &[u32], known: [&Words; 2], breathe: &mut impl FnMut()) -> bool; // false: nothing is left to ask
-    pub unsafe fn pass(&self, host: u64) -> bool;
-    pub fn ways(&self, k: &Key, words: &[u32], to: &mut Notes, breathe: &mut impl FnMut()) -> bool;
-    pub fn go_by(&self, k: &Key, breathe: &mut impl FnMut());
-    pub fn next_page(&self, after: Option<&Key>) -> Option<Key>;             // for whoever goes over all pages with units, one at a time
-    pub fn next_in_turn(&self, turn: &mut Round, number: u64) -> Option<Key>; // the same for whoever seldom has the time for all of them: each turn begins at another page
     pub fn link(&self, exit: ExitId, to: Found) -> bool;                     // checked under the lock: false if either is gone, or rule 4 forbids it
     /// Where an exit goes, and the code there if this vCPU may enter its page: linked, without a walk. And the same for an address that was not in its table, entered there.
     /// They find it without the lock, and only link or enter it if they can have the lock at once, or once some have come there without. `link` and `enter` as well.
@@ -743,14 +730,13 @@ blocks of 4096 bytes have a head each, written in turns. Then come a table that 
 |---|---|
 | Header | Magic with the form's version, the identity, the batch's place, length, number of records, a 64-bit sum of these and the index |
 | Index | For each record, in 40 bytes: a 64-bit hash of the 16 KiB ARM page, a sum of the record, its place in the batch and the identity, its context, its length, the number of the start that wrote it, its kind, and by a hash of six bits at which words of the page its units are entered |
-| Records | One after the other: units made from a page in a context, each as an `Image` without its words, or what is known of the page |
+| Records | One after the other: units made from a page in a context, each as an `Image` without its words, or what a run has noted |
 
 - **A page is looked up by its hash** (`PageDigest`) when it is first run, and only then are its records read and their sums checked: those alone that may have a unit for the word that is asked for, one of them mostly, though other starts may have made many of the page. A sum finds what disks and machines that stop do: zeros, an end that is missing, bytes of an earlier file or of another record. It is no help against somebody who writes to the file on purpose, who can write to the machine's disk as well.
 - **What a program writes itself isn't kept**, nor looked for (`Cache::is_written`): an engine's code has other addresses and constants in each start. Of 25,634 units that Bun's own code needed in a second start, the file and what was at hand had 88.
 - **A unit has one form, the `Image`, in the file, at hand and on its way into the cache**: a run of bytes with what the cache keeps about it (its entries in 2 or 3 bytes each, the digest of its words, its rows in some 1.5 bytes each, their register maps, the places of its page's address),
   its ways out, its relocations and its code. It is little-endian, has no pointers, and nothing in it depends on a space or an address. So a unit is packed once, when it is made, and placing it copies its code and its notes, and goes once through its ways out and its relocations.
-- **A record is of one of three kinds**, and a kind that the monitor doesn't know is passed over. *Units*: those that were made when somebody needed them. *Anew*: units that stand for all those of the page before them, which a start then doesn't read (`Kept::units` gives those that there are, `Kept::renew` takes the new ones).
-  *Profile*: up to 512 bytes of what earlier runs of the page have shown (`Kept::profiled`), which the store doesn't look into; the last one counts. Units are good for one identity alone, but a profile is for any, so profiles are in batches of their own with an identity that never changes, and whoever writes one says in it by which rules.
+- **A record has units, or what a run has noted** for later ones (below), which is in batches of its own. Monitors up to 0.1.0-beta.9 wrote three other kinds, and notes of pages. A kind that the monitor doesn't know is passed over, and what nobody asks for leaves the file with its batch.
 - **The units that one run made of a page are one in the file** (`image::join`), but for units that were made from other words and what is more than 64 KiB of code: with the entries of all, the newest unit's where two have one, and with the branches from one to
   the other going straight there. So a start finds, checks and places it at once. It is dropped as one, too, if one of its words changes.
 - **What was read, and what is translated in this run, stays at hand**, what was asked for longest ago going first, so the next process with the same page, or a page that comes back after it had to make room, has it from there.
@@ -767,10 +753,10 @@ blocks of 4096 bytes have a head each, written in turns. Then come a table that 
   - **The filter is in memory**: 1,024 bits for each block that is in use, 4 MiB for a file of 8 GiB and 33 for a full one of 64. It tells for nearly every page that the file doesn't have that this is so, without a read.
   - **The rows of the blocks that a run has looked at or written stay in memory**, up to a bound: a page's hash is as good as a random number, so without them nearly every page, and every step of a merge, would read a block of 4096 bytes for some 100 bytes of rows. They take 4 MiB for each GiB of the file, and with 4 GiB for the monitor 16 MiB have room. The block that nobody has looked at for longest goes first.
     What the monitor writes is there before the next one looks, and what was read before a write is not kept. If all of the table's rows have room, 16 blocks beside each other are read at once.
-- **When there is no room left the oldest batch goes**, some at a time and before the room is needed. What this run has asked for of it goes behind the newest once more, once in a run, and so do units made anew and profiles that one of the last 100 starts has asked for. So a full file keeps what is used, never has to begin anew, and
+- **When there is no room left the oldest batch goes**, some at a time and before the room is needed. What this run has asked for of it goes behind the newest once more, once in a run, and so does what runs have noted. So a full file keeps what is used, never has to begin anew, and
   isn't written all the time.
 - **What older translators made leaves the disk before the ring is full.** A monitor with another translator than the file's last one can't use the units that are there. Those of the translator before it stay: a machine that was suspended with that one may go on, and a user may go back
-  to it. The parts of all older ones are given back to the host as holes, by a vCPU that rests, some batches at a time, from the second minute of a run on. Profiles and lists stay, as they are good for any. The head says behind its other fields which translator was before this one, and from which place on
+  to it. The parts of all older ones are given back to the host as holes, by a vCPU that rests, some batches at a time, from the second minute of a run on. Notes of runs and lists stay, as they are good for any. The head says behind its other fields which translator was before this one, and from which place on
   units are this one's, with a sum of their own. The monitors up to 0.1.0-beta.2 neither read nor write that, but every head says who wrote last: so a monitor with another translator than that one knows the one before it at once, and one with the same gives nothing back. **Whoever still counts on a batch that went reads zeros**, and the sum of a record in it is wrong, so
   its page is translated anew: that is so for a machine that goes on with an older monitor, and after a power failure at any moment. If the disk had the head by then and not all of the holes, what is left of those batches stays until the ring comes round to it.
 - **The head says how the last four runs ended that were short of room** (`cache::store::Ends`), behind all else and with a sum of its own: for each one number of the monitor's, which part of its memory should have been for notes about code, for a machine of one size. The monitor
@@ -782,7 +768,7 @@ blocks of 4096 bytes have a head each, written in turns. Then come a table that 
   whoever wants them asks again for up to 300 microseconds. If they haven't come by then, the vCPU goes on without them, as if the file had
   nothing of the page, and translates by itself; the next one finds them, or goes on at once. While a record is on its way nobody asks for it at each unit that is made: again only after 200 microseconds, or an eighth of the time that it has taken by then. So a slow disk costs time in which code runs, and never a vCPU that stands still. What a vCPU at rest needs of the file for its work, such as the oldest batch, is asked for in the same way: it does that another time.
   **So that few are late, a start has the host read ahead what the last one wanted**: a login of macOS wants 1.3 to 1.7 GiB of units, from all over the file however large that is, and 95 % of that is what the login before it wanted (`cache::store::last`).
-  Each run notes which 64 KiB of the file and which blocks of the table it wants in its first minute, and which are the first 256 MiB of them, as a profile of a page that no code has. The next start hands them to the host, those first, up to some 60,000 ranges, and behind them the batches that came since that run began.
+  Each run notes which 64 KiB of the file and which blocks of the table it wants in its first minute, and which are the first 256 MiB of them, in a record of a page that no code has. The next start hands them to the host, those first, up to some 60,000 ranges, and behind them the batches that came since that run began.
   Where there is no note it is all of the table and the newest 4 GiB. The newest are left out where another translator wrote last, or has written before and there is no note, as after an update: its units would be read for nothing. The filter is read ahead always, and the table as a whole if it has no more than 32 MiB.
   A machine that goes on from its state wants other parts and has a note of its own (`cache::store::Begins`). It hands over what that says first and the last start's behind it, and a start never reads the other's note.
   Nothing of the file is kept as it is there, as the host's memory has it already. What was read while a list wrote to the same place is read again.
@@ -809,27 +795,11 @@ blocks of 4096 bytes have a head each, written in turns. Then come a table that 
   not kept, nor is anything while `Sink::room` says that memory is short. The runtime asks before it makes a unit (`Kept::has_room`), as no request for one can be refused: `xlate::MOST_BYTES` are what it takes at
   most. If memory is short, the units at hand go, and then up to an eighth of what the cache notes, a 64th at a time (`Cache::give_back`). No batch or record needs much more than 1 MiB in one piece. The monitor's shares are in its module `shares`.
 - **Whoever makes a unit doesn't read the page's others for it.** It needs the words that they are entered at (`Kept::known`, or `Kept::unit_or_known` for whoever looks for a unit first: one hold of the lock for both), and a small list by itself has these once all of the page's units were read. As long as it is there, a word that it lacks
-  isn't looked for in the file either. A word stays on it when its unit goes, which costs a look. When other units take the place of a page's (`Kept::renew`), or a word of the page changes under them (`Kept::outdate`), the list goes, and the next one is made from what there is then.
+  isn't looked for in the file either. A word stays on it when its unit goes, which costs a look. When a word of the page changes under them (`Kept::outdate`), the list goes, and the next one is made from what there is then.
 - **A unit may be in the file more than once**, as one that was still used when its batch left went there again. One of those that are the same is taken.
 - **Without a file the units at hand are all there is.** The monitor has them always: a program that starts again, mostly at another address, takes its code from there.
 - **It is made on the user's own computer and never leaves it**, as it holds Apple's code in translated form: not shipped, uploaded or put in a report. Deleting the VM deletes it. Deleting
   the file alone costs only time.
-
-### What is learnt while a vCPU has nothing to do
-
-**What is known of a page's code** is its notes: up to 512 bytes for a page and a context, kept in the file beside the units (`Kept::profile`, `Kept::profiled`; the last one counts), by the page's digest. To the store they are bytes. They begin with a version of their own and
-lie in batches with an identity of their own, as they say something of the ARM code and nothing of our translator: another build reads them too. They may be lost at any time. Nothing but speed ever depends on them: a wrong note is no wrong answer.
-
-They say which ways have run: two bits for each conditional branch of the page, by the order of their words, "has gone on" and "has jumped"; neither is "not known".
-- An `int3` stands for a while where each way begins that isn't known, in the units of a page that has run already (`Cache::stop_at_ways`). The first vCPU that comes there puts the byte back and goes on, which costs it an exception, once. Some seconds later `Cache::ways` looks which ones are left. So a way that isn't said was not taken, and one that is said may have been come to otherwise, as what is behind a body that a branch leads over. Of a way that leaves the unit its exit says it, which is linked when a vCPU first comes to it. The monitor asks page after page while a vCPU has nothing to do. It puts at most 5000 of them, and a page's, into the code 60 times a second, as a vCPU in known code comes to all new ones at once, and leaves some 1 M there at a time. A page of which nothing was new two times or more is left out of one turn in two at first, and of seven in eight at last. A way known not to be taken gets its `int3` again in a later round, so it becomes known if it is.
-- What never ran lies behind the rest: while a vCPU has nothing to do, the units of a page are made once more, with the first ways that are known and then each time that the number of them has doubled, and take the places of the old ones in the file (`runtime::renew`), for the next start.
-
-**A vCPU that the ARM system has asleep does it**, once it has watched its word, on a stack of its own (the monitor's `idle`). One vCPU at a time, and only while no vCPU makes a unit that it waits for and the host hasn't kept vCPUs waiting for a CPU for more than an eighth of the time.
-- `breathe` is called at the head of whatever takes long, with no lock held. From one time to the next it is 1 µs mostly, and at most as long as one unit's making, some 20 µs. There the vCPU goes back to its own stack if an interrupt has come, and whichever has nothing to do next goes on with the work. So whoever wakes it waits for that and not for a CPU that wakes up: 4 to 6 µs and not 15 to 35.
-- A vCPU does it only once it has said that it no longer watches its word (`AWAY`). From then on whoever has something for it sends an interrupt, as to one that sleeps, so an interrupt is all that `breathe` has to look for.
-- **So the work's stack goes from one vCPU to another at every `breathe`.** Nothing on it may keep what is one vCPU's: a reference from `percpu::me()`, the vCPU's number, its `Codes`. The switch keeps the registers that a function keeps for its caller; the monitor uses no vector registers.
-- It keeps the rule of those that are `away`: from one lock to the next it holds no address in the code cache, only keys, numbers and copies.
-- A vCPU that the VMM stops comes to that by an interrupt, so the one that works has breathed by then, and touches neither the guest's memory nor the cache until it goes on. At a reset and at the machine's end the monitor ends too, and what is half made with it.
 
 **What a vCPU places is run by others.** Its code, relocations and stubs are written before anybody can come there; then, by a store of 4 aligned bytes, a link or a gate leads to it, and x86 lets no CPU see the second store without the first. The memory may have been code before: it was given back only when every vCPU had been quiet since the last way there was cut. A CPU may still have fetched the old bytes by a wrong guess. So a vCPU that goes into units runs a serializing instruction, `iretq`, if any code was written, or a jump cut or sent to a gate, since it went in last, as both makers' manuals ask for (`Cache::go_in`, and `cache`'s `fresh`, which says too why one that comes there from another unit needs none).
 

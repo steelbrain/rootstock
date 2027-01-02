@@ -5,7 +5,6 @@
     reason = "the tests' vCPUs wait for each other as they like"
 )]
 mod arm;
-pub(crate) mod beside;
 mod cases;
 mod pages;
 mod programs;
@@ -163,8 +162,6 @@ fn machinery(number: u32) -> ! {
     timer();
     naps(number);
     meet();
-    beside::beside(number);
-    meet();
     if number == 0 {
         border();
         deaf();
@@ -203,8 +200,9 @@ fn waits(number: u32) {
         meet();
         return;
     }
-    // What the tests before had.
+    // What the tests before had. None of them ran ARM code, so a stretch may go on since the first.
     stands::tell();
+    stands::forget();
     let held = WANTED.lock();
     let held_at = line!() - 1;
     IS_HELD.store(1, Release);

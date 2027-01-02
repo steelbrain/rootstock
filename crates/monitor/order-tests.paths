@@ -15,8 +15,6 @@ crates/cache/src/pages.rs
 crates/cache/src/parts.rs
 crates/cache/src/queue.rs
 crates/cache/src/runs.rs
-crates/cache/src/stops.rs
-crates/cache/src/ways.rs
 crates/monitor/order-tests.paths
 crates/monitor/src/alone
 crates/monitor/src/alone.rs

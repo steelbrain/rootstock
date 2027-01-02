@@ -41,8 +41,8 @@ use crate::tables::{self, Here};
 use crate::tried::Tried;
 use crate::vcpus::{self, El};
 use crate::{
-    aes, alone, apart, apic, code, codes, counts, guest, heap, hearing, idle, log, minute, noted,
-    patience, percpu, stands, start, store, way, x86,
+    aes, alone, apart, apic, code, codes, counts, guest, heap, hearing, log, minute, patience,
+    percpu, stands, start, store, way, x86,
 };
 
 /// What all vCPUs share.
@@ -59,6 +59,7 @@ struct Machine {
 static MACHINE: Once<Machine> = Once::new();
 
 /// The units at hand, and those of earlier starts.
+#[cfg(feature = "counts")]
 pub(crate) fn kept() -> &'static Kept<'static> {
     MACHINE.get().kept
 }
@@ -223,7 +224,6 @@ pub(crate) fn run(host: &mut Monitor, vcpu: &mut Vcpu, translator: &mut impl Tra
     }
     #[cfg(feature = "counts")]
     let translator = &mut counts::Timed(translator);
-    let translator = &mut idle::Hurried(translator);
     #[cfg(feature = "checks")]
     let translator = &mut crate::checks::again::Twice(translator);
     runtime.run(vcpu, host, translator)
@@ -1199,15 +1199,12 @@ impl Monitor {
         MACHINE.get().kept.known(digest, key.ctx, &mut known);
         cache().known(&key, &mut known);
         cache().tagged(key.frame, &mut tagged);
-        let profile = MACHINE.get().kept.profile(digest, key.ctx);
-        let notes = profile.and_then(|profile| unit::notes::Notes::decode(profile.bytes(), words));
-        let ways = notes.map(|notes| notes.all_ways(words));
         let mut reads = Reads {
             host: self,
             vcpu,
             va_page: key.va_page,
         };
-        let hints = (&known, &tagged[..], ways.as_ref());
+        let hints = (&known, &tagged[..]);
         match again::make(
             &unit,
             (words, key.ctx),
@@ -1688,7 +1685,6 @@ impl Monitor {
         cache().away(self.here.number);
         note_ends(&cache().room());
         store::finish(MACHINE.get().kept);
-        noted::tell();
         hearing::tell_all();
         stands::tell();
         #[cfg(feature = "selftest")]

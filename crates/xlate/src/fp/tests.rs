@@ -1920,7 +1920,6 @@ fn alone(word: u32, ctx: Ctx, plan: &Plan) -> Unit {
         tagged: &[],
         ends: &unit::Words::NONE,
         splits: &unit::Words::NONE,
-        ways: None,
         plan,
         limit: 1,
     };

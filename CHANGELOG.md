@@ -8,6 +8,11 @@ QEMU, must have the same one.
 
 ## Unreleased
 
+### Changed
+
+- While the machine rested, Rootstock looked which ways the branches of programs go, and translated the same code once more by that, for the next start. It no longer does, which saves 40 to
+  70 seconds of processor time in a new machine's first hour. What was translated so took a fifth more room, and no program that we timed was steadily faster by it.
+
 ## 0.1.0-beta.10 - 2027-01-02
 
 Monitor ABI 8, as in 0.1.0-beta.9. **On arm64 hosts use this version and not 0.1.0-beta.9**, whose guests end there if they have more than one virtual CPU. A machine that was suspended under beta.3 or a later one can go

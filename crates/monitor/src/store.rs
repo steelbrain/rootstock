@@ -17,7 +17,7 @@ use crate::counts::{self, What};
 use crate::layout::PAGE;
 use crate::lock::Lock;
 use crate::shares::{self, Shares, Short};
-use crate::{apart, heap, hearing, log, noted, patience, start, x86};
+use crate::{apart, heap, hearing, log, patience, start, x86};
 
 /// Of the file no more than this is used.
 const STORE_MAX: u64 = 64 << 30;
@@ -214,12 +214,10 @@ fn made(plan: &Plan, shares: Shares, begins: Begins) -> Kept<'static> {
     WORK.store(shares.work, Relaxed);
     let mut room = Room::of(shares.kept as usize);
     if start::boot().store_len != 0 {
-        noted::begin();
         // `ends` has made them, and told the VMM.
         PLACES.store(heap::reach(start::boot().heap.at).cast(), Relaxed);
     } else {
-        let others = room.profiles + room.entries;
-        (room.at_hand, room.waiting) = (shares.kept as usize - others, 0);
+        (room.at_hand, room.waiting) = (shares.kept as usize - room.entries, 0);
     }
     let MadeBy {
         sources,
@@ -594,7 +592,8 @@ pub(crate) fn zeros(len: usize, spare: u64) -> Option<Vec<u8>> {
 }
 
 /// Whether the heap has twice as much as is for what is made for a moment: for whoever can do without, and stands back where vCPUs need the
-/// memory. The checks do, which make every unit once more on each vCPU, and what is done in idle time.
+/// memory. The checks do, which make every unit once more on each vCPU.
+#[cfg(feature = "checks")]
 pub(crate) fn has_room_to_spare() -> bool {
     heap::left() * PAGE > 2 * WORK.load(Relaxed)
 }

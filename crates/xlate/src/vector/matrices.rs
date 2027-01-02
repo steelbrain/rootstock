@@ -271,7 +271,6 @@ mod tests {
             tagged: &[],
             ends: &Words::NONE,
             splits: &Words::NONE,
-            ways: None,
             plan: &Plan::new(features),
             limit: words.len() as u32,
         };

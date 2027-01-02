@@ -50,9 +50,7 @@ bounds! {
     LinkAsleep "links as a page fell asleep" [],
     /// The same, and the page of one came to another run.
     LinkRun "links as a page changed its run" [],
-    /// There were more profiles of pages at hand than may be.
-    Profiles "profiles at hand" ["cache/store/kept.rs profiles"],
-    /// The same of the words that a page's units are entered at. The cost is that of reading them all.
+    /// More words that pages' units are entered at were at hand than may be. The cost is that of reading them all.
     Entries "words that units are entered at" ["cache/store/kept.rs entries"],
     /// A page in a vCPU's x86 tables, whose program's tables went for another program's. The cost is that of the fault that has it
     /// again, from the walk of ARM's tables on.

@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use std::vec::Vec;
 
 use super::guest::{
-    All, Do, EVENTS, Event, HELPS, History, KERNEL_FRAME, KERNEL_TABLE, KERNEL_UNITS, Went, run,
+    All, Do, EVENTS, Event, History, KERNEL_FRAME, KERNEL_TABLE, KERNEL_UNITS, Went, run,
 };
 use super::tlb::{
     Drop, KERNEL, KERNEL_ROOT, OFF, PAGE, PAGES, PART, PARTS, Program, ROW, block, page,
@@ -21,7 +21,7 @@ use super::tlb::{
 use super::turns::{Choice, EVERYBODY_WAITS, Ran, every};
 use Do::{
     Await, Back, Bl, Branch, Call, Code, Dsb, KernelBl, KernelRet, Loop, Met, Ret, Run, Sleep,
-    Start, Stops, Tell, Tlbi, Unkept, Write,
+    Start, Tell, Tlbi, Unkept, Write,
 };
 
 const GLOBAL: bool = true;
@@ -106,7 +106,6 @@ fn needs(history: &History) -> impl Iterator<Item = Event> {
         (Event::Other, true),
         (Event::Waits, waits && others),
         (Event::Overtaken, changes && others),
-        (Event::Stopped, any(&|does| matches!(does, Stops)) && others),
         (Event::Met, any(&|does| matches!(does, Met))),
     ];
     needs
@@ -6488,7 +6487,7 @@ fn random(number: u64) -> History {
         let mut list = Vec::new();
         for _ in 0..3 + random.below(6) {
             let va = random.below(PARTS) * PART + random.below(2) * PAGE;
-            match random.below(21) {
+            match random.below(20) {
                 0..5 => list.push(Run(va)),
                 5 => {
                     let by = [PAGE, PART][random.below(2) as usize];
@@ -6503,9 +6502,8 @@ fn random(number: u64) -> History {
                 12 => list.push(Sleep(0)),
                 13 => list.push(Back(va)),
                 14 | 15 => list.extend([Run(va), Back(va)]),
-                16 => list.push(Stops),
-                17 => list.extend([Call(va), KernelBl(va ^ PAGE)]),
-                18 => list.push(KernelRet(va)),
+                16 => list.extend([Call(va), KernelBl(va ^ PAGE)]),
+                17 => list.push(KernelRet(va)),
                 _ => kernel_step(random, global, &mut list),
             }
         }
@@ -7287,65 +7285,6 @@ fn what_the_end_of_a_program_took_stays_away_where_a_block_says_something_else()
             hold_some(&history);
             hold_stops(&history, &[(0, 1, 200)], &[1, 2, 0]);
         }
-    }
-}
-
-/// Two pages of program A, the second one's address and frame, and the entry that leads to it. B has the first one too, and another second one.
-fn two_pages(is_far: bool, global: bool) -> (BTreeMap<u64, u64>, u64, u64, u64) {
-    let mut words = tables(
-        &[
-            &[Some(0), Some(1)],
-            &[Some(2), Some(3)],
-            &[Some(0), Some(1)],
-        ],
-        global,
-    );
-    words.insert(last(2), page(frame(0), global));
-    if is_far {
-        (words, PART, frame(PAGES), last(1))
-    } else {
-        (words, PAGE, frame(1), last(0) + 8)
-    }
-}
-
-/// A vCPU is at a stop, and before it is let on somebody puts all of them back, and has new ones. Or its unit goes meanwhile: another
-/// program takes the page over, its code is another now, or others need the memory.
-#[test]
-fn who_is_at_a_stop_goes_on_whatever_has_become_of_it() {
-    let goes = [Run(0), Run(PAGE)];
-    let ic = Tlbi(Drop::Code(frame(0)), EVERYWHERE);
-    let again = [&[ic][..], &goes, &[Stops, Dsb], &goes, &[Stops]].concat();
-    let needs = [0, 1, 2].map(|of| [0, 1, 2, 3].map(|n| Run(PART + (of * 4 + n) * 4)));
-    let needs = needs.map(|its| [&its[..], &[Stops]].concat()).concat();
-    // Of those the unit is mostly gone by the next stops. With some after each, somebody is at one that goes.
-    let often = (0..12).flat_map(|n| [Run(PART + n * 4), Stops]).collect();
-    let same = &[Event::Other][..];
-    for (program, its, units, lacks) in [
-        (A, vec![Stops, Stops], 32, same),
-        // With the same tables.
-        ((B.0, A.1), again.clone(), 32, same),
-        (
-            A,
-            [&[Code(frame(0)), Dsb], &again[..]].concat(),
-            32,
-            &[][..],
-        ),
-        (A, needs.repeat(2), 6, &[Event::Other, Event::Stopped]),
-        (A, often, 6, same),
-    ] {
-        let first = [&goes[..], &[Tell, Await(2), Tell]].concat();
-        let history = History {
-            words: tables(&[&[Some(0), Some(1)]], false),
-            cpus: vec![
-                (A, [first, goes.repeat(3)].concat()),
-                (
-                    program,
-                    [&[Await(1), Stops, Tell, Await(3)], &its[..]].concat(),
-                ),
-            ],
-            units,
-        };
-        hold_without(lacks, &history);
     }
 }
 
@@ -8385,112 +8324,4 @@ fn who_has_a_page_by_a_block_is_told_for_as_long_as_that_is_in_any_run() {
         &[(0, 1, 120), (1, 0, 0), (0, 0, 0), (2, 0, 0), (1, 0, 0)],
         &[2, 1],
     );
-}
-
-/// The addresses of two pages of a program, with their frames and what changes them: who does these is every vCPU that there is, and who has
-/// their units stop is none.
-struct Helped {
-    words: BTreeMap<u64, u64>,
-    pages: [(u64, u64); 2],
-    entry: u64,
-}
-
-fn helped(is_far: bool, global: bool) -> Helped {
-    let (words, second, its, entry) = two_pages(is_far, global);
-    let pages = [(frame(0), 0), (its, second)];
-    Helped {
-        words,
-        pages,
-        entry,
-    }
-}
-
-impl Helped {
-    fn runs(&self) -> [Do; 2] {
-        [Run(0), Run(self.pages[1].1)]
-    }
-
-    /// The code of one of the pages changes.
-    fn code(&self, page: usize) -> [Do; 4] {
-        let its = self.pages[page].0;
-        [Code(its), Dsb, Tlbi(Drop::Code(its), EVERYWHERE), Dsb]
-    }
-
-    /// The second page is another one, by a `TLBI` for it alone, and is there again.
-    fn leaves(&self, global: bool) -> [Do; 8] {
-        let (its, at) = self.pages[1];
-        let tlbi = Tlbi(page_of(at, Some(1), true), EVERYWHERE);
-        [
-            Write(self.entry, page(frame(21), global)),
-            Dsb,
-            tlbi,
-            Dsb,
-            Write(self.entry, page(its, global)),
-            Dsb,
-            tlbi,
-            Dsb,
-        ]
-    }
-
-    /// Nobody waits for the one that helps: it may stop anywhere, for as long as all others take.
-    fn hold(&self, lacks: &[Event], cpus: Vec<(Program, Vec<Do>)>, units: usize) {
-        let helper = cpus.len() - 1;
-        let history = History {
-            words: self.words.clone(),
-            cpus,
-            units,
-        };
-        hold_without(lacks, &history);
-        hold_stops(&history, &[(helper, 1, 200)], &[0, 1, 2, helper]);
-        hold_stops(&history, &[(helper, 1, 200)], &[1, 2, 0, helper]);
-        // The second one may need some 200 steps to where its change meets anybody.
-        hold_stops(
-            &history,
-            &[(helper, 3, 120), (0, 7, 260)],
-            &[helper, 1, 2, 0],
-        );
-        hold_stops(
-            &history,
-            &[(helper, 3, 120), (1, 7, 260)],
-            &[helper, 2, 0, 1],
-        );
-    }
-}
-
-/// Units are stopped and dropped all at once, and vCPUs come back to the middle of them.
-#[test]
-fn units_are_stopped_by_nobody_as_every_vcpu_comes_back_to_them() {
-    for (is_far, global) in [(false, false), (true, GLOBAL)] {
-        let its = helped(is_far, global);
-        let runs = its.runs();
-        let back = [Run(0), Back(0), Back(its.pages[1].1), Run(0)];
-        let does =
-            |changes: &[Do]| [&runs[..], &[Tell, Await(4)], &back, changes, &back, &runs].concat();
-        let others = [3 * PAGE, PART + 2 * PAGE, PART + 3 * PAGE].map(Run);
-        its.hold(
-            &[],
-            vec![
-                (A, does(&its.code(0))),
-                (A, does(&others)),
-                (A, does(&its.leaves(global))),
-                (HELPS, vec![Await(3), Start, Stops, Stops, Stops, Stops]),
-            ],
-            12,
-        );
-    }
-}
-
-/// A random history, and one beside its vCPUs that has units stop.
-fn helped_at_random(number: u64, mut history: History) -> History {
-    let count = 2 + Random::new(!number >> 1).below(6);
-    history.cpus.push((HELPS, vec![Stops; count as usize]));
-    history
-}
-
-#[test]
-fn no_vcpu_runs_what_it_may_not_in_random_histories_with_help() {
-    hold_random_ones(|number| {
-        let of = [random, random_of_shapes][number as usize % 2];
-        helped_at_random(number, of(number))
-    });
 }

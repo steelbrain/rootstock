@@ -58,13 +58,6 @@ impl Random {
         ends
     }
 
-    /// Which way branches are said to go: any.
-    fn ways(&mut self) -> Words {
-        let mut ways = Words::NONE;
-        ways.0.iter_mut().for_each(|all| *all = self.next());
-        ways
-    }
-
     /// Where units are to end wherever that is, as at a breakpoint: at the places that are known, and seldom at others.
     fn splits(&mut self, known: &Words) -> Words {
         let mut splits = known.clone();
@@ -164,13 +157,11 @@ impl<T: Translate> Translate for Misled<T> {
         let Misled { translator, random } = self;
         for _ in 0..TRIES {
             let (ends, tagged) = (random.ends(hints.ends), random.tagged(hints.tagged, entry));
-            let ways = [random.ways(), random.ways()];
             let splits = random.splits(hints.splits);
             let hints = Hints {
                 tagged: &tagged,
                 ends: &ends,
                 splits: &splits,
-                ways: (random.below(4) != 0).then_some([&ways[0], &ways[1]]),
             };
             // The first time to see which words it lists by these hints. Then all others change.
             let mut made = |words: &[u32], random: &mut Random, out: &mut Unit| {

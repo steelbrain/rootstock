@@ -123,13 +123,6 @@ pub(crate) struct Step {
     pub(crate) switch: Option<u8>,
     /// The pages of programs are open to EL1 as it starts: [`Region::open_for_users`].
     pub(crate) open: bool,
-    /// Its code is not on the way of those that have run: [`Region::put_aside`].
-    pub(crate) aside: bool,
-    /// Of a conditional branch that was seen: 1 if it went on to the next step, and 2 if to its target.
-    pub(crate) went: u8,
-    /// It is a [leader](Step::leader) only as it stands aside: whoever comes from elsewhere may have other registers there than
-    /// the step before it leaves, and some of what is emitted counts on those.
-    pub(crate) follows: bool,
     /// How many instructions the loop has that begins here, if they are at most [`SHORT`], and else 0.
     pub(crate) turns: u8,
     pub(crate) pair: Pair,
@@ -284,54 +277,6 @@ impl Region {
     pub(crate) fn find(&self, word: i64) -> Option<usize> {
         let place = self.places.of(word);
         place.filter(|&place| !(self.leaves && place == self.entry))
-    }
-
-    /// Finds the steps that nothing leads to by the ways that conditional branches were seen to take, on to the next step and to
-    /// their targets. A branch that was never seen, or both ways, may go either way.
-    pub(crate) fn put_aside(&mut self, [on, to]: [&Words; 2], buffers: &mut Buffers) {
-        let Region {
-            steps, switches, ..
-        } = self;
-        for step in steps.iter_mut().filter(|step| step.kind == Kind::Cond) {
-            step.went = u8::from(on.has(step.word)) | u8::from(to.has(step.word)) << 1;
-        }
-        let one = |step: &Step| matches!(step.went, 1 | 2);
-        if !steps.iter().any(one) {
-            return;
-        }
-        steps.iter_mut().for_each(|step| step.aside = true);
-        let open = &mut buffers.open;
-        open.clear();
-        open.push(self.entry as u32);
-        while let Some(at) = open.pop() {
-            let mut at = at as usize;
-            while let Some(step) = steps.get_mut(at).filter(|step| step.aside) {
-                step.aside = false;
-                let (one, word) = (one(step), step.word);
-                if !one || to.has(word) {
-                    open.extend(step.to().map(|to| to as u32));
-                }
-                if let Some(switch) = step.switch {
-                    open.extend(&switches[usize::from(switch)]);
-                }
-                if !step.next || one && !on.has(word) {
-                    break;
-                }
-                at += 1;
-                if steps.get(at).is_none_or(|next| next.word != word + 1) {
-                    break;
-                }
-            }
-        }
-        // Whoever goes there comes by a jump, so it begins as every place that jumps lead to.
-        for at in 1..steps.len() {
-            let [before, step] = [&steps[at - 1], &steps[at]];
-            if step.aside && !before.aside && before.next && before.word + 1 == step.word {
-                steps[at].follows = !step.leader;
-                steps[at].leader = true;
-            }
-        }
-        self.stretches.find(&self.steps);
     }
 
     /// For EL1: decides where the pages of programs stay open from one LDTR or STTR to the next, as opening
@@ -877,9 +822,6 @@ fn steps(from: Start<'_>, reached: Reached, leaves: bool, buffers: &mut Buffers)
             },
             switch,
             open: false,
-            aside: false,
-            went: 0,
-            follows: false,
             turns: 0,
             pair: Pair::No,
         });

@@ -196,7 +196,8 @@ fn a_search_for_changed_units_drops_all_of_them_though_others_get_their_slots() 
 /// Has a page in the place of another one with all of its slots, at the same address, and the other one with a single unit again.
 fn swap(b: &Bench, [old, new]: [Key; 2], units: &[Unit]) {
     let slots = |key: &Key| {
-        let mut slots = b.cache.slots_of(key);
+        let inner = b.cache.inner.lock();
+        let mut slots = slots_of(&inner.pages[key].starts);
         slots.sort_unstable();
         slots
     };
@@ -232,89 +233,4 @@ fn units_that_get_the_slots_of_a_page_that_is_linked_lead_to_nothing_of_it() {
     }
     #[cfg(not(feature = "orders"))]
     b.cache.assert_books(&b.at);
-}
-
-#[test]
-fn units_that_get_the_slots_of_a_page_that_is_asked_for_its_ways_are_not_taken_for_its_own() {
-    /// What is asked of the page.
-    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-    enum Ask {
-        Stop,
-        GoBy,
-        Ways,
-    }
-    // The second time that a page is asked to stop lies between the copy of what its unit says and the stops.
-    for (ask, when) in [
-        (Ask::Stop, 1),
-        (Ask::Stop, 2),
-        (Ask::GoBy, 1),
-        (Ask::Ways, 1),
-    ] {
-        let two = TwoBranches::new();
-        let b = &two.b;
-        let [old, new] = [key(1, A), key(9, A)];
-        b.place(old, &two.unit).unwrap();
-        let mut others = 0;
-        let mut others_do = || {
-            others += 1;
-            if others != when {
-                return;
-            }
-            let had = b.cache.slots_of(&old);
-            b.change(old.frame);
-            b.cache.quiet(0);
-            let unit = b.place(new, &two.unit).unwrap();
-            assert_eq!([unit.unit.slot][..], had);
-            match ask {
-                Ask::Stop => {}
-                Ask::GoBy => assert!(two.stop(&new, &Notes::new(&two.words))),
-                Ask::Ways => {
-                    assert!(two.stop(&new, &Notes::new(&two.words)));
-                    assert!(two.come(unit, 2));
-                }
-            }
-        };
-        let [on, jumped] = [&Words::NONE; 2];
-        match ask {
-            Ask::Stop => {
-                let has = b
-                    .cache
-                    .stop_at_ways(&old, &two.words, [on, jumped], &mut others_do);
-                assert!(!has);
-                assert_eq!(two.stops(b.find(&new, 0).unwrap()), [0; 0]);
-            }
-            Ask::GoBy => {
-                b.cache.go_by(&old, &mut others_do);
-                assert!(!two.stops(b.find(&new, 0).unwrap()).is_empty());
-            }
-            Ask::Ways => {
-                let mut known = Notes::new(&two.words);
-                let is_new = b.cache.ways(&old, &two.words, &mut known, &mut others_do);
-                assert!(!is_new);
-            }
-        }
-        assert!(others >= when, "{ask:?}");
-    }
-}
-
-#[test]
-fn a_page_s_new_unit_gets_no_stops_for_the_places_of_the_one_before() {
-    let two = TwoBranches::new();
-    let (b, page) = (&two.b, key(1, A));
-    b.place(page, &two.unit).unwrap();
-    let mut others = 0;
-    let mut others_do = || {
-        others += 1;
-        if others == 2 {
-            let had = b.cache.slots_of(&page);
-            b.change(page.frame);
-            b.cache.quiet(0);
-            let unit = b.place(page, &piece(3, 0)).unwrap();
-            assert_eq!([unit.unit.slot][..], had);
-        }
-    };
-    let known = [&Words::NONE; 2];
-    assert!(!(b.cache).stop_at_ways(&page, &two.words, known, &mut others_do));
-    assert_eq!(others, 2);
-    assert_eq!(b.cache.stops(), 0);
 }

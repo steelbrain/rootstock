@@ -21,7 +21,7 @@ use crate::rest::{self, Cpu, Word};
 use crate::start::{boot, physical};
 use crate::waits;
 use crate::x86::{self, rdtsc, wrmsr};
-use crate::{apart, apic, hearing, idle, minute, own, stands};
+use crate::{apart, apic, hearing, minute, own, stands};
 
 pub(crate) use stands::waited;
 
@@ -398,7 +398,7 @@ pub(crate) fn is_waited_for() -> bool {
     })
 }
 
-/// [`rest::nap`], also for the [work](idle) that lets interrupts in. The timer's own could come between setting it and the sleep,
+/// [`rest::nap`], for whoever lets interrupts in as well. The timer's own could come between setting it and the sleep,
 /// if the host has no CPU for this one there, and nothing would end that sleep. Where [no interrupt may come in](may_wait) it does
 /// nothing, and the wait spins.
 pub(crate) fn nap() {
@@ -549,9 +549,7 @@ pub(crate) fn rest_behind<T>(
             counts::listens(What::Spare);
             return true;
         }
-        let mut worked = false;
-        without_work(|| worked = hearing::within(hearing::What::Spare, idle::go_on));
-        worked
+        false
     };
     minute::resting(|| rest::rest(&Own, (&own().word, least), look, spare))
 }

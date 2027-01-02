@@ -263,8 +263,6 @@ const STAMP: u32 = 27;
 const MORE: u32 = STAMP + 5;
 /// Where the unit's word begins, for whoever asks: one of the `nop`s.
 const NOPS: u32 = STAMP - 3;
-/// What a word is said to be when somebody asks which ways are taken: `cbz x0` to itself.
-const BRANCH: u32 = 0xb400_0000;
 
 /// What a unit has behind that where they are of many sizes: a branch to an address in a register, of which this is the displacement,
 /// its lookup, and four bytes that say how many follow, each by [`filling`].
@@ -702,13 +700,6 @@ impl Vcpu<'_> {
             let turn = self.random.below(64) as usize;
             assert_eq!(self.cache.look_over_table(Ctx(0), turn), None);
         }
-        let nop = host + u64::from(NOPS);
-        // SAFETY: an instruction's first byte, which the cache writes with atomic stores.
-        let byte = unsafe { &*(nop as *const AtomicU8) }.load(Ordering::Acquire);
-        assert!(matches!(byte, 0x90 | INT3), "{byte:#x} is neither");
-        // SAFETY: this vCPU is in the unit.
-        let goes_on = byte != INT3 || unsafe { self.cache.pass(nop) };
-        assert!(goes_on, "nobody put an int3 there");
         // SAFETY: the jump's displacement, which the cache writes with atomic stores.
         let distance = unsafe { &*((host + u64::from(STAMP) + 1) as *const AtomicU32) };
         let distance = distance.load(Ordering::Acquire).cast_signed();
@@ -1062,12 +1053,11 @@ fn no_vcpu_runs_what_made_room_where_thousands_of_pages_are_in_the_way() {
 fn run(world: &World) {
     let kind = world.kind;
     const ROUNDS: u64 = 10;
-    let (mut did, mut taken_over, mut passed, mut stood, mut gone) = (Did::default(), 0, 0, 0, 0);
+    let (mut did, mut taken_over, mut stood, mut gone) = (Did::default(), 0, 0, 0);
     for number in 0..ROUNDS {
-        let (more, [taken, stops, stands, went]) = round(world, number);
+        let (more, [taken, stands, went]) = round(world, number);
         did.add(&more);
         taken_over += taken;
-        passed += stops;
         stood += stands;
         gone += went;
         // Each is a third of what it usually is, or less. Without marks a page is taken over only in the short time that it is
@@ -1076,20 +1066,19 @@ fn run(world: &World) {
             && did.followed > 4_000
             && did.looked_up > 30
             && did.kept > 100
-            && passed > 200
             && (kind == Kind::Bare || taken_over > 200)
             && (kind != Kind::Calls || did.returned > 1_000 && did.met > 100)
             && stood > 5
             && (world.sizes == Sizes::One || did.large > 100 && gone > 500 && did.guessed > 100)
         {
             std::println!(
-                "{did:?}, {taken_over} pages taken over, {passed} stops passed, {stood} times all stood, {gone} units made room"
+                "{did:?}, {taken_over} pages taken over, {stood} times all stood, {gone} units made room"
             );
             return;
         }
     }
     panic!(
-        "too little happened in {ROUNDS} rounds: {did:?}, {taken_over} pages were taken over, {passed} stops passed, {stood} times all stood, {gone} units made room"
+        "too little happened in {ROUNDS} rounds: {did:?}, {taken_over} pages were taken over, {stood} times all stood, {gone} units made room"
     );
 }
 
@@ -1133,8 +1122,8 @@ fn assert_all_can_be_had(cache: &Cache, world: &World, addresses: &At) {
     panic!("no unit can have all of the area any more");
 }
 
-/// What the vCPUs did, the pages taken over, the stops that they came to, and how often everybody stood still.
-fn round(world: &World, number: u64) -> (Did, [u64; 4]) {
+/// What the vCPUs did, the pages taken over, and how often everybody stood still.
+fn round(world: &World, number: u64) -> (Did, [u64; 3]) {
     let is_marking = world.kind != Kind::Bare;
     let seeds = number << 16;
     let tables = TABLES * world.entries as usize * size_of::<Entry>();
@@ -1213,30 +1202,11 @@ fn round(world: &World, number: u64) -> (Did, [u64; 4]) {
                 }
             });
         }
-        // And one looks which ways are taken.
-        let (looks, seen) = (&cache, &guest);
-        scope.spawn(move || {
-            let _ends = Ends(&seen.stop);
-            let (mut last, mut turns) = (None, 0);
-            let words = vec![BRANCH; world.words as usize];
-            while !seen.is_over() {
-                seen.stand();
-                last = looks.next_page(last.as_ref());
-                if let Some(key) = &last {
-                    looks.go_by(key, &mut || ());
-                    looks.stop_at_ways(key, &words, [&Words::NONE; 2], &mut || ());
-                }
-                turns += 1;
-                if turns > seen.turns.load(Ordering::Relaxed) {
-                    std::thread::yield_now();
-                }
-            }
-        });
         // And one has everybody stand still, wherever they are, and compares the books with what there is.
         let stands = {
             let (cache, guest) = (&cache, &guest);
-            // The two, the one that looks, and the one that changes.
-            let threads = world.vcpus + 4;
+            // The two, and the one that changes.
+            let threads = world.vcpus + 3;
             scope.spawn(move || {
                 let _ends = Ends(&guest.stop);
                 let (mut random, mut stood) = (Random((seeds + 3) << 32), 0);
@@ -1287,14 +1257,6 @@ fn round(world: &World, number: u64) -> (Did, [u64; 4]) {
         }
         let stood = stands.join().unwrap();
         let tally = cache.tally();
-        (
-            all,
-            [
-                tally.taken_over,
-                cache.stops_passed() as u64,
-                stood,
-                tally.gone_for_code,
-            ],
-        )
+        (all, [tally.taken_over, stood, tally.gone_for_code])
     })
 }

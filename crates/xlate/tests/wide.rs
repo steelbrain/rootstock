@@ -15,7 +15,6 @@ fn unit(words: &[u32], ctx: Ctx, plan: &Plan) -> Unit {
         tagged: &[],
         ends: &Words::NONE,
         splits: &Words::NONE,
-        ways: None,
         plan,
         limit: words.len() as u32,
     };

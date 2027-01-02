@@ -1,6 +1,5 @@
 //! Code of a program that goes another way than before for the first time, at one conditional branch after the other: what the machine
-//! does then that it doesn't do again. The code of both ways is made when the first of them runs. With `--rest` there is a pause before,
-//! in which a machine may have got ready to see it.
+//! does then that it doesn't do again. The code of both ways is made when the first of them runs.
 use crate::cases::common::{END, Program, TEXT, frame_of, run_el0};
 use crate::cases::{Samples, now};
 use crate::mmu::{Granule, climb};
@@ -35,7 +34,6 @@ extern "C" fn main() {
     for page in pages().chain(pages()) {
         run_el0(page, 0, 0);
     }
-    crate::psci::rest();
     for name in [
         "another way for the first time",
         "the same way again",

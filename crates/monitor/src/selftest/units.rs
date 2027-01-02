@@ -47,16 +47,6 @@ impl Bytes {
     }
 }
 
-impl Bytes {
-    /// The unit is of all [`WORDS`], and these bytes are where the second and the third begin.
-    pub(super) fn begins(mut self, [on, to]: [u32; 2]) -> Bytes {
-        self.0.entries.push(EntryPoint { word: 0, host: 0 });
-        self.0.used.push(0..3);
-        self.0.side.extend([row(0, 0), row(on, 1), row(to, 2)]);
-        self
-    }
-}
-
 /// The cache of the machine, for whichever test runs. The first vCPU makes it.
 static CACHE: Once<Cache> = Once::new();
 

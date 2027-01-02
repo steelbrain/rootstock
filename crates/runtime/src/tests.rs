@@ -16,10 +16,9 @@ use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
 
-use cache::store::{Act, File, Identity, InMemory, Profile, Room, Sink};
+use cache::store::{Act, File, Identity, InMemory, Room, Sink};
 use cache::{Area, Asked, BREAKPOINTS, Gates, Level, Lines, Mapping, MarkSet};
 use state::{Cpu, Features, Flags, to_arm, wide::Layout};
-use unit::notes::Ways;
 use unit::{EntryPoint, Exit, Home, Low, MapId, Reloc, Row};
 
 use super::*;
@@ -285,8 +284,6 @@ struct Translator {
     low: Option<([u32; 2], u8, bool)>,
     /// What lies behind a [`LOAD`]'s code in its unit.
     behind: Follows,
-    /// The context of each unit, and the ways that it was told of.
-    ways: Vec<(Ctx, Option<[Words; 2]>)>,
 }
 
 impl Translator {
@@ -333,8 +330,6 @@ impl Translate for Translator {
         out: &mut Unit,
     ) -> bool {
         self.made += 1;
-        self.ways
-            .push((ctx, hints.ways.map(|ways| ways.map(Words::clone))));
         // The offset is from the first word, whatever the entry, and may be before it.
         let mut found = [0; 8];
         assert!(peek.read(-16, &mut found));
@@ -1677,7 +1672,6 @@ fn ready<T>(
         low: None,
         behind: Follows::Next,
         words: 0,
-        ways: Vec::new(),
     };
     machine.x1 = translator.home(1);
     let mut runtime = Runtime::new(&cache, &addresses, &plan, 0);
@@ -2492,59 +2486,6 @@ fn runs_in_a_row(limit: usize, code: usize, short: bool) -> [Did; 3] {
             copies,
         }
     })
-}
-
-#[test]
-fn units_of_another_translator_are_made_with_what_is_known_of_the_page_at_once() {
-    // A conditional branch, which nobody comes to.
-    static WITH_BRANCH: [u32; PROGRAM.len() + 1] = {
-        let mut words = [0x5400_0040; PROGRAM.len() + 1];
-        words
-            .split_at_mut(PROGRAM.len())
-            .0
-            .copy_from_slice(&PROGRAM);
-        words
-    };
-    let mut page = vec![0; PAGE_WORDS];
-    page[..WITH_BRANCH.len()].copy_from_slice(&WITH_BRANCH);
-    let disk = Disk::default();
-    let run = |settings| {
-        let identity = Identity {
-            settings,
-            ..IDENTITY
-        };
-        let kept = Kept::open(&disk, identity, Room::of(8 << 20));
-        let setup = Setup {
-            program: &WITH_BRANCH,
-            device: false,
-            ..DEVICE
-        };
-        let ways = ready(setup, Some(&kept), |machine, vcpu, runtime, translator| {
-            assert_eq!(runtime.run(vcpu, machine, translator), Stopped::Left);
-            core::mem::take(&mut translator.ways)
-        });
-        (kept, ways)
-    };
-    let (kept, ways) = run(0);
-    assert!(ways.iter().all(|(_, ways)| ways.is_none()));
-    let ctx = ways[0].0;
-    let mut notes = Notes::new(&page);
-    let on = Ways {
-        on: true,
-        jumped: false,
-    };
-    assert!(notes.went(0, on));
-    let profile = Profile::new(&notes.encode()).unwrap();
-    kept.profiled(PageDigest::of(&page), ctx, &profile);
-    assert!(kept.save() && kept.save());
-    assert!(run(0).1.is_empty(), "all is in the file");
-    let known = notes.all_ways(&page);
-    assert!(known[0].has(PROGRAM.len() as u32));
-    let (_, ways) = run(1);
-    assert_eq!(ways[0].0, ctx);
-    for (its, ways) in ways {
-        assert_eq!(ways, (its == ctx).then(|| known.clone()));
-    }
 }
 
 /// What a program writes has other addresses and constants in each start.

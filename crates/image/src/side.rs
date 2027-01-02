@@ -415,8 +415,7 @@ impl<'a> Side<'a> {
             .find(|row| row.word == word)
     }
 
-    /// The same among all rows. A unit that was seen to run has its loops together and what never ran behind the rest, so a word can
-    /// be behind a later one. A page of units from the file has thousands of rows, so those of other words are gone over without unpacking
+    /// The same among all rows. A unit goes on where a jump leads, so a word can be behind a later one. A page of units from the file has thousands of rows, so those of other words are gone over without unpacking
     /// them.
     pub fn way_in_any(self, word: u32) -> Option<Row> {
         let (mut bytes, mut now) = (self.bytes, self.start(0)?);

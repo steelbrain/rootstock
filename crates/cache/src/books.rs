@@ -311,7 +311,7 @@ impl Inner {
             .collect();
         assert_eq!(exits.len(), all.len(), "linked exits");
         for (level, exit) in exits {
-            let number = self.code[level].area.load(exit + EXIT_LINK) & NO_LINK;
+            let number = self.code[level].area.load(exit + EXIT_LINK);
             assert_eq!(all[&number].exit, exit, "link {number}");
         }
         let mut listed = 0;

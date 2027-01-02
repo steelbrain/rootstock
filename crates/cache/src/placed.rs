@@ -909,6 +909,7 @@ impl Left {
     /// # Safety
     ///
     /// As for [`Left::origin`].
+    #[cfg(feature = "checks")]
     pub(crate) unsafe fn place(&self, host: u64) -> Option<(u32, usize, u32, u32)> {
         // SAFETY: the caller's word.
         let (slot, unit, inside) = unsafe { self.0.at(host) }?;

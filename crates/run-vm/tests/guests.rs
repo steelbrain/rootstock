@@ -9,7 +9,7 @@ mod tests {
     use crate::counters;
     use crate::judge::{self, HEAP, file, of_program};
     use abi::{Registers, Span};
-    use bare::{CASES, COMPARED, ENGINE, LOAD, PROGRAMS, Program, RAM, RAM_LEN, RESTS_AT};
+    use bare::{CASES, COMPARED, ENGINE, LOAD, PROGRAMS, Program, RAM, RAM_LEN};
     use image::Image;
     use run_vm::{Control, End, Linux, Machine, Outcome, Saved, Wide, flat};
     use std::collections::{BTreeMap, BTreeSet};
@@ -123,8 +123,7 @@ mod tests {
     }
 
     impl Translated {
-        /// Reads what came since. Returns the bytes of units, and how many units came again: the file had one for each of their words. Where
-        /// an idle vCPU has made all of a page's units anew, those before are no longer there.
+        /// Reads what came since. Returns the bytes of units, and how many units came again: the file had one for each of their words.
         fn read(&mut self, path: &Path) -> (usize, usize) {
             // A monitor compares the sums, and makes what isn't as it was written once more. A machine that ended or was suspended leaves none of that.
             let (records, torn) = cache::store::torn(&Whole(std::fs::read(path).unwrap()));
@@ -137,7 +136,6 @@ mod tests {
 
         fn take(&mut self, bytes: &[u8]) -> Result<(usize, usize), String> {
             const UNITS: u8 = 0;
-            const ANEW: u8 = 3;
             let (mut len, mut again) = (0, 0);
             while let Some(head) = bytes.get(self.read..self.read + 80) {
                 let batch = self.read;
@@ -157,7 +155,7 @@ mod tests {
                     let from = end;
                     end += number(row, 20);
                     let kind = row[28];
-                    if kind != UNITS && kind != ANEW {
+                    if kind != UNITS {
                         continue;
                     }
                     let odd = || format!("the batch at {batch}: its record {n} is no units");
@@ -166,21 +164,18 @@ mod tests {
                         .words
                         .entry([&row[..8], &row[16..20]].concat())
                         .or_default();
-                    if kind == ANEW {
-                        there.clear();
-                    }
                     let mut taken = 0;
                     for unit in Image::all_of(&record, 0) {
                         taken += unit.bytes().len();
                         let words: Vec<u32> = unit.entries().collect();
                         let had = words.iter().all(|word| there.contains(word));
-                        again += usize::from(kind == UNITS && had);
+                        again += usize::from(had);
                         there.extend(words);
                     }
                     if taken != record.len() || taken == 0 {
                         return Err(odd());
                     }
-                    len += if kind == UNITS { taken } else { 0 };
+                    len += taken;
                 }
                 self.read = end.next_multiple_of(4096);
             }
@@ -218,10 +213,10 @@ mod tests {
         log.contains("of the translation file: ") && !log.contains("NOT ALL units")
     }
 
-    /// How many records of units a translation file has more than once, by the same bytes for the same page. Those that
-    /// were made anew don't count, as they may be what the page had before.
+    /// How many records of units a translation file has more than once, by the same bytes for the same page.
     fn written_twice(path: &Path) -> usize {
-        const NOT: [u8; 2] = [2, 3];
+        /// What a run has noted, of which the last one counts.
+        const NOTED: u8 = 2;
         let bytes = batches(path);
         let number = |at: usize| {
             let four = bytes.get(at..at + 4).map(|four| four.try_into().unwrap());
@@ -241,7 +236,7 @@ mod tests {
                 ) else {
                     break;
                 };
-                let is_new = NOT.contains(kind) || seen.insert((page, ctx, *kind, record));
+                let is_new = *kind == NOTED || seen.insert((page, ctx, *kind, record));
                 twice += usize::from(!is_new);
                 from = to;
             }
@@ -395,7 +390,7 @@ mod tests {
     /// Has the head of a translation file say that the last four starts of a machine of the size of `machine`, with so many bytes of ARM memory more,
     /// came to `end` for want of room. What else is in the file stays.
     fn has_ended(path: &Path, machine: &Machine<'_>, more: u64, end: u16) {
-        use cache::store::{Act, Identity, InMemory, Kept, PageDigest, Profile, Room, Sink};
+        use cache::store::{Act, Identity, InMemory, Kept, PageDigest, Room, Sink};
         const LARGE: u64 = 2 << 20;
         let cpus = u64::from(machine.cpus);
         let [all, ram] =
@@ -410,11 +405,17 @@ mod tests {
         let its = InMemory::new(machine.store_len as usize);
         let bytes = std::fs::read(path).unwrap();
         its.hand(Vec::from([Act::Write { to: 0, bytes }]));
+        let unit = unit::Unit {
+            code: vec![0x90; 16],
+            entries: vec![unit::EntryPoint { word: 0, host: 0 }],
+            used: std::iter::once(0..1).collect(),
+            ..unit::Unit::default()
+        };
+        let unit = Image::new(&unit, &[0; 4096]).unwrap();
         for _ in 0..4 {
             let kept = Kept::open(&its, nobodys, Room::of(1 << 20));
             // A file without anything has no head.
-            let known = Profile::new(&[1; 8]).unwrap();
-            kept.profiled(PageDigest(1), unit::Ctx(0), &known);
+            kept.add(PageDigest(1), unit::Ctx(0), 0, &unit);
             kept.ended(size, end);
             assert!(kept.save());
         }
@@ -719,101 +720,6 @@ mod tests {
         assert!(first[1] >= 9 << 10 && first[2] >= 1 << 10, "{first:?}");
         assert!(first[0] > 20 << 10, "{first:?}");
         assert!(second[0] < 200 + second[3], "{second:?}");
-    }
-
-    /// While a program has nothing to do, somebody asks which ways its branches take. The case runs its code again after a rest, and rests
-    /// once more. By what is new the units are made anew. How much somebody gets done meanwhile hangs on the host: one start will do where there is
-    /// a CPU for the vCPU, and on a full host (125 of 923 pages in the first start) the next ones go on where it stopped. What counts is that
-    /// nothing is known of a page for the first time twice, and that it is found with its units then.
-    ///
-    /// Starts the case with rests of `rest` seconds until `ends` says so of how many starts there were, and of how many pages more was known in
-    /// the last one.
-    fn ways(rest: u64, ends: impl Fn(u32, u64) -> bool) {
-        // The case has some 920 pages. An early look knows something of 126: where that is forgotten the next one has 995 for the first time.
-        const PAGES: u64 = 950;
-        let (_file, path) = in_memory();
-        let number = CASES.iter().position(|of| of.name == "sides").unwrap();
-        let (mut firsts, mut none, mut full, mut starts) = (0, 0, 0, 0);
-        loop {
-            let begin = Instant::now();
-            let mut machine = Machine::new(flat(&file("ROOTSTOCK_MONITOR")).unwrap());
-            machine.ram = Span {
-                at: RAM,
-                len: RAM_LEN,
-            };
-            machine.load.push((LOAD, file("ROOTSTOCK_BARE")));
-            machine.arm_entry = LOAD;
-            machine.arm_x0 = (PROGRAMS.len() + number) as u64 | rest << RESTS_AT;
-            machine.store = Some(path.clone());
-            let outcome = machine.run().unwrap();
-            assert_eq!(
-                outcome.end,
-                End::Off,
-                "{}\n{}",
-                outcome.console,
-                outcome.log
-            );
-            let mut all_new = 0;
-            for line in outcome.log.lines() {
-                let Some((_, told)) = line.split_once("more is known of how ") else {
-                    continue;
-                };
-                println!("{told}");
-                let numbers = told.split(|c: char| !c.is_ascii_digit());
-                let numbers = numbers.filter_map(|number| number.parse::<u64>().ok());
-                let [new, _, first, _, without, no_room, ..] = numbers.collect::<Vec<_>>()[..]
-                else {
-                    panic!("{told}")
-                };
-                all_new += new;
-                firsts += first;
-                none += without;
-                full += no_room;
-            }
-            starts += 1;
-            println!(
-                "start {starts}: more of {all_new} pages, {:?}",
-                begin.elapsed()
-            );
-            if firsts >= 32 && ends(starts, all_new) {
-                break;
-            }
-            assert!(starts < 16, "{firsts} pages: {}", outcome.log);
-        }
-        assert!(firsts < PAGES, "{firsts} pages");
-        // Units of each of them had stops, and are kept. Some are not while the file is behind with what waits for it: then new units aren't kept, and
-        // none are made anew for want of room either. On a full host 55 of 833 had none, with no room for 80.
-        // The two needn't be the same pages, and the log doesn't tell them apart, so this is a loose bound then.
-        assert!(
-            none <= firsts / 20 + full,
-            "{none} of {firsts} pages have no units, no room for {full}"
-        );
-        assert_eq!(written_twice(&path), 0);
-    }
-
-    /// Only what goes another way than in the starts before adds to what is known, so they come to an end.
-    #[test]
-    #[ignore = "needs /dev/kvm, the monitor and the ARM programs: cargo xtask vm; in QEMU too"]
-    fn the_ways_that_branches_take_are_known_at_the_next_start() {
-        /// In seconds, as `noted::FIRST` in the monitor: so long after the start pages get stops, or as the first rest begins, and somebody
-        /// looks twice as long after the last of them.
-        const FIRST: u64 = 2;
-        /// In which all pages get theirs. It took 0.4.
-        const STOPS: u64 = 1;
-        /// The code runs again behind the first rest, and the look comes in the second one. With rests of 3 a quick host had switched the machine
-        /// off 0.2 seconds before it.
-        const REST: u64 = (FIRST + STOPS + 2 * FIRST + 1).div_ceil(2);
-        const _: () = assert!(REST > FIRST + STOPS);
-        // The last start had next to nothing to add.
-        ways(REST, |starts, all_new| starts > 1 && all_new < 64);
-    }
-
-    /// Somebody looks some 4 and 12 seconds after the first time that there was time for it. With these rests that is once before the code runs again
-    /// and once behind it. An early look knows few ways, which may change nothing: 77 of 125 pages kept their units.
-    #[test]
-    #[ignore = "needs /dev/kvm, the monitor and the ARM programs: cargo xtask vm; in QEMU too"]
-    fn the_ways_that_branches_take_are_new_once_to_who_looks_twice() {
-        ways(8, |_, _| true);
     }
 
     /// Which of ARM's registers are always in one of the CPU's: those that macOS's programs use most, or Linux's, and more on a CPU with
@@ -1231,9 +1137,8 @@ mod tests {
     /// what a test that passes has said is shown nowhere but with `--success-output=immediate`: then this says how much was compared.
     fn is_right(outcome: &Outcome) -> bool {
         judge::note_forgotten(&outcome.log);
-        // Four from `lay` on are parts of units that nobody could compare. Those of an earlier start may lie elsewhere, as an idle vCPU makes units
-        // anew by which ways branches went, and that nobody knows any more: where other kernels have filled the file, that can be a
-        // quarter of all. A fault that moves instructions isn't seen in these.
+        // Four from `lay` on are parts of units that nobody could compare. What an earlier start made them by, nobody may know any more. A fault
+        // that moves instructions isn't seen in these.
         const WHAT: [&str; 11] = [
             "pages,",
             "returns,",
