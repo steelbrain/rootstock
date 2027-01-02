@@ -236,6 +236,8 @@ In the order in which it counts:
 9. **Kernels with 48 bits of address in QEMU on x86-64.** `run-vm` has them (interfaces.md, section 8, "A wide machine"). Our QEMU has to answer the call wider, which may come twice: park, and go on from the state in a new monitor.
 10. **Kernels with 48 bits of address and pages of 16 or 64 KiB.** By calculation Linux 6.12 has its list of all pages in the last TiB of its half then, where x86 has no address for the kernel in the first layout, so each access there is done by hand. How slow such a kernel is has not been measured; those that were have pages of 4 KiB.
 11. **How the monitor's memory is divided for a start with a full translation file.** Its pages come whole, which is much code and few notes: one start of macOS 27.3 with 2,288 MiB would have had both full with notes at some 0.43 of programs' code (30 December 2026), and a first start gets 0.58. The last four starts' numbers bring it there one by one. What is in the file is known before the first unit comes and could say it at once.
+12. **Programs against the registers on an arm64 host**: no test yet has a program go for another vCPU's and the kernel's registers there, as `window` of `crates/bare` does on x86-64. By its design `monitor-arm64` keeps them out of a program's
+   reach: each vCPU has tables of its own, and a program's have only what its level may touch.
 
 ### Windows
 
