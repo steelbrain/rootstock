@@ -8,23 +8,18 @@ QEMU, must have the same one.
 
 ## Unreleased
 
-### Changed
+## 0.1.0-beta.9 - 2027-01-02
 
-- Every minute the log says for how much of it the busiest virtual processor had something to do, beside all of them together. One that is always busy among eight
-  made 13 %, which looked like a machine with nothing to do.
-- That line also comes from a guest whose virtual processors are all busy without a pause. There was none until now if one had a single virtual processor that looped, say.
-- The first start after the update translates everything anew.
-
-### Known
-
-- On a guest kernel with 48 bits of address, as most distributions' have, about one start in 128 of a program built with Go 1.26 or later is hundreds of times slower and may seem to hang. It has been so since these kernels start, and [README.md](README.md#known-limits) says why.
+Monitor ABI 8, as in 0.1.0-beta.8. A machine that was suspended under beta.3 or a later one can go on with this one, as the forms in which it was saved are still read. But
+reims-vgpu's `reims-ctl` resumes it with the monitor that saved it. There what is new below begins once macOS has been shut down and started again. The first start after the
+update translates everything anew. Tried on an AMD CPU, with macOS 27.3: machines that were suspended under beta.8 and under beta.3 go on.
 
 ### Fixed
 
 - On x86-64, a Linux whose kernel has 48 bits of address could read or write the monitor's memory inside the virtual machine, which mostly ended the machine: if its kernel took a fault or an interrupt, came back to the
   middle of its own code with other numbers in its registers, and one of those was a wild address in the one part of 512 GiB in which the monitor is. No kernel does that without a mistake of its own. The host
   was not in reach. Since 0.1.0-beta.6.
-- A debugger in a guest can use six breakpoints in the CPU's registers and four watchpoints at a time, as on a Mac. It was told of two of each. All ten at once were tried in Linux; macOS 27.3 sees as many, and its watchpoints were tried. A machine that was
+- A debugger in a guest can use six breakpoints in the CPU's registers and four watchpoints at a time, as on a Mac. It was told of two of each. Tried with all ten at once in Linux and in macOS 27.3. There the lldb of Xcode 26.6 starts programs in C, Objective-C and Swift or takes hold of running ones, stops at breakpoints, steps and watches variables, which 0.1.0-beta.8 was only tried for in Linux. A machine that was
   suspended under an older version goes on with two until it is started anew. One that was started under this version and is suspended can't go on with 0.1.0-beta.8 or older:
   that is refused before anything has run.
 
@@ -35,6 +30,25 @@ QEMU, must have the same one.
   memory lay so. QEMU begins it there already, so nothing changes for macOS.
 - The log's line of each minute could say that no virtual processor had run ARM code for a thousand seconds or more, when none had stood at all. It happened when the host kept one of
   them waiting at the wrong moment.
+
+### Changed
+
+- Every minute the log says for how much of it the busiest virtual processor had something to do, beside all of them together. One that is always busy among eight
+  made 13 %, which looked like a machine with nothing to do.
+- That line also comes from a guest whose virtual processors are all busy without a pause. There was none until now if one had a single virtual processor that looped, say.
+
+### Known limits
+
+- On a guest kernel with 48 bits of address, as most distributions' have, about one start in 128 of a program built with Go 1.26 or later is hundreds of times slower and may seem to hang. It has been so since these kernels start, in 0.1.0-beta.6, and
+  [README.md](README.md#known-limits) says why. macOS isn't affected.
+- macOS can stand still for moments, as single virtual processors wait for the translation file. The longest that we saw: 1.8 s, soon after a machine went on that had been suspended
+  under 0.1.0-beta.5, on a busy host whose disk is reached over the network.
+- In a virtual machine that is itself a guest, as at cloud providers, the system may stall for moments and could, rarely, run wrong: on one such host, interrupts that go to several virtual processors at once seemed to arrive late or not at all.
+- Pairs of LDXR and STXR that take the first node off a list still stop the other virtual processors, for some microseconds each.
+- With a watchpoint set, a program is slow while it uses memory near the watched address.
+- On arm64 hosts a debugger in a guest can't step through a program, and has no watchpoints.
+
+[README.md](README.md#known-limits) has the whole list.
 
 ## 0.1.0-beta.8 - 2027-01-01
 
