@@ -18,7 +18,7 @@ Read these before you change code:
 - [docs/arm64-host.md](docs/arm64-host.md): how the same code runs on an arm64 host, if you work on that.
 - [docs/plan.md](docs/plan.md): what is proven and where, what is decided and why, what is open, and how Rootstock knowingly
   differs from an ARM CPU.
-- [docs/measurements.md](docs/measurements.md): where the time goes, and what was tried and gained nothing. Look there before you
+- [docs/measurements/](docs/measurements/README.md): where the time goes, and what was tried and gained nothing. Look there before you
   try to make something faster.
 - The `README.md` of each crate that you change: how to test and measure it.
 
@@ -113,7 +113,7 @@ how to use and test it, and where things are. The workspace takes every director
   (`--before MONITOR`). `cargo xtask speed` compares translated programs with the CPU's own. Take the case that shows the slowness,
   or add one, before you start whole systems to measure.
 - Record the command, the machine, the date, and the numbers before and after, in the commit.
-- An optimization that shows no gain is not merged. What it was and what it gave goes into docs/measurements.md.
+- An optimization that shows no gain is not merged. What it was and what it gave goes into docs/measurements/.
 
 ## Working in parallel
 
@@ -147,7 +147,7 @@ belongs in git.
 - **The README stays lean**: what Rootstock is, what it runs, how to try it, and links. It changes when one of those does. It is no list
   of finds: a limit, a number, a tested CPU, a date or a version's fault never goes there.
 - **The depth is in `docs/`**, each fact on the one page of its subject: [docs/README.md](docs/README.md) lists the pages. A limit goes to
-  [docs/limits.md](docs/limits.md), a CPU that something ran on to [docs/tested.md](docs/tested.md), a measurement to docs/measurements.md. Mend the
+  [docs/limits.md](docs/limits.md), a CPU that something ran on to [docs/tested.md](docs/tested.md), a measurement to docs/measurements/. Mend the
   page's old sentence rather than add one behind it, and take out what is no longer so.
 - **A page that gets too big is split**, by subject, into pages that docs/README.md lists. Beyond some 6,000 words it is too big.
 

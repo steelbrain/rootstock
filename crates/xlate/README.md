@@ -33,7 +33,7 @@ Three rules shape everything here; section 9 of [docs/interfaces](../../docs/int
 
 What the runtime does for some form of an instruction whatever its registers hold is in [`left-to-runtime.txt`](left-to-runtime.txt), each with the reason.
 `tests/left.rs` holds the list: an instruction that the decoder knows and that has no code, or no longer leaves the unit, fails it. What leaves
-the unit for some numbers alone is in [docs/measurements.md](../../docs/measurements.md), "Which floating point still asks the runtime".
+the unit for some numbers alone is in [docs/measurements/floating-point.md](../../docs/measurements/floating-point.md).
 
 `examples/dear.rs` tells it for the code of real programs: what is done by the runtime, which pairs of exclusives keep all other vCPUs out,
 and what takes 100 bytes of code or more, each with how often it is there. It translates every word, and what comes out

@@ -96,4 +96,4 @@ The accelerator has 2,800 lines, and the one for Linux 4,400. The last column sa
 | Translation file | Reads that tell whether the host has the bytes in memory already (`preadv2`), holes (`fallocate`), eventfds | A sparse file. A read begins on the vCPU's own thread, and Windows ends it at once if its cache has the bytes. If not, the vCPU goes on and asks again, as nothing tells it when the read has ended. On NTFS a copy of the file takes its full length, 64 GiB, so leave it out of a copy of the machine's folder: it is made anew | To count how many reads come too late on a PC with an ordinary disk |
 | Suspending | Registers and the APIC by some 20 calls of KVM | Other calls for the same | Middle: 400 lines |
 
-How fast it feels has not been looked at. [measurements.md](measurements.md) says that short sleeps end 20 to 30 µs late there.
+How fast it feels has not been looked at. [measurements](measurements/hosts.md#kvm-and-the-windows-hypervisor-platform) says that short sleeps end 20 to 30 µs late there.

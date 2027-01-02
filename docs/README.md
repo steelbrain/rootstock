@@ -15,6 +15,8 @@ For those who change it:
 - [plan.md](plan.md): what is built, proven, decided and open, and how Rootstock differs from an ARM CPU
 - [interfaces/](interfaces/README.md): how the parts meet, and the rules that keep the translation correct. A page for each part, which its README lists
 - [arm64-host.md](arm64-host.md): how it works on an arm64 host
-- [measurements.md](measurements.md): what was measured and tried, also what gained nothing
+- [measurements/](measurements/README.md): what was measured and tried, also what gained nothing. A page for each subject, which its README lists
+
+`interfaces.md` and `measurements.md` only say on which page a section of theirs is now.
 
 Each crate in [crates/](../crates) has a README of its own.

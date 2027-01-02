@@ -1,7 +1,7 @@
 # Plan
 
 What Rootstock is to do, what is proven, what is built next, and where it differs from an ARM CPU. [interfaces](interfaces/README.md) says how the parts meet,
-[arm64-host.md](arm64-host.md) how it works on an arm64 host, and [measurements.md](measurements.md) holds the numbers behind the decisions, with what was tried and left out.
+[arm64-host.md](arm64-host.md) how it works on an arm64 host, and [measurements](measurements/README.md) holds the numbers behind the decisions, with what was tried and left out.
 
 **The goal:** arm64 and arm64e systems and programs, unchanged, on CPUs that can't run them:
 - **on x86-64**, by translating their code, as fast as the same program built for x86-64 and run on the host itself. `cargo xtask speed` measures it so, program by program;
@@ -38,15 +38,15 @@ threads. Linux starts with 17, 18, 24 and 32 and uses them all.
 | Question | Answer | Why |
 |---|---|---|
 | Where the translator runs | In a program of its own, the monitor, on the bare CPU of a virtual machine | Page tables, faults and interrupts are the CPU's own then. A load of the guest is one load of the host |
-| Registers | 8 ARM registers are always in x86 ones, and 3 more are each unit's to choose. The state is behind `rbp`, the return stack in `rsp` | 4 to 10 % fewer instructions than with 11 fixed ones in six of nine programs, about the same in two, and 5 % more in gzip ([measurements](measurements.md#registers)) |
+| Registers | 8 ARM registers are always in x86 ones, and 3 more are each unit's to choose. The state is behind `rbp`, the return stack in `rsp` | 4 to 10 % fewer instructions than with 11 fixed ones in six of nine programs, about the same in two, and 5 % more in gzip ([measurements](measurements/better-code.md#registers)) |
 | Pointer signatures | **Signing gives the plain pointer and checking never fails, on every host** | Speed. It costs protection: section 6 |
 | How a program finds its code again | A page's code is kept in a file by the digest of its ARM words, for every start and every program | A second start translates next to nothing anew |
 | Address width | 47 bits for programs and 47 for the kernel, or 48 for each once the guest's kernel asks for them | x86-64 has 48 for both together. With 48 a constant is added to each address, and each access asks whether it is the monitor's: with 47 nobody pays for that. Tables of five levels would do it for nothing, and none of the four PCs asked has them |
 | SVE, SME, the performance monitor, memory tags | Not offered to the guest | Linux and macOS run without |
 | Devices | The VMM's: QEMU, or `run-vm` in tests | They have nothing to do with the CPU |
 | The guest | Unchanged | It is what we are for |
-| A second, optimizing translation of hot code | No. It was built, was never on for users, and has been taken out. Our branch `second-versions-kept`, which is not published, has all of it, in its history | Real programs were slower with it in 12 of 12 comparisons on 28 December 2026 ([measurements](measurements.md)) |
-| Making known code once more while a virtual CPU rests, by the ways that its branches took | No. It was built, was on for users until 0.1.0-beta.10, and has been taken out. The same branch has it, at its end | Such units took a fifth more room, and the kernel's two fifths. Six real programs were not steadily faster by them, nor was a login of macOS ([measurements](measurements.md#where-code-lies-and-what-a-cpu-guesses)) |
+| A second, optimizing translation of hot code | No. It was built, was never on for users, and has been taken out. Our branch `second-versions-kept`, which is not published, has all of it, in its history | Real programs were slower with it in 12 of 12 comparisons on 28 December 2026 ([measurements](measurements/README.md)) |
+| Making known code once more while a virtual CPU rests, by the ways that its branches took | No. It was built, was on for users until 0.1.0-beta.10, and has been taken out. The same branch has it, at its end | Such units took a fifth more room, and the kernel's two fifths. Six real programs were not steadily faster by them, nor was a login of macOS ([measurements](measurements/where-code-lies.md#where-code-lies-and-what-a-cpu-guesses)) |
 
 ## 2. The pieces
 
@@ -55,7 +55,7 @@ threads. Linux starts with 17, 18, 24 and 32 and uses them all.
 One pass over a page's reachable ARM code makes units of x86-64 code: flags joined with their use, address pairs and compare-and-branch fused, and for each unit a table that says where every ARM register is at every instruction. So a
 fault anywhere gives the exact ARM state. Units are linked with each other, returns go by the CPU's own return stack, and code that changes is dropped when the guest says so, as on ARM.
 
-What is left to gain in the code itself is small, piece by piece: [measurements.md](measurements.md) has some twenty ideas that were built or counted, with what each gave. Read it before you try one.
+What is left to gain in the code itself is small, piece by piece: [measurements](measurements/README.md) has some twenty ideas that were built or counted, with what each gave. Read it before you try one.
 
 ### 2.2 Monitor (`runtime`, `mmu`, `gic`, `monitor`)
 
@@ -94,7 +94,7 @@ What it needs beside the monitor are other projects:
 - [qemu-reims-vgpu](https://github.com/steelbrain/qemu-reims-vgpu), the QEMU that has this device. Our accelerator goes on top of it.
 - [metal2vulkan](https://github.com/steelbrain/metal2vulkan), which reims-vgpu uses to run Metal's shaders on the host's Vulkan.
 
-[What macOS's kernel asks of the CPU](measurements.md#what-macoss-kernel-asks-of-the-cpu) lists every register and call that is out of the ordinary, and what the monitor answers.
+[What macOS's kernel asks of the CPU](measurements/macos.md#what-macoss-kernel-asks-of-the-cpu) lists every register and call that is out of the ordinary, and what the monitor answers.
 
 ### 2.5 Suspend and resume
 
@@ -169,7 +169,7 @@ On x86-64. "Where it stands" is of 29 December 2026 unless it names an older com
 | **M3b Translations kept** | A second start makes less than a tenth of the first one's translations again | Passed: 56 of 5,134 units for Linux |
 | **M4 macOS answers over SSH** | No unknown register or instruction in its log | Passed, macOS 26 and 27 with 1, 2, 4 and 8 vCPUs. 41,986 instruction cases replayed six times inside macOS had no wrong answer |
 | **M5 Desktop** | Its programs work for an hour without a crash, then an orderly shutdown | Passed. macOS 26.6.2: 61 minutes at 10fbacc3. macOS 27.3: 92 minutes at 30d5734fe, 60 of them in use; then each of its 65 programs was opened once, and none crashed. That says that they start, not that all in them works |
-| **M6 All vCPUs, 3 times QEMU's own translator** | SSH after a third of its time or less; the litmus tests clean | Passed: 19 % of its time, with 4 and with 8 vCPUs ([table](measurements.md#how-fast-macos-26-started)) |
+| **M6 All vCPUs, 3 times QEMU's own translator** | SSH after a third of its time or less; the litmus tests clean | Passed: 19 % of its time, with 4 and with 8 vCPUs ([table](measurements/macos.md#how-fast-macos-26-started)) |
 | **M7 Native speed** | Real programs in the virtual machine as fast as their x86-64 builds on the host, in the middle | **Not reached.** Ten real programs on Linux are at 80 % in the middle, from 58 % (Python) to 108 % (SHA-256). Programs that start others are further off, below |
 
 **Where macOS falls short today:** when other programs keep the PC busy, it waits noticeably for its turn, and a menu that opens in 0.2 s may then take seconds. Give a machine no more vCPUs than the host has CPUs free for it. A login costs about twice the CPU time of the same login in a virtual machine
@@ -196,13 +196,13 @@ empty translation file, the second what the first one left. Cycles and instructi
 In the middle (geometric mean) the second start has 80 % of the host's speed and 73 % of the x86-64 guest's, the first one 74 and 68 %. The host has its CPU's mitigations on and neither guest's kernel has, so what a kernel does is dearer on the host.
 
 **More instructions, not worse ones, are what programs lose by**: about 2.0 x86-64 instructions run for each ARM one, and ARM code has about as many as x86-64 code for the same program. Registers that have no place in the CPU are most of what is above that, then flags,
-then calls and returns ([measurements](measurements.md#where-the-instructions-go)).
+then calls and returns ([measurements](measurements/instructions.md#where-the-instructions-go)).
 
 **Real compilers and browsers are at about half.** Go's compiler on 71,000 lines: 51 % of the host's speed on a Zen 4 (e8bde32c, 27 December) and 59 % on a Core (3204dab1, 28 December). A JavaScript engine with its compiler on, in Linux: 51 to 63 % for objects, numbers,
 JSON, text patterns and closures, 34 to 38 % for code that makes new functions all the time (Zen 4, 28 December). These machines had other work.
 
 **A build of 65 short compiles** runs at 71 % of the host's speed with one compiler at a time and 55 % with four, and at 55 and 51 % of the speed of an x86-64 guest with the same kernel (b4082fdea, 30 December, an i9-13900H with nothing else to do).
-[Where the time goes](measurements.md#a-build-of-many-short-processes).
+[Where the time goes](measurements/processes.md#a-build-of-many-short-processes).
 
 ### On an arm64 host
 
@@ -243,7 +243,7 @@ In the order in which it counts:
 macOS 27.3 comes to its desktop there, and Linux to a shell, under QEMU with an accelerator of its own (29 December 2026, one PC, an i7-8700B). The monitor is the same file; what differs is the VMM. [windows.md](windows.md) says what runs and what is missing:
 suspending, and memory that is ready before it is touched. Untried are AMD's CPUs, and AMD's and NVIDIA's cards.
 
-One image of ring 0 ran under the Windows Hypervisor Platform and, byte for byte the same, under KVM on 28 December 2026 ([all numbers](measurements.md#kvm-and-the-windows-hypervisor-platform)). What the monitor needs is there, and most of it costs 1 to 3 times what KVM's does. Three things don't:
+One image of ring 0 ran under the Windows Hypervisor Platform and, byte for byte the same, under KVM on 28 December 2026 ([all numbers](measurements/hosts.md#kvm-and-the-windows-hypervisor-platform)). What the monitor needs is there, and most of it costs 1 to 3 times what KVM's does. Three things don't:
 
 - **The first touch of a page of the guest's memory takes 10 µs**, some 20 s for 8 GiB. The platform can make memory ready before, at 0.8 µs a page.
 - **A short sleep ends 20 to 30 µs late**, and KVM's hardly at all. The monitor has to watch longer before it halts.
