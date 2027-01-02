@@ -107,7 +107,7 @@ impl Way {
 /// # Safety
 ///
 /// [`Way::prepare`] was called with this `state`, and the code at the frame's `rip` keeps to
-/// docs/interfaces.md with the registers in it.
+/// docs/interfaces/state.md with the registers in it.
 #[unsafe(naked)]
 pub(crate) unsafe extern "sysv64" fn enter(state: *mut u8) {
     naked_asm!(
@@ -248,7 +248,7 @@ unsafe extern "sysv64" fn save() {
         "vmovdqa64 [rax + {v} + \\n * 16], xmm\\n",
         ".endr",
         "2:",
-        // Rust's instructions of vectors are of the form from before VEX: docs/interfaces.md, section 3.
+        // Rust's instructions of vectors are of the form from before VEX: docs/interfaces/state.md, section 3.
         "vzeroupper",
         "jmp {leave}",
         host_rsp = const AT + offset_of!(Way, host_rsp),

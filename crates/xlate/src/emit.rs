@@ -657,7 +657,7 @@ impl<'a> Emitter<'a> {
     }
 
     /// Emits the instruction. One of a wide machine whose code accesses what it hasn't asked about is done by hand
-    /// (docs/interfaces.md, section 8).
+    /// (docs/interfaces/wide-machines.md, section 8).
     fn emit_or_leave(&mut self, inst: &Inst, emit: Emit, before: &Before) -> Done {
         if !self.plan.wide {
             return emit(self, inst);

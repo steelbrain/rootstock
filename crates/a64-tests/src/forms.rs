@@ -210,7 +210,7 @@ pub struct Score {
     pub forms: u32,
     /// Those that the machine calls undefined and the chip does not.
     pub unknown: u32,
-    /// Those that are right but for the bits of FPSR that docs/plan.md lets be otherwise.
+    /// Those that are right but for the bits of FPSR that docs/differences.md lets be otherwise.
     pub nearly: u32,
     /// Those that came out otherwise.
     pub wrong: Vec<u32>,

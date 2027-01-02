@@ -424,7 +424,7 @@ impl Loop {
                 .filter(|_| random.below(3) == 0)
                 .fold(0, |all, bits| all | bits),
         };
-        // What x86 does not tell as ARM does: docs/plan.md, section 6.
+        // What x86 does not tell as ARM does: docs/differences.md, section 6.
         let changes = |from: u32| words.contains(&set_fpcr(from));
         let flushes = modes[0] & FZ != 0
             || changes(MODES) && modes[1] & FZ != 0

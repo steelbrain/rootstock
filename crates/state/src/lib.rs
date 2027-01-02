@@ -1,4 +1,4 @@
-//! The guest CPU as translated code sees it (docs/interfaces.md, section 3): its place in memory, the
+//! The guest CPU as translated code sees it (docs/interfaces/state.md, section 3): its place in memory, the
 //! host register each ARM register has while code runs, and the forms NZCV takes on the way.
 #![no_std]
 

@@ -1,5 +1,5 @@
 //! A spin lock. It is held for short, bounded work alone, never while waiting for another vCPU, and
-//! in the monitor with interrupts off (docs/interfaces.md, rule 5).
+//! in the monitor with interrupts off (docs/interfaces/rules.md, rule 5).
 
 #[cfg(test)]
 extern crate std;

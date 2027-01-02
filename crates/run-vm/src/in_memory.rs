@@ -1,4 +1,4 @@
-//! What of the translation file the host has in its memory, asked so that a vCPU's thread waits for nobody (docs/interfaces.md, section 8).
+//! What of the translation file the host has in its memory, asked so that a vCPU's thread waits for nobody (docs/interfaces/vmm.md, section 8).
 //!
 //! `mincore` won't do: it takes the lock of the process's address space, and stands in line behind whoever wants to map or unmap memory, who may
 //! wait for a disk or a graphics driver. `cachestat` takes no such lock, but counts pages that are still on their way from the disk, and a read

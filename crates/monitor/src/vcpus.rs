@@ -1,6 +1,6 @@
 //! Each vCPU's ARM registers and return stacks, as translated code reaches them.
 //!
-//! There are two windows on the same memory (docs/interfaces.md, rules 5, 11 and 12). In ring 3's, a
+//! There are two windows on the same memory (docs/interfaces/rules.md, rules 5, 11 and 12). In ring 3's, a
 //! program can write its `Cpu` and its return stack, only read `Shown`, and has no page where
 //! `Private` would be. Ring 0's has all three parts, and the return stack of EL1. PAN forbids ring 0
 //! the pages of ring 3, so the monitor uses its own window, or the address among all of its memory.

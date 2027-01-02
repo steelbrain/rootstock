@@ -169,7 +169,7 @@ const LIMIT: u64 = 400_000;
 pub(crate) const RESERVED: (usize, u64) = (300, 0x7777_7000 | 3);
 
 pub(crate) struct World {
-    /// Something is added to each of the ARM system's addresses: docs/interfaces.md, section 8.
+    /// Something is added to each of the ARM system's addresses: docs/interfaces/wide-machines.md, section 8.
     pub(crate) wide: Option<Layout>,
     pub(crate) random: Random,
     pub(crate) rates: Rates,

@@ -1,4 +1,4 @@
-//! The tables of a wide machine, whose halves have 48 bits of address each (docs/interfaces.md, section 8).
+//! The tables of a wide machine, whose halves have 48 bits of address each (docs/interfaces/wide-machines.md, section 8).
 //!
 //! Each half has a top table with all of its 512 parts of 512 GiB, in ARM's order: a set's root for the low half, and `high_root`. The
 //! CPU has one top table for both, and each of its parts belongs to one: the monitor, the kernel once it has had a page there or in

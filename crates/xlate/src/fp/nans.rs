@@ -2,7 +2,7 @@
 //!
 //! In a comparison, an extreme, a product with an addend and a conversion x86 calls a quiet NaN invalid, or takes another one than ARM. And where
 //! an operation makes one, of infinity less infinity or of zero times infinity, it is x86's own.
-//! So the ordinary code raises an exception for one, and the runtime does the instruction (docs/interfaces.md, section 6). That costs
+//! So the ordinary code raises an exception for one, and the runtime does the instruction (docs/interfaces/host.md, section 6). That costs
 //! nothing where there is none, and most programs have none. Some have them at one place all the time: `undefined < 1` in JavaScript, or
 //! the state of a filter that has met one once. An instruction that has raised 100 exceptions ([`learns`](super::learns)) gets the code
 //! here. It looks for such numbers by comparisons that a quiet NaN passes, and sees to them off the main way.

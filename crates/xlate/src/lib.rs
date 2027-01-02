@@ -1,4 +1,4 @@
-//! The translator: ARM instructions in, a unit of x86-64 code out (docs/interfaces.md, section 5).
+//! The translator: ARM instructions in, a unit of x86-64 code out (docs/interfaces/translator.md, section 5).
 //!
 //! - `region`: which instructions a unit is made of, and which flags are still read.
 //! - `switch`: where a branch through a compiler's table goes.

@@ -11,7 +11,7 @@ use run_user::Tester;
 
 /// What is known to end otherwise than on the chip, and in how many cases: an ordered access that is not
 /// aligned and crosses 16 bytes gets an alignment fault there, and is done here, in order but not at
-/// once. `xlate` has the same (docs/plan.md, section 6).
+/// once. `xlate` has the same (docs/differences.md, section 6).
 const ACCEPTED: [(&str, usize); 2] = [
     ("LDAPURSW_64_ldapstl_unscaled", 1),
     ("STLUR_64_ldapstl_unscaled", 1),

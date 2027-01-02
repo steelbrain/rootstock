@@ -1,5 +1,5 @@
 //! What takes the place of an instruction that the host's arm64 CPU can't do, or does otherwise than
-//! the guest's (docs/arm64-host.md). The host has ARMv8.0 with CRC32 and is asked for nothing more.
+//! the guest's (docs/arm64-host/README.md). The host has ARMv8.0 with CRC32 and is asked for nothing more.
 //!
 //! [`vet`] gives each word its [`Fate`]. A [`Stub`] is a few words that do one instruction; whoever
 //! owns memory near the guest's page places it there ([`Stub::word`]) and puts a [`branch`] to it in

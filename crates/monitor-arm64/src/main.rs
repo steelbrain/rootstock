@@ -1,6 +1,6 @@
 //! The program that runs an arm64e system in a virtual machine on a plain arm64 host: guest code runs on the
 //! CPU as it is, in copies of its pages where the words that this CPU can't do are replaced
-//! (docs/arm64-host.md).
+//! (docs/arm64-host/README.md).
 //!
 //! Both of the guest's levels run at EL0, and the monitor alone at EL1.
 //!

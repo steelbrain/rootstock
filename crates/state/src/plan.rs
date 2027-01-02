@@ -95,7 +95,7 @@ pub struct Plan {
     pub general: [(u8, u8); 8],
     pub features: Features,
     /// Whether the machine is wide: its kernel has 48 bits of address in each half, and [`host::ADDED`] is added to
-    /// each address (docs/interfaces.md, section 8).
+    /// each address (docs/interfaces/wide-machines.md, section 8).
     pub wide: bool,
 }
 

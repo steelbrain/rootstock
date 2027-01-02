@@ -1,4 +1,4 @@
-//! The state of an ARM machine as bytes, for a machine that is suspended in one monitor and goes on in another (docs/plan.md, section 2.5).
+//! The state of an ARM machine as bytes, for a machine that is suspended in one monitor and goes on in another (docs/suspend.md, section 2.5).
 //! Only what the architecture knows is in them, never how the monitor keeps it, so they outlive the monitor that wrote them.
 //! Memory and devices are the VMM's to save, and it doesn't look into these bytes.
 //!

@@ -129,7 +129,7 @@ pub trait Disturbed: Machine {
     /// with the registers that `seen` leaves.
     ///
     /// A run that ends before the interrupt never calls `seen`. What a system may lose on the way there and back,
-    /// by docs/interfaces.md, the machine overwrites.
+    /// by docs/interfaces/rules.md, the machine overwrites.
     fn run_disturbed(
         &mut self,
         words: &[u32],

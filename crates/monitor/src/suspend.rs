@@ -1,4 +1,4 @@
-//! A machine that is suspended, and one that goes on from another's state (docs/plan.md, section 2.5). The crate [`suspend`](::suspend) knows the form.
+//! A machine that is suspended, and one that goes on from another's state (docs/suspend.md, section 2.5). The crate [`suspend`](::suspend) knows the form.
 //!
 //! **Out.** Each vCPU that parks writes its own part, and the last one the rest, when nothing changes any more. So nobody waits for
 //! anybody, and once all have called the VMM the state is whole. It is written for every park, also one for a debugger: that is some

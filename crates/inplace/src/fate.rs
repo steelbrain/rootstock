@@ -118,7 +118,7 @@ fn goes(word: u32) -> Option<isize> {
 }
 
 /// Whether the word is STP or STNP of two X registers. Those whose base is SP or the frame's X29 are not among them: see
-/// docs/arm64-host.md, section 4.
+/// docs/arm64-host/guest.md, section 4.
 #[inline]
 pub(crate) fn stores_16(word: u32) -> bool {
     let base = word >> 5 & 31;

@@ -79,7 +79,7 @@ impl Emitter<'_> {
                 let to = self.target(off);
                 self.go_if(Test::One(if nz { set } else { set.not() }), to);
             }
-            // Checking a signed pointer gives the pointer: section 5 of docs/interfaces.md.
+            // Checking a signed pointer gives the pointer: section 5 of docs/interfaces/translator.md.
             Inst::BranchReg {
                 op,
                 rn,
@@ -205,7 +205,7 @@ impl Emitter<'_> {
         let link = self.dest(Reg::LR, RDX);
         self.guest_address(link, (i64::from(self.word()) + 1) * 4);
         self.write(Reg::LR, link);
-        // Where the stack is full, this alone is done again (docs/interfaces.md, section 9, rule 5).
+        // Where the stack is full, this alone is done again (docs/interfaces/rules.md, section 9, rule 5).
         self.asm.push(link);
         call(&mut self.asm)
     }

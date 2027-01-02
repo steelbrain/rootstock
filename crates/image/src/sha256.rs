@@ -257,7 +257,7 @@ fn one(state: &mut [u32; 8], block: &[u8; BLOCK]) {
 #[unsafe(naked)]
 unsafe extern "sysv64" fn by_cpu(state: &mut [u32; 8], from: *const u8, count: usize) {
     naked_asm!(
-        // These have no VEX form: docs/interfaces.md, section 3.
+        // These have no VEX form: docs/interfaces/state.md, section 3.
         "vzeroupper",
         "lea rax, [rip + {K}]",
         "movdqa xmm8, [rip + {SWAP}]",

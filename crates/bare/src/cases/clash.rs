@@ -17,7 +17,7 @@ use crate::mmu::{
 };
 
 const PART: u64 = 1 << 39;
-/// Where Linux begins to map what it allocates, and the program's part that x86 has there too (docs/interfaces.md, section 8).
+/// Where Linux begins to map what it allocates, and the program's part that x86 has there too (docs/interfaces/wide-machines.md, section 8).
 const KERNELS: u64 = HIGH.wrapping_add(256 * PART + OFFSET);
 const PROGRAMS: u64 = 258 * PART + OFFSET;
 /// A part that nobody else wants.

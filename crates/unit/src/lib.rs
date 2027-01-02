@@ -1,5 +1,5 @@
 //! A unit: a piece of translated code as the translator writes it, the cache places it and the
-//! monitor reads it back (docs/interfaces.md, section 5).
+//! monitor reads it back (docs/interfaces/translator.md, section 5).
 //!
 //! Nothing in a unit depends on where it will run but through a [`Reloc`] or an [`Exit`], so the same
 //! bytes serve every address, every process and the file.

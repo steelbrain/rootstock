@@ -19,7 +19,7 @@ const PART: u64 = 1 << 39;
 const BLOCK: u64 = 1 << 21;
 /// Where the code is in each block, behind the words.
 const CODE_AT: u64 = 1 << 20;
-/// Where the monitor is, as docs/interfaces.md, section 8, has it: this part of a program's addresses, and of the kernel's this one or the next, by
+/// Where the monitor is, as docs/interfaces/wide-machines.md, section 8, has it: this part of a program's addresses, and of the kernel's this one or the next, by
 /// the layout.
 const PROGRAMS: u64 = 300;
 const KERNELS: u64 = 298;

@@ -12,14 +12,14 @@
 //! | FEAT_RDM, FEAT_DotProd, FEAT_I8MM, FEAT_BF16, FEAT_FHM, FEAT_FCMA, FEAT_JSCVT, FEAT_FRINTTS | Their instructions |
 //! | FEAT_FlagM2 | CFINV, RMIF, SETF8 and SETF16, AXFLAG and XAFLAG |
 //! | FEAT_TLBIRANGE | TLBI by range (RVAE1IS and so on) and the outer shareable forms |
-//! | FEAT_PAuth | Its instructions. Signing gives the pointer and checking gives it back, so no pointer ever fails. PACGA computes something from its operands and leaves the key out: section 5 of docs/interfaces.md. Which function that is, is our own to choose (GPI) |
+//! | FEAT_PAuth | Its instructions. Signing gives the pointer and checking gives it back, so no pointer ever fails. PACGA computes something from its operands and leaves the key out: section 5 of docs/interfaces/translator.md. Which function that is, is our own to choose (GPI) |
 //! | FEAT_LRCPC2 | LDAPR, LDAPUR and STLUR |
 //! | FEAT_DPB2 | DC CVAP and DC CVADP, which do what DC CVAC does |
 //! | FEAT_SB | SB: no load behind it is done speculatively |
 //! | FEAT_DIT | PSTATE.DIT is kept. That no instruction's time depends on its data is not promised: x86 has no such mode in most CPUs, and translated code uses plain arithmetic either way |
 //! | FEAT_SSBS2 | PSTATE.SSBS is kept. Nothing else happens: the host's rules hold |
 //! | FEAT_CSV3 | A program cannot read the kernel's memory speculatively. Both are in one set of x86 tables, so it is true only on CPUs that don't have that fault (Meltdown): on any other the monitor says in its log that it is not. The claim keeps kernels from splitting their page tables, which would be slow here |
-//! | FEAT_PAN2 | PSTATE.PAN as docs/interfaces.md says in section 8, and AT S1E1RP and S1E1WP |
+//! | FEAT_PAN2 | PSTATE.PAN as docs/interfaces/monitor.md says in section 8, and AT S1E1RP and S1E1WP |
 //! | FEAT_HPDS | TCR_EL1.HPD0 and HPD1, in `mmu` |
 //! | FEAT_UAO | While PSTATE.UAO is 1, LDTR and STTR access as EL1. No kernel sets it: [`unmet`](crate::unmet) tells of one that does |
 //! | FEAT_LSE2 | Accesses of up to 16 bytes inside 16 aligned bytes are done at once (rule 9) |
@@ -47,7 +47,7 @@
 //! | PFR0.CSV2, PFR1.CSV2_frac | 0 | 1 | Not promised of every host |
 //! | PFR1.BT | 0 | 1 | Branch targets are not checked, and nothing needs that |
 //! | PFR1.SSBS | 2 | 0 | macOS sets the bit in either case |
-//! | DFR0.CTX_CMPs, DFR0.DoubleLock | 0, 15 | 1, 0 | No breakpoint goes by a context (docs/plan.md, section 6), so there are as few that could as there may be. No OS double lock |
+//! | DFR0.CTX_CMPs, DFR0.DoubleLock | 0, 15 | 1, 0 | No breakpoint goes by a context (docs/differences.md, section 6), so there are as few that could as there may be. No OS double lock |
 //! | MMFR0.ASIDBits | 2 | 0 | `mmu` has all 16 bits |
 //! | MMFR0.ExS, MMFR1.LO, MMFR2.NV | 0, 0, 0 | 1, 1, 2 | No kernel that runs here uses them |
 //! | MMFR1.HPDS, MMFR1.XNX | 1, 0 | 2, 1 | The rest is of EL2's tables |

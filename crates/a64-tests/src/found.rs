@@ -10,7 +10,7 @@
 //! An address that the code makes up may be the process's own memory, which lies elsewhere in the next
 //! process: that is so for one page in ten thousand. So a line that differs counts if it does so twice.
 //!
-//! Left out of it is what `docs/plan.md`, section 6, lets differ: the flags where an access faults, and FPSR.
+//! Left out of it is what `docs/differences.md`, section 6, lets differ: the flags where an access faults, and FPSR.
 
 use a64::{BarrierOp, Flow, Inst, Reg, Size, SysReg, decode};
 

@@ -1,7 +1,7 @@
 //! Scalar floating point.
 //!
 //! x86 rounds as ARM does, so the ordinary case is x86's instruction for it. Where the answer is another
-//! one, the CPU traps and the runtime does the instruction (docs/interfaces.md, section 6): for a
+//! one, the CPU traps and the runtime does the instruction (docs/interfaces/host.md, section 6): for a
 //! signaling NaN, an invalid operation, and, with FPCR.FZ set, for denormal numbers. This asks two
 //! things of the code here. What may trap comes before the destination is written, which may be a source
 //! too. And where ARM looks at an operand that x86 passes over, an instruction is added that looks.

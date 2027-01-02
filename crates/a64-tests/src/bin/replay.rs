@@ -16,7 +16,7 @@
 //! PER_LINE 0 it writes one for each stop.
 //!
 //! One in EVERY of the forms and blocks is run, from the number FIRST on, and all other cases. It ends with
-//! 0 if all was right but for what `docs/plan.md`, section 6, says.
+//! 0 if all was right but for what `docs/differences.md`, section 6, says.
 
 use std::error::Error;
 use std::process::ExitCode;

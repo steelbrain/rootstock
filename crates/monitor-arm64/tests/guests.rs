@@ -27,10 +27,10 @@ mod tests {
     const QEMUS: u64 = 2 << 20;
 
     /// How the lines begin in which the monitor differs on this CPU: a device's register comes
-    /// from the host, without its sign: docs/arm64-host.md, section 4.
+    /// from the host, without its sign: docs/arm64-host/guest.md, section 4.
     const KNOWN: &[&str] = &["ldrsh w5: ", "ldrsh x5: ", "ldrsb w5: ", "ldrsb x5: "];
 
-    /// What these ask for isn't done on this host: docs/arm64-host.md, section 4, "Known differences".
+    /// What these ask for isn't done on this host: docs/arm64-host/guest.md, section 4, "Known differences".
     const FOR_DEBUGGERS: &[&str] = &["steps", "points"];
 
     /// A branch to an address with a tag goes on without it, as [`KNOWN`]: TBID is newer than ARMv8.0.

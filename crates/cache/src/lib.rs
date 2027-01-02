@@ -1,4 +1,4 @@
-//! Translated code in memory (docs/interfaces.md, section 7): units are placed, found, linked to one
+//! Translated code in memory (docs/interfaces/cache.md, section 7): units are placed, found, linked to one
 //! another and dropped, and their space is used again once no vCPU can be in it.
 //!
 //! How a vCPU uses it, in the order that keeps rules 3 to 6 of section 9:

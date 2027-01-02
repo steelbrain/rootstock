@@ -1,4 +1,4 @@
-//! Whether inline assembly for x86 mixes the two forms of vector instructions: docs/interfaces.md, section 3.
+//! Whether inline assembly for x86 mixes the two forms of vector instructions: docs/interfaces/state.md, section 3.
 
 use std::fs;
 use std::io;

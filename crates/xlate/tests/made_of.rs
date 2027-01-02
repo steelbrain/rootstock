@@ -32,7 +32,7 @@ fn the_number_is_of_all_crates_that_cargo_builds_these_of_and_of_no_other() {
     ] {
         let said: BTreeSet<String> = said.iter().map(|&name| name.to_owned()).collect();
         assert_eq!(said, built_of(name).unwrap());
-        // What places units and runs them has no say in them: docs/interfaces.md, section 2.
+        // What places units and runs them has no say in them: docs/interfaces/README.md, section 2.
         for other in ["cache", "runtime", "mmu", "by-hand", "monitor"] {
             assert!(!said.contains(other), "{name} depends on {other}");
         }

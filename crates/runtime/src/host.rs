@@ -1,5 +1,5 @@
 //! What a host gives the runtime: the monitor, or a test host such as `run-user`
-//! (docs/interfaces.md, section 6).
+//! (docs/interfaces/host.md, section 6).
 
 use cache::{Asked, BREAKPOINTS, Look};
 use state::{Cpu, Vcpu};

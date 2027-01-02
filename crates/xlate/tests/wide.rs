@@ -1,4 +1,4 @@
-//! Units of a wide machine ask about each address before they access it (docs/interfaces.md, section 8).
+//! Units of a wide machine ask about each address before they access it (docs/interfaces/wide-machines.md, section 8).
 use a64::{Inst, decode};
 use a64_tests::random::Random;
 use a64_tests::table::Table;

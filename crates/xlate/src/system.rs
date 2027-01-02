@@ -1,5 +1,5 @@
 //! System registers and operations, NZCV's own instructions, CRC32, and what is left of pointer signatures
-//! that nobody checks (docs/interfaces.md, section 5).
+//! that nobody checks (docs/interfaces/translator.md, section 5).
 //!
 //! What a unit can do itself it does here: read the virtual counter, clear a block, change PAN. All else
 //! is asked for, by its word, in `branch`.
@@ -171,7 +171,7 @@ impl Emitter<'_> {
                 self.asm.alu_imm(Width::B64, Alu::And, RAX, -64);
                 self.asm.is_asked(RAX);
                 self.asm.vector(VPXOR, zero, zero, zero);
-                // Whoever comes in between the two leaves the upper half zero (docs/interfaces.md, section 9, rule 2),
+                // Whoever comes in between the two leaves the upper half zero (docs/interfaces/rules.md, section 9, rule 2),
                 // and gives it back to the second: no state shows a block that is zero in part. Another CPU may see
                 // one, as it may on ARM, where a block is no single access.
                 for half in [0, 32] {

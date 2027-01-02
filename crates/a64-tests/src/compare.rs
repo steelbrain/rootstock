@@ -19,7 +19,7 @@ use crate::{
 /// done, in order but not at once, as other ARM CPUs may do too: a test at each such access would cost
 /// every program something, and none counts on the fault.
 ///
-/// The others are bits of FPSR that docs/plan.md names: a product rounded up to the least normal
+/// The others are bits of FPSR that docs/differences.md names: a product rounded up to the least normal
 /// number, without its underflow; and a result flushed to zero, with an inexact result too many.
 pub const ACCEPTED: [(&str, usize); 7] = [
     ("LDLAR_LR64_ldstord", 1),
@@ -613,7 +613,7 @@ fn live_flags(words: &[u32]) -> Vec<u32> {
 }
 
 /// A state with the flags of the right one where nobody reads them any more. A translator may leave an
-/// older value there: docs/plan.md, section 6.
+/// older value there: docs/differences.md, section 6.
 fn but_for_unread_flags(live: &[u32], right: &State, state: &State) -> State {
     let index = right.pc.wrapping_sub(CODE_AT) / 4;
     let live = live.get(index as usize).copied().unwrap_or(u32::MAX);
@@ -624,7 +624,7 @@ fn but_for_unread_flags(live: &[u32], right: &State, state: &State) -> State {
 }
 
 /// A state behind the fault of a load, with what is right in the registers that it may have changed by then: all that a pair loads but
-/// for its base, by docs/interfaces.md, section 9, rule 1.
+/// for its base, by docs/interfaces/rules.md, section 9, rule 1.
 pub(crate) fn but_for_half_a_pair(word: Option<&u32>, right: &State, state: &State) -> State {
     let mut state = *state;
     if let Some(Inst::LoadPair { rt, rt2, rn, .. }) = word.map(|&word| decode(word)) {

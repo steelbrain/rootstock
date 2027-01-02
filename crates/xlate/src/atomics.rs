@@ -9,7 +9,7 @@
 //! out of date once others have taken two nodes and put the first one back. So where [anything is left](crate::region) of such a load as
 //! the store comes, or a store or a call comes between, the unit notes in `excl_addr` that something [came between](Cpu::BETWEEN), and so
 //! does whatever leaves the unit there, as no other unit knows of the load. Then the address is no longer the store's, and the store is
-//! done by hand: docs/interfaces.md, "Exclusives". The others keep their code, those among them that load something only to decide whether
+//! done by hand: docs/interfaces/host.md, "Exclusives". The others keep their code, those among them that load something only to decide whether
 //! to store.
 //!
 //! An x86 instruction with `lock`, and `xchg`, is one step that no access before or after it passes. So

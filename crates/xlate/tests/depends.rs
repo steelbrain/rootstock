@@ -1251,7 +1251,7 @@ enum Kind {
     Ordinary,
     /// A pair went by the value, and what had been loaded by way of it was old, but nothing of that was left.
     Forgotten,
-    /// The same, but by what is there now the program would not have come to the store: docs/plan.md has this among the differences.
+    /// The same, but by what is there now the program would not have come to the store: docs/differences.md has this among the differences.
     Guard,
 }
 

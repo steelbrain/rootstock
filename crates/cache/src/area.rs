@@ -476,7 +476,7 @@ impl Entries {
 /// load or store. A `lock cmpxchg16b` would do too, but it takes the line from the other CPUs, also to read.
 ///
 /// The monitor is built without vector registers, so the compiler can't be asked for one: this one keeps all 256 bits that it
-/// had, and the instructions have the form of those in units (docs/interfaces.md, section 3).
+/// had, and the instructions have the form of those in units (docs/interfaces/state.md, section 3).
 ///
 /// # Safety
 ///

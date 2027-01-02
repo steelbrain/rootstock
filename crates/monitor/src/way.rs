@@ -112,7 +112,7 @@ const LANDING: usize = SAVED - 32;
 const _: () = assert!(offset_of!(Cpu, dit) + size_of::<u64>() <= LANDING);
 
 /// EFLAGS: those that code may have at a stub or a fault, and that go back in. [`ACCESS`] does so too at
-/// EL1 (docs/interfaces.md, section 8).
+/// EL1 (docs/interfaces/monitor.md, section 8).
 const FLAGS: u64 = 1 << 0 | 1 << 2 | 1 << 4 | 1 << 6 | 1 << 7 | 1 << 11;
 const ALWAYS: u64 = 1 << 1;
 const TRAP: u64 = Frame::TRAP;
@@ -342,7 +342,7 @@ pub(crate) const LOOK_UP_LEN: usize = 128;
 /// has for it, or `leave` bytes on from the start of this. A BR has the same in its unit, and the end of the return stack
 /// leads here. An entry is read as one, as another vCPU may be writing it; the address of the code by a load of its own before,
 /// from which the jump has it sooner, and which counts only if the entry says the same. `rcx`, `rdx`, `xmm0` and the flags are
-/// nobody's here (docs/interfaces.md, section 3).
+/// nobody's here (docs/interfaces/state.md, section 3).
 ///
 /// EL0's looks into the second table too (`cache::second_offset`), which has units that nobody has gone to, and those that others have
 /// pushed out of the first. Ring 3 can't write either, so now and then such an address leaves as well, and the runtime writes it to the

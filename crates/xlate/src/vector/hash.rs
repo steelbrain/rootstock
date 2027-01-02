@@ -469,7 +469,7 @@ impl Emitter<'_> {
                 for inst in pair.others.iter().flatten() {
                     match *inst {
                         // Without what x86 has for them: it needs upper halves of `ymm`, and registers have changed by now (rule 2 of
-                        // docs/interfaces.md, section 9).
+                        // docs/interfaces/rules.md, section 9).
                         Inst::Crypto2 { vd, vn, .. } => self.first_schedule(Size::D, vd, vn),
                         Inst::Crypto3 { vd, vn, vm, .. } => {
                             self.sha512_second_schedule([vd, vn, vm]);
@@ -777,7 +777,7 @@ impl Emitter<'_> {
 
     /// The same for both of ARM's instructions, whose state is all that x86's wants. `d` has G with the word of the second round, where
     /// x86 adds it as that round's H. No other register changes before the last use of an upper half of `ymm`: a step after an
-    /// interrupt would lose that (rule 2 of docs/interfaces.md, section 9).
+    /// interrupt would lose that (rule 2 of docs/interfaces/rules.md, section 9).
     fn sha512_pair_at_once(&mut self, pair: &Pair) {
         let [t0, t1, t2] = self.vector_scratch();
         let ([d, n, m, ..], (to, more)) = (pair.from, pair.sum);

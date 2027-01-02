@@ -1,4 +1,4 @@
-//! Units kept across starts (docs/interfaces.md, section 7), in a file beside the virtual machine's
+//! Units kept across starts (docs/interfaces/translation-file.md, section 7), in a file beside the virtual machine's
 //! disk that only the monitor reads.
 //!
 //! It is a ring of batches (`ring`), each written whole, at a multiple of [`ALIGN`]. The oldest go to make room for the next:

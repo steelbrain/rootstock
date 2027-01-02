@@ -184,7 +184,7 @@ fn holds(cond: Cond, nzcv: u32) -> bool {
 }
 
 /// Does an instruction, those that `soft` leaves out included. Gives the bits of FPSR that may be
-/// otherwise, as docs/plan.md says.
+/// otherwise, as docs/differences.md says.
 fn step(cpu: &mut Cpu, word: u32) -> u32 {
     let inst = decode(word);
     let mut write = |vd: V, value| cpu.v[usize::from(vd.0)] = value;

@@ -1326,7 +1326,7 @@ mod tests {
     }
 
     /// The console of a machine for `judge`, which was suspended when it had written so many lines, each time. The next line may be of a step's exception
-    /// that doesn't know which instruction came before it, as no state tells that (docs/interfaces.md, section 8), and then it gets what `answer` has there.
+    /// that doesn't know which instruction came before it, as no state tells that (docs/interfaces/vmm.md, section 8), and then it gets what `answer` has there.
     fn with_steps_known(console: &str, answer: &str, suspended: &[usize]) -> String {
         const UNKNOWN: &str = "esr ca000022";
         const KNOWN: [&str; 2] = ["esr cb000022", "esr cb000062"];

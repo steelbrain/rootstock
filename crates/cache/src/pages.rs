@@ -1,4 +1,4 @@
-//! Pages of code without a space (docs/interfaces.md, section 12): what was made from one page of ARM code at one address
+//! Pages of code without a space (docs/interfaces/page-marks.md, section 12): what was made from one page of ARM code at one address
 //! in one context has a record and a number, whoever runs it. The number says where its record and its lock are.
 //!
 //! Whoever looks for one takes no lock. A number that he found is good until his next `quiet`: it goes to another page only

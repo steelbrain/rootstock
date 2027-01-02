@@ -12,7 +12,7 @@ use std::fs::OpenOptions;
 use std::io::Write as _;
 use std::iter::repeat;
 
-/// What is in the lines in which the monitor differs on purpose (docs/plan.md, section 6): the stack
+/// What is in the lines in which the monitor differs on purpose (docs/differences.md, section 6): the stack
 /// pointer's alignment is not checked, nor an address's while the MMU is off, and programs may always
 /// zero blocks and read the counter.
 const KNOWN: &[&str] = &[

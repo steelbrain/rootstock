@@ -1,6 +1,6 @@
 # Which instructions the translator leaves to the runtime whatever their registers hold, for some of their forms or all: the name in spec/a64.tsv,
 # the stubs, and why there is no code for it. tests/left.rs holds it, with FPCR as it is at first.
-# An Op is one that the runtime does by itself, for a hundred times what code of its own takes: 0.2 us (docs/measurements.md, "Which floating point still asks the
+# An Op is one that the runtime does by itself, for a hundred times what code of its own takes: 0.2 us (docs/measurements/floating-point.md, "Which floating point still asks the
 # runtime"). "Rare" says that no program is known to have it where that takes long. Whoever finds one gives it code and strikes the line.
 FADDP_asisdpair_only_H	Op	halves: rare
 FCADD_asimdsame2_C	Op	complex numbers: rare

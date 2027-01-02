@@ -1,5 +1,5 @@
 //! Where a wide machine, whose kernel has 48 bits of address in each half, has its addresses in x86's one space of 48 bits
-//! (docs/interfaces.md, section 8).
+//! (docs/interfaces/wide-machines.md, section 8).
 
 /// What is added to an address for the CPU, by accesses with the rights of EL0.
 pub const EL0: u64 = u64::MAX << 47;

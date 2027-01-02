@@ -1,4 +1,4 @@
-//! What a unit leaves to Rust (docs/interfaces.md, sections 5 and 6), and the translator as the runtime asks for it.
+//! What a unit leaves to Rust (docs/interfaces, sections 5 and 6), and the translator as the runtime asks for it.
 //!
 //! - `soft`: instructions done in Rust, where host code would be long or its answer another one.
 //! - `memory`: loads and stores done in Rust, where the unit must not do them.

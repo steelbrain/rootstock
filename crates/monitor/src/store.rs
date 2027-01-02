@@ -1,4 +1,4 @@
-//! The translation file (docs/interfaces.md, section 7): how what is wanted of it comes into our memory, and the lists of what the VMM is to
+//! The translation file (docs/interfaces/translation-file.md, section 7): how what is wanted of it comes into our memory, and the lists of what the VMM is to
 //! write. If there is none, it is an empty one that stays so.
 use alloc::boxed::Box;
 use alloc::vec::Vec;

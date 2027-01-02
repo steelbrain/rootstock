@@ -320,7 +320,7 @@ pub(crate) fn may_go_on(cpu: &Cpu, flags: FlagsAt, low: [u32; 2]) -> bool {
 }
 
 /// Whether a vCPU of a wide machine may go on in the middle of a unit of EL1 or of EL0: what the unit has asked about an address before
-/// holds for any that these registers have now, wherever the vCPU has got them (docs/interfaces.md, section 8).
+/// holds for any that these registers have now, wherever the vCPU has got them (docs/interfaces/wide-machines.md, section 8).
 #[must_use]
 pub fn have_been_asked(cpu: &Cpu, el1: bool) -> bool {
     let number = if el1 {

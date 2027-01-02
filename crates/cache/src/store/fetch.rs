@@ -1,4 +1,4 @@
-//! The file as a host gives it, which no vCPU ever waits for a disk for (docs/interfaces.md, section 8). A hot path: each page of code that isn't
+//! The file as a host gives it, which no vCPU ever waits for a disk for (docs/interfaces/vmm.md, section 8). A hot path: each page of code that isn't
 //! at hand is looked for here first.
 //!
 //! What the host has in its memory it copies at once to where it is wanted, on the CPU of whoever asks: some microseconds ([`Host::fetch`]). What

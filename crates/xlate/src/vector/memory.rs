@@ -1,7 +1,7 @@
 //! Loads and stores of vector registers.
 //!
 //! A register is read or written in one access, and so is a pair of 64-bit ones, but for the stack
-//! (docs/interfaces.md, rule 9). Where an instruction has several accesses, the loaded values wait in
+//! (docs/interfaces/rules.md, rule 9). Where an instruction has several accesses, the loaded values wait in
 //! scratch registers until the last one is done.
 
 use a64::{Addr, Inst, Post, Reg, Size, V, Wb};

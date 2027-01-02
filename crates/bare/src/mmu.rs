@@ -137,7 +137,7 @@ fn is_free(va: u64) -> bool {
     let at = match (WIDE, va >> 48) {
         (false, _) if va >> 47 == 0 => return true,
         (false, _) => va,
-        // As docs/interfaces.md, section 8, has it.
+        // As docs/interfaces/wide-machines.md, section 8, has it.
         (true, 0) => va.wrapping_sub(1 << 47),
         (true, _) => va.wrapping_add((1 << 47) + (1 << 40)),
     };

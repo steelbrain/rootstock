@@ -1,6 +1,6 @@
 //! One vCPU alone in ARM code, for a pair of exclusives that something [comes between](state::Cpu::BETWEEN).
 //!
-//! What such a pair has read in between may be out of date though the value at its own address is not: docs/interfaces.md,
+//! What such a pair has read in between may be out of date though the value at its own address is not: docs/interfaces/host.md,
 //! "Exclusives". So its store fails once, and from then on the others are kept out of ARM code and from what is stored by hand, until the
 //! store of the program's next try is done. That one has seen nothing but what stands.
 //!

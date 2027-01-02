@@ -445,7 +445,7 @@ impl Emitter<'_> {
         self.asm.is_asked(at);
     }
 
-    /// Has the access done by hand if the address in `at` may be in the monitor's part (docs/interfaces.md, section 8). What is said of a
+    /// Has the access done by hand if the address in `at` may be in the monitor's part (docs/interfaces/wide-machines.md, section 8). What is said of a
     /// base register holds for all accesses near it. Uses `rax`, and overwrites EFLAGS if it does ask.
     fn ask(&mut self, rn: Option<Reg>, at: Gpr) {
         // That one was asked about as it was, and is not what `rn` has.
@@ -503,7 +503,7 @@ impl Emitter<'_> {
     /// overwrites EFLAGS, in the only two cases where that is a question:
     ///
     /// - LDTR and STTR at EL1 have EL0's rights. While `Private::low_end` is the end of the low half, a page
-    ///   there that is in the CPU's tables is one that programs may reach, by docs/interfaces.md, section 8,
+    ///   there that is in the CPU's tables is one that programs may reach, by docs/interfaces/monitor.md, section 8,
     ///   and a write is allowed to both or none. So the CPU checks all, now that PAN does not stand in the
     ///   way, and only what lies from `low_end` on is not for it.
     /// - Any other access of EL1 while the pages of programs are open for one of those: PAN does stand in its
@@ -586,7 +586,7 @@ impl Emitter<'_> {
     }
 
     /// Whether to load the 16 bytes of a pair in one access. At a multiple of 16 it has to be one, as
-    /// nobody may see half of a store (docs/interfaces.md, rule 9). But such a load waits for the caches
+    /// nobody may see half of a store (docs/interfaces/rules.md, rule 9). But such a load waits for the caches
     /// if a half of it was just stored, some 20 cycles, where two accesses get it from the store at once.
     /// So it is two at the other addresses, and on the stack, as the stores it reads were.
     ///
@@ -638,7 +638,7 @@ impl Emitter<'_> {
         let soon = [(rt, stored[0]), (rt2, stored[1])]
             .map(|(register, stored)| has_room && (stored || self.leads_on(register)));
         self.asm.vector_load_all(both, at);
-        // The one access says what the halves are (docs/interfaces.md, rule 9). But out of a vector register they come some 5
+        // The one access says what the halves are (docs/interfaces/rules.md, rule 9). But out of a vector register they come some 5
         // cycles later than by a load of their own.
         let mut differs = [None; 2];
         for (n, to) in [first, second].into_iter().enumerate() {

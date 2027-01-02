@@ -1,4 +1,4 @@
-//! The translation file as the monitor asks for it (docs/interfaces.md, section 8). What the host has in memory a vCPU's own thread copies, and
+//! The translation file as the monitor asks for it (docs/interfaces/vmm.md, section 8). What the host has in memory a vCPU's own thread copies, and
 //! what it hasn't other threads read, so that no vCPU ever waits for a disk.
 
 use std::fs::File;

@@ -1,5 +1,5 @@
 //! What a VMM does so that a guest's counter stands still while the host sleeps, and a host that has slept without having done so:
-//! docs/plan.md, section 2.6.
+//! docs/suspend.md, section 2.6.
 use crate::Error;
 use crate::kvm::Fd;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};

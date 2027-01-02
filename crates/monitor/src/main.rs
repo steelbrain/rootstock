@@ -162,7 +162,7 @@ fn main() {
     std::process::exit(2);
 }
 
-// Rust's own vector instructions would be of the form from before VEX: docs/interfaces.md, section 3.
+// Rust's own vector instructions would be of the form from before VEX: docs/interfaces/state.md, section 3.
 #[cfg(target_os = "none")]
 const _: () = assert!(!cfg!(target_feature = "sse"));
 

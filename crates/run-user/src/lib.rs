@@ -1,5 +1,5 @@
-//! Runs ARM code in an ordinary process (docs/interfaces.md, sections 2 and 6): translated on an x86-64
-//! host, Linux or macOS, and in place on arm64 Linux (docs/arm64-host.md).
+//! Runs ARM code in an ordinary process (docs/interfaces, sections 2 and 6): translated on an x86-64
+//! host, Linux or macOS, and in place on arm64 Linux (docs/arm64-host/README.md).
 //!
 //! On x86-64, `Code` is the memory units are placed in, with the stubs they call. A `Thread` enters them
 //! and says why they left. On arm64 there are no units, and the module `arm64` has what is there

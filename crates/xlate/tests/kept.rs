@@ -78,7 +78,7 @@ fn assert_kept(plans: &[Plan], words: &[u32], tagged: &[u16], what: &dyn Display
 }
 
 /// A unit is asserted to need no upper half of a `ymm`, and no `k1`, where an instruction may not be
-/// started again (docs/interfaces.md, section 5, rule 2). So each instruction gets the flags of the one
+/// started again (docs/interfaces/rules.md, section 9, rule 2). So each instruction gets the flags of the one
 /// before it in EFLAGS alone, once with a reader behind it and once without.
 #[test]
 fn no_instruction_needs_what_an_interrupt_loses() {

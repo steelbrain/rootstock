@@ -33,7 +33,7 @@
 //! - The shadow tables, which only `mmu`'s race model has, pages of 4 KiB, and blocks of more than 32 MiB.
 //! - What takes more than three vCPUs, or more than two stops at just the right steps that no history sets by hand.
 //!
-//! [`pages`] is a model by itself, of the design in docs/interfaces.md, section 12, which has no code yet. It does have
+//! [`pages`] is a model by itself, of the design in docs/interfaces/page-marks.md, section 12, also of what has no code yet. It does have
 //! stores that others see late. Each of the design's steps can be left out there, to see what goes wrong without it:
 //!
 //! ```sh

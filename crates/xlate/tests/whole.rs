@@ -1,4 +1,4 @@
-//! What units count on and no maker promises (docs/interfaces.md, rule 9): that a store or a load of 16, 32 or 64 bytes at any multiple of
+//! What units count on and no maker promises (docs/interfaces/rules.md, rule 9): that a store or a load of 16, 32 or 64 bytes at any multiple of
 //! 8 has each 8 bytes whole, over the end of a cache line or of a page too.
 //!
 //! One thread stores bytes that are all alike, other ones each time, and another looks for 8 of them that are not. So this says something

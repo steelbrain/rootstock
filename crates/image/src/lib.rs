@@ -1,5 +1,5 @@
 //! A unit as bytes, as the cache keeps it and the translation file has it, and several units as one
-//! (docs/interfaces.md, section 7).
+//! (docs/interfaces/translation-file.md, section 7).
 //!
 //! What is here decides what the file means. So it depends on `unit` alone, and whoever changes it has the file begin anew.
 #![no_std]

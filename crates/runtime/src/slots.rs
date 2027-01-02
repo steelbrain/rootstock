@@ -52,7 +52,7 @@ impl Slots {
     /// The vCPU goes on with `frame`, in the unit of `origin`.
     ///
     /// Not for code outside of units, where an interrupt may have stopped it: that may load a register from its place, and a
-    /// stub may have been called with one there (docs/interfaces.md, section 3). It goes on step by step, and so comes here again
+    /// stub may have been called with one there (docs/interfaces/state.md, section 3). It goes on step by step, and so comes here again
     /// at the start of the next unit.
     pub(crate) fn spoil(&self, cpu: &mut Cpu, frame: &Frame, plan: &Plan, origin: &Origin) {
         let starts = frame.rip == origin.start;

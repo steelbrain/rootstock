@@ -1,4 +1,4 @@
-//! A model of docs/interfaces.md, section 12, before there is any of its code: marks, `life`, `changes`, doubt, sets that
+//! A model of docs/interfaces/page-marks.md, section 12, also of what has no code yet: marks, `life`, `changes`, doubt, sets that
 //! are given to another space, numbers that are given again, and runs of pages with one mark.
 //!
 //! Each vCPU is a task that stops at every load and store of what others may see. A store lies in the vCPU's own buffer

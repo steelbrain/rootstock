@@ -1,6 +1,6 @@
 //! Loads and stores done in Rust, through [`Memory::read`] and [`Memory::write`]: what `Stub::Mem(0)` asks
 //! for, and what the runtime does where the host says [`runtime::AfterFault::ByHand`]
-//! (docs/interfaces.md, section 6).
+//! (docs/interfaces/host.md, section 6).
 //!
 //! A device sees every one of these calls, so each is one element of the instruction, in the
 //! architecture's order, but for 16 aligned bytes, which are one call, as ARM has them in memory. All
