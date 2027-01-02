@@ -108,9 +108,11 @@ pub(crate) fn halted(deadline: u64, halt: impl FnOnce()) {
     quiet::halts(from);
     halt();
     let (to, stolen) = (rdtsc(), patience::stolen() - stolen);
-    quiet::halted(from, to);
-    HALTS.fetch_add(1, Relaxed);
     let marked = |vector: u8| me().marks.get() >> (vector - 0xe0) & 1 != 0;
+    let wakers = [apic::TIMER, abi::VECTOR, apic::LOOK, apic::REQUEST];
+    let by = wakers.iter().position(|&vector| marked(vector));
+    quiet::halted(from, to, by.unwrap_or(wakers.len()));
+    HALTS.fetch_add(1, Relaxed);
     let note = |what: What, since: u64| {
         let late = to.saturating_sub(since.max(from));
         if since != 0 && late > start::boot().tsc_hz / 1000 {

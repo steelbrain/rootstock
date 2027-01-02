@@ -13,7 +13,7 @@
 //! written; the state that it is in now, and since when; the state and begin of the stretch that isn't written yet. From
 //! [`HEADER`] on the rings, one behind the other, and behind the guest's that of the monitor's own vCPU, if there is one. Record `n` of a vCPU is at `n` modulo the length of its ring.
 //!
-//! One instruction of a program leaves an instant of its own: `hlt` with 0x7a11, 0x7a12 or 0x7a13. The last does nothing else.
+//! One instruction of a program leaves an instant of its own: `hlt` with 0x7a11, 0x7a12, 0x7a13 or 0x7a14. The third does nothing else.
 
 /// An instant, no stretch.
 const INSTANT: u32 = 1 << 31;

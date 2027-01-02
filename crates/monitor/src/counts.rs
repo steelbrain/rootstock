@@ -14,7 +14,8 @@
 //! share each thing has, and what of it is counting at most.
 //!
 //! The log gets the sum of all vCPUs when the ARM system switches itself off, and when a program asks for it
-//! by the instruction `hlt #0x7a12`; `hlt #0x7a11` begins again from nothing, and `hlt #0x7a13` only marks the time in the `timeline`. For a system whose programs don't,
+//! by the instruction `hlt #0x7a12`; `hlt #0x7a11` begins again from nothing, and `hlt #0x7a13` only marks the time in the `timeline`.
+//! What stands still just now is told by `hlt #0x7a14`: `quiet`. For a system whose programs don't,
 //! it gets the sum since the start every 10 seconds, and with it the ARM instructions that Rust did the most for.
 /// What the monitor leaves the virtual machine for by itself.
 #[derive(Clone, Copy)]
@@ -895,13 +896,17 @@ mod on {
         const HLT: u32 = 0xd440_0000;
         const MARK: u32 = 41 << 16;
         let wish = (word ^ HLT) >> 5;
-        if word & 0x1f != 0 || !(0x7a11..=0x7a13).contains(&wish) {
+        if word & 0x1f != 0 || !(0x7a11..=0x7a14).contains(&wish) {
             return false;
         }
         timeline::instant(MARK | wish & 0xf, 0);
         match wish {
             0x7a11 => {}
             0x7a12 => tell(),
+            0x7a14 => {
+                quiet::asked();
+                return true;
+            }
             _ => return true,
         }
         ASKED.store(true, Relaxed);

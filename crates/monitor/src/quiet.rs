@@ -1,13 +1,17 @@
 //! What stands when no vCPU has had work for seconds: an ARM system that starts and stops there waits for something,
 //! and the log is to tell whether that is a device or an interrupt that we have lost. Only with the feature `counts`.
 //!
-//! Time goes by in windows of half a second. After [`PAUSE`] of them in a row in which every vCPU slept for nearly all of
-//! the time, the log gets once: what each vCPU sleeps until and lets in, which interrupts wait or are being handled, and
+//! Time goes by in windows of half a second. After [`PAUSE`] of them in a row in which all vCPUs together had next to no work, the log
+//! gets once: what each vCPU sleeps until and lets in, when it last woke and by what, which interrupts wait or are being handled, and
 //! when each device last sent an interrupt and was last accessed. It gets the same when the vCPUs have work again, so the
 //! device whose interrupt has just come is the one that they waited for. "Nothing to do at all" does not hold in such a
-//! pause: timers go on.
+//! pause: timers go on, and so do programs that wait for nothing that is lost.
+//!
+//! An ARM system without work is such a pause as well, so no more than one is told in [`REST`]. A program that knows that something
+//! stands still gets the same lines at once, and whatever else goes on, by the instruction `hlt #0x7a14`.
 //!
 //! Accesses that ARM's page tables let through go to the VMM without us, so only those done by hand are here.
+use core::mem::replace;
 use core::sync::atomic::{
     AtomicU64,
     Ordering::{AcqRel, Relaxed},
@@ -22,10 +26,12 @@ use crate::percpu::me;
 use crate::{log, start, x86};
 
 const CPUS: usize = abi::MAX_CPUS as usize;
-/// So many windows are half a second each: three seconds.
-const PAUSE: u64 = 6;
-/// Of a thousand parts of a window, a vCPU sleeps so many at least in a quiet one.
-const ASLEEP: u64 = 950;
+/// So many windows are half a second each: two seconds.
+const PAUSE: u64 = 4;
+/// Of a thousand parts of a window, all vCPUs together have work for fewer in a quiet one. macOS that stood for 6 s had it for 8 to 19.
+const WORK: u64 = 30;
+/// From one pause that is told to the next, in seconds.
+const REST: u64 = 10;
 /// Pages of devices with accesses by hand. Later ones are not told.
 const PAGES: usize = 32;
 
@@ -40,7 +46,19 @@ struct Own {
     pstate: AtomicU64,
     timer: AtomicU64,
     pc: AtomicU64,
+    /// When it last woke, and by which of [`WAKERS`].
+    woke: AtomicU64,
+    by: AtomicU64,
 }
+
+/// What ends a vCPU's sleep.
+pub(crate) const WAKERS: [&str; 5] = [
+    "its timer",
+    "a device",
+    "another vCPU's call",
+    "another vCPU's request",
+    "nothing that we know",
+];
 
 static OWN: [Own; CPUS] = [const {
     Own {
@@ -50,6 +68,8 @@ static OWN: [Own; CPUS] = [const {
         pstate: AtomicU64::new(0),
         timer: AtomicU64::new(0),
         pc: AtomicU64::new(0),
+        woke: AtomicU64::new(0),
+        by: AtomicU64::new(0),
     }
 }; CPUS];
 
@@ -62,12 +82,17 @@ struct Row {
     /// The quiet windows without one between that was not, and when the first of them began.
     windows: u64,
     from: u64,
+    /// This pause is in the log, and when the last one was.
+    is_told: bool,
+    told: u64,
 }
 
 static ROW: Lock<Row> = Lock::new(Row {
     slept: [0; CPUS],
     windows: 0,
     from: 0,
+    is_told: false,
+    told: 0,
 });
 
 /// Of each SPI, how often its line has gone up, and when last.
@@ -129,11 +154,13 @@ pub(crate) fn halts(at: u64) {
     OWN[me().number as usize].since.store(at, Relaxed);
 }
 
-/// This vCPU has slept from `from` to `to`.
-pub(crate) fn halted(from: u64, to: u64) {
+/// This vCPU has slept from `from` to `to`, and one of [`WAKERS`] woke it.
+pub(crate) fn halted(from: u64, to: u64, by: usize) {
     let own = &OWN[me().number as usize];
     own.slept.fetch_add(to - from, Relaxed);
     own.since.store(0, Relaxed);
+    own.woke.store(to, Relaxed);
+    own.by.store(by as u64, Relaxed);
     let began = WINDOW.load(Relaxed);
     let len = to.saturating_sub(began);
     if len < start::boot().tsc_hz / 2
@@ -143,7 +170,7 @@ pub(crate) fn halted(from: u64, to: u64) {
     }
     let mut row = ROW.lock();
     let cpus = start::boot().cpus as usize;
-    let mut quiet = began != 0;
+    let mut awake = 0;
     for (own, slept) in OWN.iter().zip(&mut row.slept).take(cpus) {
         // One that goes to sleep or wakes just now may count wrongly, for this window alone.
         let since = own.since.load(Relaxed);
@@ -153,31 +180,45 @@ pub(crate) fn halted(from: u64, to: u64) {
             } else {
                 to.saturating_sub(since)
             };
-        quiet &= now.saturating_sub(*slept) >= len / 1000 * ASLEEP;
+        awake += len.saturating_sub(now.saturating_sub(*slept));
         *slept = now;
     }
+    let quiet = began != 0 && awake < len / 1000 * WORK * cpus as u64;
     if quiet {
         if row.windows == 0 {
             row.from = began;
         }
         row.windows += 1;
     }
-    let (windows, lasted) = (row.windows, to - row.from);
+    let lasted = to - row.from;
+    let begins = quiet
+        && row.windows >= PAUSE
+        && !row.is_told
+        && (row.told == 0 || to - row.told >= REST * start::boot().tsc_hz);
+    if begins {
+        (row.is_told, row.told) = (true, to);
+    }
+    let ends = !quiet && replace(&mut row.is_told, false);
     if !quiet {
         row.windows = 0;
     }
     drop(row);
-    if quiet && windows == PAUSE {
+    if begins {
         tell(
             to,
-            format_args!("no vCPU has had work for {} ms", ms(lasted)),
+            format_args!("the vCPUs have had next to no work for {} ms", ms(lasted)),
         );
-    } else if !quiet && windows >= PAUSE {
+    } else if ends {
         tell(
             to,
             format_args!("there is work again after {} ms", ms(lasted)),
         );
     }
+}
+
+/// A program says that something stands still.
+pub(crate) fn asked() {
+    tell(x86::rdtsc(), format_args!("a program asks"));
 }
 
 fn ms(cycles: u64) -> u64 {
@@ -197,6 +238,16 @@ fn tell(now: u64, what: core::fmt::Arguments) {
             gic.mask(number),
             gic.waits(number)
         );
+        if own.since.load(Relaxed) == 0 {
+            log::log!("quiet: it is awake");
+        }
+        let woke = own.woke.load(Relaxed);
+        if let Some(by) = WAKERS
+            .get(own.by.load(Relaxed) as usize)
+            .filter(|_| woke != 0)
+        {
+            log::log!("quiet: {by} woke it last, {} ms ago", ago(woke));
+        }
         if deadline != 0 {
             // One that has passed is negative: nobody has acted on it.
             log::log!(
