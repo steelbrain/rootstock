@@ -266,9 +266,19 @@ them at the unit's end cost about 100 instructions for each ARM word, about 5 % 
 
 **Where the code lies is worth little.** Counting only runs with nobody on the core's other thread (2026-12-26): over 6 to 8 random placements of all units, the user cycles of `python` change by 1 %
 on a 13th-generation Core and by 1.6 % on Zen 4, and those of `lua` by 0.6 % on Zen 4. Of the small loops, `interp` changes by 1 % on the Core CPUs and by 13 % on Zen 4 (more of its indirect jumps are
-guessed wrong), and `deep` by up to 4 % on a Core Ultra 9 and 25 % on the 13th-generation Core. On a Ryzen 7 8745H `deep` has 52 to 56 % of native
-as its units lie, and with 0 to 40 bytes in front of each of them 52, 68, 68 and 56 % (0, 8, 24 and 40; 7 turns, 1 January 2027); why is not known. Differences of 10 to 30 % between equal code came from the core's second thread, so a comparison of
+guessed wrong), and `deep` by up to 4 % on a Core Ultra 9 and 25 % on the 13th-generation Core. Differences of 10 to 30 % between equal code came from the core's second thread, so a comparison of
 cycles leaves out runs in which that one took part.
+
+**What a few bytes in front of each unit change on Zen 4.** 0 to 56 of them in steps of 8, which nobody runs, by turns on a Ryzen 7 8745H (`run-user`, `dist`, 1 January 2027):
+
+- 31 whole programs, LuaJIT's benchmarks, Lua, Python, SQLite and a C compiler among them, 5 turns: by the geometric mean each of the eight takes 99.6 to 100.5 % of the cycles of today's place, 0. Each program in the best of its eight would take 98.9 %, which is
+  partly luck, and the best isn't the same for all. 22 of the small loops: 99.9 to 101.0 %, and 99.0 %. So units lie as they did.
+- Single ones change more. `tree` takes some 20 % longer with 24 to 48 bytes, `sort` of BusyBox 4 to 6 % less with 16 to 32, and LuaJIT's fannkuch 5 % less with 8, 40 and 48.
+- **`deep`** takes 295 million cycles with 0, 210 with 8 to 40, and some 265 with 48 and 56. These are returns that the CPU guesses wrong: 3 to 5 of 32 in each round, or none. Its stack of return addresses has 32 places (AMD's optimization guide), and `deep` is 32 calls
+  deep. Two calls fewer, and no place differs by 1 % from another. It is the CPU's own: a chain of 32 calls in raw x86-64 has no wrong return in seven places and 5 a round in the eighth. By what rule isn't known. What stands behind the RET has no part in it: INT3 there, or all
+  that is aside 128 bytes further away, changes nothing. Beyond 32 calls each one more is a wrong return, some 22 cycles in raw code, wherever it lies.
+- **`tree`, `sort` and fannkuch** go by how often the decoder finds that the CPU had guessed a branch's target wrong (PMCx091 in AMD's manual for these models): 2.2 million times for 0.01 in `tree`, 15.9 for 0.1 to 1.3 in `sort`, 6.0 for 0.4 to 0.6 in fannkuch. One costs some 12 to 16 cycles there, and less in
+  `json`. At 16 cycles each, all of them are 1.1 % of the cycles of the 31 programs as they lie, so no rule against them was looked for.
 
 What counts is how much of it there is: 10 % more cache lines of hot code cost `python` and `tcc` about 1 % of their cycles on a Core Ultra 9.
 
