@@ -23,7 +23,7 @@ Only what has run. "Zen 4" is a Ryzen 7 or 9 of the 7000 and 8000 series, "Core"
 | macOS 26.6.2 | To the desktop. 61 minutes in use | To the desktop | - | - |
 | macOS 27.3 | To the desktop. 92 minutes in use | To the desktop. 31 minutes under load | - | To the desktop |
 | macOS suspended, and gone on later | Yes | Yes | - | - |
-| gdb and lldb on a program of the same guest | In Linux: breakpoints, steps, watchpoints; six breakpoints and four watchpoints in the CPU's registers at once. In macOS 27.3.1, which sees as many, by the lldb of Xcode 26.6: programs in C, Objective-C and Swift, started by it or already running; breakpoints in them and in Apple's libraries, steps, expressions, watchpoints on one thread's and on others' variables, a bad access. Not tried: more than two of the CPU's registers at once in macOS, Xcode's own window, a program for iOS in the simulator | - | Not done | - |
+| gdb and lldb on a program of the same guest | In Linux: breakpoints, steps, watchpoints; six breakpoints and four watchpoints in the CPU's registers at once. In macOS 27.3.1 by the lldb of Xcode 26.6, six and four at once as well: programs in C, Objective-C and Swift, started by it or already running; breakpoints in them and in Apple's libraries, steps, expressions, watchpoints on one thread's and on others' variables, a bad access. Not tried: Xcode's own window, a program for iOS in the simulator | - | Not done | - |
 | The monitor's own tests, no guest | Yes | Yes | Yes | 18 of 20. Two need a Linux host |
 
 macOS needs a QEMU with an accelerator of ours, which is not in this repository (2.3). Its desktop was drawn by the graphics of AMD's and Intel's processors; on an NVIDIA card (RTX 2080) it ran for minutes, not hours.
