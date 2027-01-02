@@ -330,6 +330,13 @@ pub(crate) const WAITS: cache::Waits = cache::Waits {
         holder => pause_for_holder(holder),
     },
     waited,
+    #[cfg(feature = "counts")]
+    at_work: || {
+        let mhz = (boot().tsc_hz / 1_000_000).max(1);
+        (rdtsc() / mhz * 1000).saturating_sub(stolen())
+    },
+    #[cfg(feature = "counts")]
+    is_spare: hearing::is_spare,
 };
 
 /// The same where nobody knows who holds it.

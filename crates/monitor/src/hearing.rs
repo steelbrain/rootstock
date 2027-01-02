@@ -268,6 +268,13 @@ pub(crate) fn within<T>(what: What, run: impl FnOnce() -> T) -> T {
     done
 }
 
+/// Whether this vCPU is in work that nobody waits for.
+#[cfg(feature = "counts")]
+pub(crate) fn is_spare() -> bool {
+    let (own, spare) = (own(), What::Spare as u8 + 1);
+    own.doing.load(Relaxed) == spare || own.within.load(Relaxed) == spare
+}
+
 /// Does `run`, in which the VMM stops the whole machine for as long as it likes: that counts as nothing.
 pub(crate) fn stopped(run: impl FnOnce()) {
     let own = own();

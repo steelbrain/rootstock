@@ -212,6 +212,13 @@ mod on_kvm {
                         };
                         // A page is one large unit only if it comes from the file.
                         let has_file = case.name == "in-use";
+                        if has_file && monitors.last() == Some(file) {
+                            // Long enough for what the monitor has vCPUs without work for: it begins after two seconds, and looks at what came of
+                            // that after two more.
+                            place.store = Some((&store, Some(REST + 2)));
+                            let told = run(place, &programs, number, case, Look::Whose, rings)?;
+                            holds_are_short(&told.log)?;
+                        }
                         if has_file {
                             place.store = Some((&store, Some(REST)));
                             run(place, &programs, number, case, Look::Times, rings)?;
@@ -460,6 +467,31 @@ mod on_kvm {
             return Err(format!("{others} TLBIs of pages left the unit, and {done} didn't").into());
         }
         Ok(())
+    }
+
+    /// Whether the monitor has no lock for long in work that nobody waits for: whoever wants it stands meanwhile. Names the places that have.
+    fn holds_are_short(log: &str) -> Result<(), Error> {
+        /// The host may take the CPU away in any hold, which the monitor doesn't always know. In `in-use` a place that had the lock 176,000
+        /// times had it for long 11 times by that, and 264 to 951 times as it went through each unit with the lock.
+        const CHANCE: u64 = 100;
+        let Some((_, last)) = log.rsplit_once("pairs of places") else {
+            return Err("no count of holds".into());
+        };
+        let is_long = |line: &&str| {
+            let spare = line.split_once("in spare work ").map(|(_, its)| its);
+            let long = spare.and_then(|its| its.split_once(" of ")?.0.parse::<u64>().ok());
+            long.is_some_and(|long| long > CHANCE)
+        };
+        let holds = last
+            .lines()
+            .filter_map(|line| line.split_once("counts: held: "));
+        let long: Vec<&str> = (holds.map(|(_, line)| line.trim()))
+            .filter(is_long)
+            .collect();
+        if long.is_empty() {
+            return Ok(());
+        }
+        Err(format!("spare work holds locks for long: {}", long.join("; ")).into())
     }
 
     /// Whether units go by their age or for the place that they take themselves, and no more for that than it takes.

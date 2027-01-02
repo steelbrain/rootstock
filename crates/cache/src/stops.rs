@@ -119,9 +119,9 @@ impl Stops {
     }
 }
 
-/// The places in a unit where the ways begin that aren't known to be taken, of the branches of which not both are.
-fn places(unit: &Placed, code: &Entries, words: &[u32], [on, jumped]: [&Words; 2]) -> Vec<Stop> {
-    let Notes { side, .. } = unit.notes();
+/// The places in a unit with so much code where the ways begin that aren't known to be taken, of the branches of which not both are.
+fn places(notes: &Notes<'_>, code_len: u32, words: &[u32], [on, jumped]: [&Words; 2]) -> Vec<u32> {
+    let side = &notes.side;
     let mut begins = Words::NONE;
     for row in side.rows() {
         // Of instructions that are one row, the last is the branch.
@@ -137,20 +137,17 @@ fn places(unit: &Placed, code: &Entries, words: &[u32], [on, jumped]: [&Words; 2
             begins.add(to);
         }
     }
-    let (mut stops, mut last): (Vec<Stop>, _) = (Vec::new(), None);
+    let (mut hosts, mut last): (Vec<u32>, _) = (Vec::new(), None);
     for row in side.rows() {
         // The first of a word's rows.
         let is_begin = last.replace(row.word) != Some(row.word) && begins.has(row.word);
         // One without code is where the next one is, or behind the last.
-        let is_new = stops.last().is_none_or(|last| last.host() != row.host);
-        if is_begin && is_new && row.host < unit.code_len().min(Stop::MOST) {
-            let byte = code.byte(unit.at + row.host);
-            if byte != INT3 {
-                stops.push(Stop::new(row.host, byte));
-            }
+        let is_new = hosts.last() != Some(&row.host);
+        if is_begin && is_new && row.host < code_len.min(Stop::MOST) {
+            hosts.push(row.host);
         }
     }
-    stops
+    hosts
 }
 
 impl Cache {
@@ -177,19 +174,41 @@ impl Cache {
         breathe: &mut impl FnMut(),
     ) -> bool {
         let code = &self.codes[level(key.ctx)];
-        let mut has_some = false;
+        let (mut has_some, mut notes) = (false, Vec::new());
         for slot in self.slots_of(key) {
             breathe();
-            // While this has the lock no memory of a unit gets free.
+            let code_len = {
+                let inner = self.inner.lock();
+                let Some(unit) = inner.found(key, slot) else {
+                    continue;
+                };
+                if self.stops.of(slot).is_some() {
+                    has_some = true;
+                    continue;
+                }
+                notes.clear();
+                notes.extend_from_slice(&unit.notes);
+                unit.code_len()
+            };
+            // Without the lock: to go through a large unit takes tens of microseconds, and nobody waits for this.
+            let hosts = places(&Notes::of(&notes), code_len, words, known);
+            breathe();
+            // While this has the lock no memory of a unit gets free. The one that was there may have gone since, and another be in its slot: these
+            // are places of that one too if its notes are the same.
             let inner = self.inner.lock();
-            let Some(unit) = inner.found(key, slot) else {
+            let its = inner.found(key, slot);
+            let is_same = |unit: &&Placed| unit.code_len() == code_len && *unit.notes == *notes;
+            let Some(at) = its.filter(is_same).map(|unit| unit.at) else {
                 continue;
             };
             if self.stops.of(slot).is_some() {
-                has_some = true;
                 continue;
             }
-            let stops = places(unit, code, words, known);
+            let stop = |&host: &u32| (host, code.byte(at + host));
+            let stops: Vec<Stop> = (hosts.iter().map(stop))
+                .filter(|&(_, byte)| byte != INT3)
+                .map(|(host, byte)| Stop::new(host, byte))
+                .collect();
             if stops.is_empty() {
                 continue;
             }
@@ -198,7 +217,7 @@ impl Cache {
             // Before anybody comes to one.
             self.stops.add(slot, stops);
             for host in hosts {
-                code.store_byte(unit.at + host, INT3);
+                code.store_byte(at + host, INT3);
             }
         }
         has_some

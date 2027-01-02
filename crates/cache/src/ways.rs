@@ -180,6 +180,17 @@ struct Exit {
     came: Option<bool>,
 }
 
+/// A copy of what a unit says, to go through without the cache's lock: that takes tens of microseconds for a large one, and this is done for
+/// nobody who waits.
+#[derive(Default)]
+struct Said {
+    /// Its [`UnitNotes`].
+    notes: Vec<u8>,
+    exits: Vec<Exit>,
+    /// Each with whether it is there still.
+    stops: Vec<(u32, bool)>,
+}
+
 /// A turn of all pages with units, for whoever has seldom the time to end one: each begins at another page, so that none is always among
 /// those that are left. See [`Cache::next_in_turn`].
 #[derive(Debug, Default)]
@@ -314,16 +325,15 @@ impl Cache {
         to: &mut Notes,
         breathe: &mut impl FnMut(),
     ) -> bool {
-        /// So many units at one hold of the lock.
-        const AT_ONCE: usize = 4;
         // Too large for the stack of a monitor.
         let mut seen = Box::new(Seen::NOTHING);
-        let slots = self.slots_of(key);
-        for slots in slots.chunks(AT_ONCE) {
+        let mut said = Said::default();
+        for slot in self.slots_of(key) {
             breathe();
-            let inner = self.inner.lock();
-            for &slot in slots {
-                inner.see(key, slot, words, &self.codes[level(key.ctx)], &mut seen);
+            let is_there = self.inner.lock().say(key, slot, &self.codes, &mut said);
+            if is_there {
+                let (exits, stops) = (said.exits.iter().copied(), said.stops.iter().copied());
+                seen.add(words, &UnitNotes::of(&said.notes), exits, stops);
             }
         }
         breathe();
@@ -338,19 +348,25 @@ impl Inner {
         self.placed[slot].is_live().then_some(unit)
     }
 
-    fn see(&self, key: &Key, slot: u32, words: &[u32], code: &Entries, seen: &mut Seen) {
+    /// Copies to `said` what a unit of that page says now. False: it is none any more.
+    fn say(&self, key: &Key, slot: u32, codes: &[Entries; 2], said: &mut Said) -> bool {
         let Some(unit) = self.found(key, slot) else {
-            return;
+            return false;
         };
         let level = level(key.ctx);
-        let area = &self.code[level].area;
-        let exits = self.own_exits(slot).map(|exit| Exit {
+        let (area, code) = (&self.code[level].area, &codes[level]);
+        said.notes.clear();
+        said.notes.extend_from_slice(&unit.notes);
+        said.exits.clear();
+        said.exits.extend(self.own_exits(slot).map(|exit| Exit {
             host: displacement_of(area, exit) - unit.at,
             to: word_of(area, exit),
             came: self.has_come(level, exit),
-        });
+        }));
         let stops = self.stops.of(slot).unwrap_or_default();
         let is_there = |stop: &Stop| (stop.host(), code.byte(unit.at + stop.host()) == INT3);
-        seen.add(words, &unit.notes(), exits, stops.iter().map(is_there));
+        said.stops.clear();
+        said.stops.extend(stops.iter().map(is_there));
+        true
     }
 }

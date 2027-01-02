@@ -444,6 +444,10 @@ So all of a page's lines are asked for (`PREFETCHT0`) before the first is used, 
 `slide`, `begins` and `alive`, whose pages are few and at hand, took 0.96 to 1.03 of the time before, as the same monitor against itself did. To ask for a page's memory as it goes for good, to make room, gained nothing (a 64th of the room at once: 84, 97 and 100 ms before,
 82, 86 and 94 with it).
 
+To give the lock up between the parts of a page that goes to make room ahead, or after each 32 or 16 of its units, gained nothing either. All that the working vCPUs of
+`full` waited for it was 1,751 and 1,840 ms before, and 1,613, 1,698 and 1,811 ms with the three; the longest wait 0.8 and 1.9 ms before, and 2.7, 1.7 and 2.8 ms; in `rush`
+2,164 and 1,290 ms before, and 1,781, 3,294 and 2,130 ms (2 January 2027, Zen 4). Whoever waits wants the memory that this frees, so it is the work that counts and not how it is cut.
+
 ### A build of many short processes
 
 **A small build in a Linux guest runs at 71 % of the host's speed with one compiler at a time and at 55 % with four; beside an x86-64 guest that KVM runs, at 55 and 51 %.** `scripts/programs/src/build.sh` has the shell write 64

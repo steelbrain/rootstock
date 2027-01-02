@@ -6,6 +6,8 @@ extern crate std;
 
 use core::cell::UnsafeCell;
 use core::ops::{Deref, DerefMut};
+#[cfg(feature = "counts")]
+use core::sync::atomic::AtomicU64;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 use regret::locks::{Held, Wait, Waited};
@@ -21,6 +23,12 @@ pub struct Waits {
     pub pause: fn(u32),
     /// A wait for a lock is over.
     pub waited: fn(&Waited),
+    /// For how many ns this vCPU has had a CPU, from any moment on: by that a counting monitor tells how long each place has a lock.
+    #[cfg(feature = "counts")]
+    pub at_work: fn() -> u64,
+    /// Whether what it does now is for nobody who waits.
+    #[cfg(feature = "counts")]
+    pub is_spare: fn() -> bool,
 }
 
 /// On the bare CPU there is none that one could take without a thought: whoever waits there empties its TLB for others meanwhile, which may wait
@@ -32,6 +40,10 @@ impl Waits {
         name: || 1,
         pause: |_| core::hint::spin_loop(),
         waited: |_| (),
+        #[cfg(feature = "counts")]
+        at_work: || 0,
+        #[cfg(feature = "counts")]
+        is_spare: || false,
     };
 }
 
@@ -42,6 +54,9 @@ pub(crate) struct Lock<T> {
     /// How many wait for it, and how often one that waited has had it.
     waiting: Line<AtomicU32>,
     had: AtomicU32,
+    /// What [`Waits::at_work`] said as whoever has it took it.
+    #[cfg(feature = "counts")]
+    since: AtomicU64,
     waits: Waits,
     #[cfg(test)]
     pub(crate) watch: watch::Watch,
@@ -138,6 +153,8 @@ impl<T> Lock<T> {
             held: Line(Held::new()),
             waiting: Line(AtomicU32::new(0)),
             had: AtomicU32::new(0),
+            #[cfg(feature = "counts")]
+            since: AtomicU64::new(0),
             waits,
             #[cfg(test)]
             watch: watch::Watch::new(),
@@ -152,7 +169,21 @@ impl<T> Lock<T> {
 
     #[track_caller]
     fn take(&self) -> bool {
-        self.held.0.take((self.waits.name)())
+        let is_taken = self.held.0.take((self.waits.name)());
+        #[cfg(feature = "counts")]
+        if is_taken {
+            self.since.store((self.waits.at_work)(), Ordering::Relaxed);
+        }
+        is_taken
+    }
+
+    /// Whoever has it is about to give it back.
+    #[cfg(feature = "counts")]
+    fn count_hold(&self) {
+        let ns = (self.waits.at_work)().saturating_sub(self.since.load(Ordering::Relaxed));
+        if let Some(holder) = self.held.0.holder() {
+            regret::locks::had(holder.place, ns, (self.waits.is_spare)());
+        }
     }
 
     /// `None`: somebody has it.
@@ -349,6 +380,8 @@ impl<T> Drop for Guard<'_, T> {
     fn drop(&mut self) {
         #[cfg(test)]
         self.0.watch.given();
+        #[cfg(feature = "counts")]
+        self.0.count_hold();
         self.0.held.0.give();
         step();
     }

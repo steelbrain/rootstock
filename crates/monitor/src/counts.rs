@@ -1180,6 +1180,43 @@ mod on {
                 its.longest / mhz
             );
         }
+        // Of 1,749 pairs those of one holder may all be too small to be told.
+        let holders = all.iter().map(|its| line(its.holder));
+        let mut holders: Vec<_> = holders.collect();
+        holders.sort_unstable();
+        holders.dedup();
+        let sum = |holder| {
+            let its = all.iter().filter(|its| line(its.holder) == holder);
+            its.fold((0, 0), |(cycles, times), its| {
+                (cycles + its.cycles, times + its.times)
+            })
+        };
+        let mut sums: Vec<_> = holders
+            .into_iter()
+            .map(|holder| (sum(holder), holder))
+            .collect();
+        sums.sort_unstable_by(|one, other| other.cmp(one));
+        for ((cycles, times), (file, its_line)) in sums.into_iter().take(TOLD) {
+            log::log!(
+                "counts: waited for: {:>10} us, {times:>10} times: {file}:{its_line}",
+                cycles / mhz
+            );
+        }
+        let mut holds: Vec<_> = regret::locks::holds().collect();
+        holds.sort_unstable_by_key(|had| core::cmp::Reverse((had.long, had.longest)));
+        for had in holds.iter().take(TOLD) {
+            let (file, its_line) = line(had.place);
+            log::log!(
+                "counts: held: {:>8} of {:>10} times over {} us, {:>7} us at most, {:>10} us in all, in spare work {} of {}: {file}:{its_line}",
+                had.long,
+                had.times,
+                regret::locks::LONG / 1000,
+                had.longest / 1000,
+                had.ns / 1000,
+                had.spare[1],
+                had.spare[0]
+            );
+        }
     }
 
     /// What an instruction finds in the vector registers that it reads, for which it may be here: bits of [`MET`], for S or D by the

@@ -244,7 +244,14 @@ fn units_that_get_the_slots_of_a_page_that_is_asked_for_its_ways_are_not_taken_f
         Ways,
         Leads,
     }
-    for ask in [Ask::Stop, Ask::GoBy, Ask::Ways, Ask::Leads] {
+    // The second time that a page is asked to stop lies between the copy of what its unit says and the stops.
+    for (ask, when) in [
+        (Ask::Stop, 1),
+        (Ask::Stop, 2),
+        (Ask::GoBy, 1),
+        (Ask::Ways, 1),
+        (Ask::Leads, 1),
+    ] {
         let two = TwoBranches::new();
         let b = &two.b;
         let [old, new, to] = [key(1, A), key(9, A), key(3, A + PAGE)];
@@ -252,7 +259,7 @@ fn units_that_get_the_slots_of_a_page_that_is_asked_for_its_ways_are_not_taken_f
         let mut others = 0;
         let mut others_do = || {
             others += 1;
-            if others > 1 {
+            if others != when {
                 return;
             }
             let had = b.cache.slots_of(&old);
@@ -294,6 +301,28 @@ fn units_that_get_the_slots_of_a_page_that_is_asked_for_its_ways_are_not_taken_f
             }
             Ask::Leads => assert_eq!(b.cache.leads(&old, &mut others_do), []),
         }
-        assert!(others > 0, "{ask:?}");
+        assert!(others >= when, "{ask:?}");
     }
+}
+
+#[test]
+fn a_page_s_new_unit_gets_no_stops_for_the_places_of_the_one_before() {
+    let two = TwoBranches::new();
+    let (b, page) = (&two.b, key(1, A));
+    b.place(page, &two.unit).unwrap();
+    let mut others = 0;
+    let mut others_do = || {
+        others += 1;
+        if others == 2 {
+            let had = b.cache.slots_of(&page);
+            b.change(page.frame);
+            b.cache.quiet(0);
+            let unit = b.place(page, &piece(3, 0)).unwrap();
+            assert_eq!([unit.unit.slot][..], had);
+        }
+    };
+    let known = [&Words::NONE; 2];
+    assert!(!(b.cache).stop_at_ways(&page, &two.words, known, &mut others_do));
+    assert_eq!(others, 2);
+    assert_eq!(b.cache.stops(), 0);
 }

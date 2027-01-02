@@ -305,6 +305,76 @@ impl Holders {
     }
 }
 
+/// For so many ns a place may have a lock that others want, and never for longer in work that nobody waits for.
+#[cfg(any(test, feature = "counts"))]
+pub const LONG: u64 = 50_000;
+
+/// How long the locks were held that one place took.
+#[cfg(any(test, feature = "counts"))]
+struct Holds {
+    /// The ns are in its cycles.
+    all: Row,
+    long: AtomicU64,
+    /// How many of all, and of the long ones, were in spare work.
+    spare: [AtomicU64; 2],
+}
+
+#[cfg(any(test, feature = "counts"))]
+static HOLDS: [Holds; 1 << 8] = [const {
+    Holds {
+        all: Row::new(),
+        long: AtomicU64::new(0),
+        spare: [const { AtomicU64::new(0) }; 2],
+    }
+}; 1 << 8];
+
+/// A lock that was taken at `place` is given back after so many ns, in work that nobody waits for or other.
+#[cfg(any(test, feature = "counts"))]
+pub fn had(place: Place, ns: u64, is_spare: bool) {
+    let name = u64::from(place.0);
+    let last = HOLDS.len() - 1;
+    let first = crate::hash(&[name]) as usize % last;
+    let mut some = (HOLDS[first..last].iter().chain(&HOLDS[..first])).take(LOOKS);
+    let its = (some.find(|its| its.all.is_for(name))).unwrap_or(&HOLDS[last]);
+    its.all.note(ns);
+    its.all.longest.fetch_max(ns, Relaxed);
+    let is_long = u64::from(ns > LONG);
+    its.long.fetch_add(is_long, Relaxed);
+    if is_spare {
+        its.spare[0].fetch_add(1, Relaxed);
+        its.spare[1].fetch_add(is_long, Relaxed);
+    }
+}
+
+/// What the holds of one place came to, in ns.
+#[cfg(any(test, feature = "counts"))]
+#[derive(Clone, Copy, Debug)]
+pub struct Had {
+    /// `None`: these found no row.
+    pub place: Option<&'static Location<'static>>,
+    pub times: u64,
+    /// How many of them were longer than [`LONG`].
+    pub long: u64,
+    /// How many of all, and of the long ones, were in work that nobody waits for.
+    pub spare: [u64; 2],
+    pub ns: u64,
+    pub longest: u64,
+}
+
+/// Each place that took a lock, in no order.
+#[cfg(any(test, feature = "counts"))]
+pub fn holds() -> impl Iterator<Item = Had> {
+    let met = HOLDS.iter().filter(|its| its.all.times.load(Relaxed) > 0);
+    met.map(|its| Had {
+        place: Place(its.all.name.load(Relaxed) as u32).location(),
+        times: its.all.times.load(Relaxed),
+        long: its.long.load(Relaxed),
+        spare: its.spare.each_ref().map(|all| all.load(Relaxed)),
+        ns: its.all.cycles.load(Relaxed),
+        longest: its.all.longest.load(Relaxed),
+    })
+}
+
 #[cfg(any(test, feature = "counts"))]
 fn note(here: Place, waited: &Waited) {
     let row = row_for(&ROWS, (here, waited.holder));
@@ -394,6 +464,26 @@ mod tests {
         holders.note(far, 1);
         let told: Vec<Sum> = holders.take::<4>().collect();
         assert_eq!(told, [sum(far, 1, 1)]);
+    }
+
+    #[test]
+    fn a_place_that_has_a_lock_for_long_is_named() {
+        let places = [(); 2].map(|()| Place::here());
+        let far = Place::here();
+        for ns in [10, LONG, LONG + 1, 3 * LONG] {
+            had(places[0], ns, ns != LONG);
+        }
+        had(far, 5, true);
+        let its = |its: &Had| its.place.map(|at| (at.file(), at.line()));
+        let here = places[0].location().unwrap();
+        let all: Vec<Had> = holds().collect();
+        let one = all
+            .iter()
+            .find(|had| its(had) == Some((here.file(), here.line())));
+        let one = one.unwrap();
+        assert_eq!((one.times, one.long, one.longest), (4, 2, 3 * LONG));
+        assert_eq!(one.spare, [3, 2]);
+        assert_eq!(one.ns, 10 + 5 * LONG + 1);
     }
 
     #[test]
