@@ -148,7 +148,7 @@ pub struct ImageHeader {
     pub jump: [u8; 8],
     pub magic: u64,
     pub version: u32,
-    /// How many vCPUs of its own it has work for, 0 or 1. A monitor from before there were any says 0. And [`FINDS_KVM`],
+    /// In the lowest byte how many vCPUs of its own it asks for: none, and 1 in some monitors from before. Then [`FINDS_KVM`],
     /// [`LOOKS`], [`NUMBERS_CPUS`], [`COUNTS`], [`NAMES_CPU`], and a number from bit [`KERNELS_CODE`] on.
     pub own_cpus: u32,
     /// Bytes of memory the image takes, its zeroed data included: a multiple of 4096.
@@ -254,9 +254,10 @@ pub struct Boot {
     /// devices. It has also marked the state as used, on the disk: a second machine from one state would write over the disk of the first.
     pub state: Span,
     /// How many vCPUs there are beside those, 0 or 1. It has the number `cpus`, starts as the others do and is parked with them, and never
-    /// runs ARM code: it does work of the monitor's that can wait. The ARM machine isn't told of it.
+    /// runs ARM code. The monitor does without, but where there is one it says what each
+    /// minute was like even if the others are all busy without an interrupt. The ARM machine isn't told of it.
     ///
-    /// No more than [`ImageHeader::own_cpus`]. A VMM from before there were any writes nothing here, and the memory that `Boot` is in begins as
+    /// A VMM from before there were any writes nothing here, and the memory that `Boot` is in begins as
     /// zeros. So a monitor and a VMM of one version go together, whether or not either knows of this.
     pub own_cpus: u32,
     /// Not 0 where the CPU leaves the machine for `mwait` and `mwaitx`, and so doesn't wait in them. The VMM knows it: it asks KVM to have them stay,

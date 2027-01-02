@@ -31,9 +31,6 @@ pub struct Machine<'a> {
     pub cpu_numbers: u32,
     /// What `MIDR_EL1` reads, or 0 for the monitor's own number.
     pub midr: u32,
-    /// The monitor gets a vCPU of its own beside those, of which the ARM machine isn't told, if this process may use a hardware thread
-    /// more than they are.
-    pub own_cpu: bool,
     /// Bytes for the monitor's heap and for translated code; multiples of 2 MiB.
     pub heap: u64,
     pub cache: u64,
@@ -193,8 +190,6 @@ impl Drop for Memory {
 struct Common<'a> {
     // Gone before the memory that is in it.
     vm: Partition,
-    /// The ARM machine's vCPUs. One of the monitor's own has this number.
-    arm_cpus: u32,
     low: Memory,
     /// Set at the end; every vCPU then leaves.
     stop: AtomicBool,
@@ -276,14 +271,13 @@ impl Common<'_> {
         }
         let all: Option<Vec<_>> = (0..cpus).map(|cpu| self.low.registers(cpu)).collect();
         let whole = all.filter(|all| all.iter().all(|registers| registers.parked == number));
-        let Some(mut all) = whole.filter(|_| parked() == cpus) else {
+        let Some(all) = whole.filter(|_| parked() == cpus) else {
             let parked = parked();
             self.end(End::Broken(format!(
                 "{parked} of {cpus} vCPUs stopped for park {number}"
             )));
             return None;
         };
-        all.truncate(self.arm_cpus as usize);
         if let Err(panic) = catch_unwind(AssertUnwindSafe(|| look(&all))) {
             // The other threads end first, or nobody ever hears of it.
             self.end(End::Broken("a look at the registers panicked".to_owned()));
@@ -320,10 +314,6 @@ impl Common<'_> {
                 Exit::Port(abi::PORT, value) => self.call(number, value),
                 Exit::Port(port, _) | Exit::OtherPort(port) => {
                     self.end(End::Broken(format!("port {port:#x} touched")));
-                }
-                Exit::Device(at, _) if number >= self.arm_cpus => {
-                    let what = format!("the monitor's own vCPU went to a device, at {at:#x}");
-                    self.end(End::Broken(what));
                 }
                 Exit::Device(at, mov) => self.device(number, at, mov)?,
                 Exit::Nothing => (),
@@ -407,7 +397,6 @@ impl<'a> Machine<'a> {
             cpus: 1,
             cpu_numbers: abi::CPUS_BY_16,
             midr: 0,
-            own_cpu: true,
             heap: 64 * MIB,
             cache: 64 * MIB,
             ram: Span {
@@ -453,14 +442,6 @@ impl<'a> Machine<'a> {
     /// # Errors
     /// The host could not make the machine. Whatever happens in it is an [`Outcome`].
     pub fn run(self) -> Result<Outcome, Error> {
-        let threads = std::thread::available_parallelism().map_or(1, usize::from);
-        let own_cpus = u32::from(start::has_own(
-            &self.monitor,
-            self.own_cpu,
-            self.cpus,
-            threads,
-        ));
-        let cpus = self.cpus + own_cpus;
         let of = |len| Span { at: 0, len };
         let firmware = Span {
             at: self.firmware.0,
@@ -478,7 +459,6 @@ impl<'a> Machine<'a> {
             tsc_hz: whp::tsc_hz()?,
             apic_hz: whp::apic_hz()?,
             firmware,
-            own_cpus,
             // Nothing says whether they do, and a CPU that has them may.
             mwait_leaves: 1,
             ..Boot::default()
@@ -495,7 +475,7 @@ impl<'a> Machine<'a> {
         let its = Memory::new(firmware.len.max(PAGE))?;
         its.put(0, &self.firmware.1)?;
 
-        let vm = Partition::new(cpus)?;
+        let vm = Partition::new(self.cpus)?;
         // ARM physical addresses below 4 GiB lie apart from those above.
         let below = (4u64 << 30).saturating_sub(self.ram.at).min(self.ram.len);
         for (memory, offset, at, len) in [
@@ -510,12 +490,11 @@ impl<'a> Machine<'a> {
                 unsafe { vm.add_memory(from, at, len)? };
             }
         }
-        for number in 0..cpus {
+        for number in 0..self.cpus {
             vm.add_cpu(number)?;
         }
         let common = Common {
             vm,
-            arm_cpus: self.cpus,
             low,
             stop: AtomicBool::new(false),
             serial: Mutex::new(Serial::new()),
@@ -533,7 +512,7 @@ impl<'a> Machine<'a> {
             parked: Mutex::default(),
         };
         let started = Instant::now();
-        let end = run_all(&common, cpus, self.limit, self.look);
+        let end = run_all(&common, self.cpus, self.limit, self.look);
         let took = started.elapsed();
         let ran = common.ready.get().map_or(Duration::ZERO, Instant::elapsed);
         common.take_log();

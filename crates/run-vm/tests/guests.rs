@@ -369,8 +369,7 @@ mod tests {
     fn a_second_start_takes_its_code_from_the_translation_file() {
         let monitor = flat(&file("ROOTSTOCK_MONITOR")).unwrap();
         let (_file, path) = in_memory();
-        // A vCPU of the monitor's own makes regions here, and those are entered and left at places for which other units are made.
-        let start = || kept(&monitor, &path, |machine| machine.own_cpu = false);
+        let start = || kept(&monitor, &path, |_| ());
         let first = start();
         let mut file = Translated::default();
         let (once, _) = file.read(&path);
@@ -512,7 +511,6 @@ mod tests {
             let set = |machine: &mut Machine<'_>| {
                 machine.store = Some(path.clone());
                 machine.store_len = 64 << 30;
-                machine.own_cpu = false;
             };
             let (wrong, log) = run_told(&monitor, &programs, number, program, set, |_, _| ());
             assert_eq!(wrong, None);
@@ -570,14 +568,7 @@ mod tests {
             other
         };
         let (_file, path) = in_memory();
-        // What this counts is what each start writes as it runs, and a vCPU of the monitor's own would add to that by the clock.
-        let told = |monitor: &[u8], path: &Path, set: fn(&mut Machine<'_>)| {
-            kept_told(monitor, path, |machine| {
-                machine.own_cpu = false;
-                set(machine);
-            })
-        };
-        let (first, log) = told(&monitor, &path, |_| ());
+        let (first, log) = kept_told(&monitor, &path, |_| ());
         let first = first.len();
         assert!(log.contains("the translation file: it is empty"), "{log}");
         let (_, sources) = log.split_once("units are made by ").unwrap();
@@ -587,7 +578,7 @@ mod tests {
         let another = with(&sources.to_le_bytes(), &(sources ^ 1).to_le_bytes());
         let mut len = first;
         let mut added = |monitor: &[u8], set: fn(&mut Machine<'_>), says: &str| {
-            let (now, log) = told(monitor, &path, set);
+            let (now, log) = kept_told(monitor, &path, set);
             assert!(log.contains(says), "{says}: {log}");
             let added = now.len() - std::mem::replace(&mut len, now.len());
             let of_the_file = log
@@ -611,7 +602,7 @@ mod tests {
         if has_other_machines() {
             // Its code has another size, so what it would write by itself is the measure.
             let (_file, alone) = in_memory();
-            let whole = told(&monitor, &alone, of_macos).0.len();
+            let whole = kept_told(&monitor, &alone, of_macos).0.len();
             let settings = "the translator's settings";
             assert!(added(&monitor, of_macos, settings) > whole * 9 / 10);
             assert!(added(&monitor, |_| (), settings) < few);
@@ -634,8 +625,7 @@ mod tests {
     fn a_translation_file_is_the_users_alone_and_stays_as_long_as_it_is() {
         let monitor = flat(&file("ROOTSTOCK_MONITOR")).unwrap();
         let path = new_path("limit");
-        // A vCPU of the monitor's own writes more, by the clock, and one of its batches may leave no room for another in so small a file.
-        let first = kept(&monitor, &path, |machine| machine.own_cpu = false);
+        let first = kept(&monitor, &path, |_| ());
         // A program that counts what units are like, for another target than the monitor.
         let mut units = 0;
         cache::store::units(&Whole(std::fs::read(&path).unwrap()), |_| units += 1);
@@ -647,7 +637,6 @@ mod tests {
         let len = first.len() as u64 * 5 / 4 / 4096 * 4096;
         for start in 0..4 {
             let there = kept(&monitor, &path, |machine| {
-                machine.own_cpu = false;
                 machine.store_len = len;
                 machine.without_sha = has_other_machines() && start % 2 == 1;
             });
@@ -665,7 +654,6 @@ mod tests {
             let set = |machine: &mut Machine<'_>| {
                 machine.store = Some(path.clone());
                 machine.store_len = 64 << 30;
-                machine.own_cpu = false;
             };
             let programs = file("ROOTSTOCK_BARE");
             assert_eq!(
@@ -911,8 +899,9 @@ mod tests {
             (machine.without_sha, machine.without_pcid) = (self.is_old, self.is_old);
             machine.without_deadline = self.is_old;
             machine.without_hyperv = self.is_host_old;
+            // Some QEMUs make one more vCPU than the ARM system has.
+            machine.own_cpu = !self.is_kept;
             if self.is_kept {
-                machine.own_cpu = false;
                 machine.store = Some(path.to_path_buf());
             }
         }
@@ -980,7 +969,6 @@ mod tests {
                 }
                 machine.store = Some(path.clone());
                 machine.store_len = 1 << 30;
-                machine.own_cpu = false;
             };
             let (wrong, log) = run_told(&monitor, &programs, number, program, set, |_, _| ());
             assert_eq!(wrong, None, "start {start}");
@@ -1534,7 +1522,7 @@ mod tests {
             assert!(!outcome.log.contains("goes on"), "{}", outcome.log);
             (outcome.end, outcome.log)
         };
-        let fits: [Change<'_>; 3] = [&|_| (), &|machine| machine.own_cpu = false, &|machine| {
+        let fits: [Change<'_>; 3] = [&|_| (), &|machine| machine.own_cpu = true, &|machine| {
             machine.without_sha = true
         }];
         for change in fits {
@@ -2063,7 +2051,6 @@ mod tests {
         let mut machine = Machine::new(flat(&file("ROOTSTOCK_MONITOR")).unwrap());
         (machine.cpus, machine.cpu_numbers) = (cpus, numbers);
         (machine.heap, machine.cache) = (heap << 20, cache << 20);
-        machine.own_cpu = false;
         machine.arm_x0 = u64::from(cpus | affinity << 8 | sgi << 16);
         let bytes = program.iter().flat_map(|word| word.to_le_bytes()).collect();
         machine.load.push((machine.arm_entry, bytes));
@@ -2488,7 +2475,6 @@ mod tests {
             let mut machine = Machine::new(flat(&file("ROOTSTOCK_MONITOR")).unwrap());
             machine.ram.len = mib << 20;
             (machine.cpus, machine.heap) = (cpus, heap << 20);
-            machine.own_cpu = false;
             let outcome = machine.run().unwrap();
             assert_eq!(outcome.end, End::Crash, "{}", outcome.log);
             assert!(outcome.log.contains(says), "{}", outcome.log);

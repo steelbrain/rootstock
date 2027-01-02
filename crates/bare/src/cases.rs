@@ -17,7 +17,6 @@ mod begin;
 mod begins;
 mod blocks;
 mod branches;
-mod busy;
 mod calls;
 mod click;
 pub(crate) mod common;
@@ -87,8 +86,6 @@ pub(crate) fn run(number: usize, name: &str) {
         "one-block" => blocks::one(),
         "left-blocks" => blocks::left(),
         "branches" => branches::run(),
-        "busy" => busy::run(false),
-        "starved" => busy::run(true),
         "calls" => calls::run(),
         "copies" => copies::run(),
         "crowd" => crowd::run(),
@@ -161,7 +158,6 @@ pub(crate) fn other(number: usize, name: &str) -> ! {
     match name {
         "atomics" => atomics::other(),
         "back" => back::other(number),
-        "busy" | "starved" => busy::other(number),
         "click" | "opening" => click::other(number),
         "drag" => click::hands(number),
         "crowd" => crowd::other(),

@@ -23,8 +23,6 @@ by-hand = { workspace = true }
 cache = { workspace = true }
 image = { workspace = true }
 run-user = { workspace = true }
-# The tests want the crate with this.
-xlate = { workspace = true, features = ["better"] }
 runtime = { workspace = true }
 
 # Its test runs what is translated.
@@ -34,8 +32,6 @@ litmus = { workspace = true }
 libc = { workspace = true }
 
 [features]
-# The second versions of hot code. Without it a change of `src/better` alone leaves the units in translation files as good as they were.
-better = []
 # Units count how often each of their ARM instructions runs, for `cargo xtask speed --cost`.
 count = []
 # Units count how many ARM instructions run, for each vCPU, in `state::Work`.

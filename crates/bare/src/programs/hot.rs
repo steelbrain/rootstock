@@ -1,4 +1,4 @@
-//! Loops made at random, with calls in them, that run long enough for a machine to make better code of them than it had at first.
+//! Loops made at random, with calls in them, that run long enough for a machine to make other code of them than it had at first.
 //!
 //! Each is run from one and the same state again and again, at EL1 or EL0, and has to end in the state that it ended in the first
 //! time, in all registers, the flags and the memory. A timer interrupts it anywhere, and takes away one of its pages now
@@ -7,7 +7,7 @@
 //! Two vCPUs do that, each with pages of its own, and now and then both run one program at once, each with its own data. Then the pages
 //! of the code are taken away as well, while the other one may be in the middle of them: it must not go on there, which functions show by
 //! counting their calls. The other vCPUs have nothing to do: a machine
-//! may use them for that better code.
+//! may use them for that other code.
 use core::arch::naked_asm;
 use core::cell::UnsafeCell;
 use core::hint::spin_loop;

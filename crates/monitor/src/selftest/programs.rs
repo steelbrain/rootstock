@@ -907,8 +907,20 @@ fn minute(b: &mut Bench) {
     minute::look_soon();
     apic::deadline(x86::rdtsc() + 100_000);
     b.run(at, &[(0, 1_000_000)]);
-    minute::SHORT.store(false, Relaxed);
     assert_ne!(minute::began(), began, "nobody has looked");
+    // Without an interrupt here, as in a loop that has them off, the monitor's own vCPU does, a second later. It is told once that there
+    // is less to wait for than it thought as it fell asleep.
+    if start::boot().own_cpus != 0 {
+        apic::deadline(0);
+        let (began, since) = (minute::began(), x86::rdtsc());
+        apic::send(start::boot().cpus, apic::LOOK);
+        while minute::began() == began {
+            b.run(at, &[(0, 1_000_000)]);
+            let waited = x86::rdtsc() - since;
+            assert!(waited < 10 * start::boot().tsc_hz, "nobody has looked");
+        }
+    }
+    minute::SHORT.store(false, Relaxed);
 }
 
 /// A loop over a call and a return, in one unit or several.

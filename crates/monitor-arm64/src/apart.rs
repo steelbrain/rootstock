@@ -19,6 +19,3 @@ pub(crate) const fn give(_: u64, _: u64) {}
 pub(crate) const fn is_first() -> bool {
     false
 }
-
-/// There is no memory for whoever asked just now. Nobody here does work that could be left.
-pub(crate) const fn has_none() {}

@@ -149,6 +149,7 @@ pub(crate) fn last_pair(number: u32, el: El) -> *mut [u64; 2] {
 }
 
 /// The pair so many places above `rsp`, the host code and the ARM address, if that is in the return stack.
+#[cfg(feature = "checks")]
 pub(crate) fn pair(number: u32, el: El, rsp: u64, above: u64) -> Option<[u64; 2]> {
     let Range { start, end } = returns(number, el);
     let at = rsp.wrapping_add(above * 16);

@@ -149,13 +149,6 @@ fn window(pa: u64) -> *mut u8 {
     percpu::window(start::boot().guest_physical(pa))
 }
 
-/// The word that is there now. `None`: the page is not in the RAM.
-pub(crate) fn word(key: &Key, word: u16) -> Option<u32> {
-    let from = ram(key.at(word.into()))?;
-    // SAFETY: the RAM is mapped for good, and a word of a page is aligned.
-    Some(unsafe { x86::load(from, 4) } as u32)
-}
-
 /// The words that a page has now. None, if it is not in the RAM.
 pub(crate) fn words<'a>(key: &Key, to: &'a mut Vec<u32>) -> &'a [u32] {
     let words = if key.frame & 1 == 0 {

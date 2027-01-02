@@ -164,8 +164,7 @@ pub struct Machine<'a> {
     pub cpu_numbers: u32,
     /// What `MIDR_EL1` reads, or 0 for the monitor's own number.
     pub midr: u32,
-    /// The monitor gets a vCPU of its own beside those, of which the ARM machine isn't told, if this process may use a hardware thread
-    /// more than they are. QEMU decides that by itself.
+    /// The monitor gets a vCPU beside those, of which the ARM machine isn't told and which only tells the log each minute's line. Some QEMUs make one for any monitor.
     pub own_cpu: bool,
     /// Bytes for the monitor's heap and for translated code; multiples of 2 MiB.
     pub heap: u64,
@@ -899,7 +898,7 @@ impl<'a> Machine<'a> {
             cpus: 1,
             cpu_numbers: abi::CPUS_BY_16,
             midr: 0,
-            own_cpu: true,
+            own_cpu: false,
             heap: 64 * MIB,
             cache: 64 * MIB,
             ram: Span {
@@ -1061,13 +1060,7 @@ impl<'a> Machine<'a> {
         if deadline == 0 {
             return Err(Error::new("this KVM has no TSC deadline timer"));
         }
-        let threads = std::thread::available_parallelism().map_or(1, usize::from);
-        let own_cpus = u32::from(start::has_own(
-            &self.monitor,
-            self.own_cpu,
-            self.cpus,
-            threads,
-        ));
+        let own_cpus = u32::from(self.own_cpu);
         let vcpus = (0..self.cpus + own_cpus)
             .map(|n| vm.make("KVM_CREATE_VCPU", kvm::CREATE_VCPU, c_ulong::from(n)))
             .collect::<Result<Vec<_>, _>>()?;

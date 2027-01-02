@@ -8,8 +8,8 @@
 //! sends, with another library behind it at the same address, and take turns. The libraries' numbers differ, so a turn in
 //! the wrong one shows in the sum.
 //!
-//! Each is timed twice: when it has run for a while, and after the vCPU has slept now and then, which a monitor may use to
-//! make better code of what runs most.
+//! Each is timed twice: when it has run for a while, and after the vCPU has slept now and then, which a monitor may use
+//! for work on what runs most.
 use core::arch::{asm, global_asm};
 use core::array::from_fn;
 

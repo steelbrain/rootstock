@@ -63,10 +63,6 @@ often and how long: see [`exits.rs`](src/exits.rs). Such a monitor also keeps wh
 in memory that the host can read: see [`timeline.rs`](src/timeline.rs). `cargo xtask case --counts` writes it to files if ROOTSTOCK_TIMELINE names one. Lines with `samples:` tell which instructions the vCPUs were at, the
 monitor's own and those of translated code by their ARM address, by the CPU's counters of cycles, instructions, stalls
 and misses: see [`samples.rs`](src/samples.rs). The host has to give the machine such counters.
-Lines with `regions:` tell how many samples of hot code were in second versions, how many of these were made, and why not more. With
-`fates:` they tell the same by the last thing that came of the page a sample was in, with `walks:` where ways through the code
-came to an end, with `way:` and `better:` each way and what was made of it: see [`better.rs`](src/better.rs) and [`hot.rs`](src/hot.rs). No monitor makes
-second versions: they are on their way out.
 `cargo xtask budget LOG` makes of the log a table of the shares of
 the time awake, and says what of it is counting. Two turns of the same differ by up to 2 points in the monitor's
 share, and by up to 5 on 4 vCPUs, on a machine with other work: a smaller difference between two monitors takes

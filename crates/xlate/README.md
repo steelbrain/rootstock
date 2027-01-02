@@ -26,8 +26,6 @@ Three rules shape everything here; section 9 of [docs/interfaces.md](../../docs/
   kind of instruction each.
 - `src/vector/rounds.rs`: finds all rounds of SHA-512 on a block where they stand in a row; `src/vector/together.rs` does them at once.
 - `src/asm.rs`, `src/vop.rs`: x86's encodings.
-- `src/better/`: a second version of a loop, or of a way through several functions, that runs often, made at leisure
-  ([docs/interfaces.md](../../docs/interfaces.md), section 7).
 - `src/maker.rs`: `Maker`, all of it with the settings of a machine. [`by-hand`](../by-hand) has it as [`runtime`](../runtime) uses it,
   with the instructions that are done in Rust.
 
@@ -70,10 +68,8 @@ file, in bytes, the address that this piece of code runs at, and the file:
   mistakes in the rule, which it has to find, and in the code of floating point for `learnt.rs`. Both run at length each night, and with a change to that rule (`.github/workflows/pairs.yml`).
 - `tests/tags.rs` runs the recorded accesses with a tag in their base register, against the same without, and programs
   that meet tags as they go.
-- `tests/better.rs` runs random loops, some with calls, in their second version against the same ones one instruction at a time, interrupts them
-  at every host instruction and has every access fault. `BETTER=N` runs N of them, `BETTER_FIRST=M` begins with the one of number M * N, and
-  `BETTER_SHOW=1` shows those that go wrong. `cargo test -p xlate --profile dist --test better -- --ignored --nocapture how_long` times the
-  loops of `tests/better/loops.rs` in both versions.
+- `tests/programs.rs` runs random loops, some with calls, against the same ones one instruction at a time, interrupts them
+  at every host instruction and has every access fault. `PROGRAMS=N` runs N of them, and `PROGRAMS_FIRST=M` begins with the one of number M * N.
 - `src/asm/tests.rs` has a disassembler read back what the assembler wrote. It needs GNU binutils, on Linux.
 
 All but the last run translated code, so they need an x86-64 host.

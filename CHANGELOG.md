@@ -8,6 +8,11 @@ QEMU, must have the same one.
 
 ## Unreleased
 
+### Changed
+
+- With QEMU, the log's line of each minute also comes from a guest whose virtual processors all go on without any interrupt, as in a loop that has them off.
+- The first start after the update translates everything anew.
+
 ## 0.1.0-beta.9 - 2027-01-02
 
 Monitor ABI 8, as in 0.1.0-beta.8. A machine that was suspended under beta.3 or a later one can go on with this one, as the forms in which it was saved are still read. But

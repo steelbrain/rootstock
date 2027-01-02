@@ -9,14 +9,14 @@ use crate::vm::{GUEST_TARGET, TARGET, succeeded};
 /// which the host has only small pages for the ARM memory; `--small-code` for turns with small and with large ones for the monitor's, where the translated code is; `--code` to have the CPU count in ARM's code alone; `--file` for turns
 /// with a translation file that an earlier start has filled; `--forgotten` for the same beside turns in which the host has to read that
 /// from the disk again 20 times a second, as one with little memory does; `--rest` to start each case on an empty one, with some seconds of rest in it
-/// and without, and then on what each left there; `--own` to start each with a vCPU of the monitor's own for work that can wait, and without; `--rounds N` to compare the others' times with the first `--before` one's round by round,
+/// and without, and then on what each left there; `--rounds N` to compare the others' times with the first `--before` one's round by round,
 /// which holds on a host with other work too, and with `--file` beside it each on the file that a start of its own filled; `--wide` for wide machines, whose kernels have
 /// 48 bits of address, as well as any of these; `--x86` for an x86-64 kernel that does the same beside them; `--before FILE` for another monitor to take turns with this tree's, as often as wanted; and the
 /// names of cases, or none for all.
 pub(crate) fn run(root: &Path, arguments: &[&str]) -> ExitCode {
     let (mut counts, mut small, mut code, mut x86) = (false, false, false, false);
     let mut small_code = false;
-    let (mut stored, mut rest, mut own, mut forgotten) = (false, false, false, false);
+    let (mut stored, mut rest, mut forgotten) = (false, false, false);
     let mut wide = false;
     let (mut others, mut names) = (Vec::new(), Vec::new());
     let mut rounds = None;
@@ -30,7 +30,6 @@ pub(crate) fn run(root: &Path, arguments: &[&str]) -> ExitCode {
             "--file" => stored = true,
             "--forgotten" => forgotten = true,
             "--rest" => rest = true,
-            "--own" => own = true,
             "--x86" => x86 = true,
             "--wide" => wide = true,
             "--rounds" => rounds = arguments.next(),
@@ -112,8 +111,6 @@ pub(crate) fn run(root: &Path, arguments: &[&str]) -> ExitCode {
         cases.arg("--forgotten");
     } else if rest {
         cases.arg("--rest");
-    } else if own {
-        cases.arg("--own");
     } else if let Some(rounds) = rounds {
         cases.args(["--rounds", rounds]);
         if stored {
