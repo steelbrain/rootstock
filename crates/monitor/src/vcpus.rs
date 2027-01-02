@@ -17,11 +17,11 @@
 //! Every page not named here is unmapped.
 use core::ops::Range;
 use core::sync::atomic::{
-    AtomicU64,
+    AtomicI64, AtomicU64,
     Ordering::{Relaxed, Release},
 };
 
-use abi::Registers;
+use abi::{Boot, Registers};
 use cache::MarkSet;
 use el1::Place;
 use state::{Cpu, Shown, Vcpu};
@@ -39,6 +39,7 @@ pub(crate) const VCPU: u64 = 0x1000;
 const RETURNS: u64 = 0x8000;
 const RETURNS_LEN: u64 = 0x10000;
 pub(crate) const MARKS: u64 = 0x20000;
+const GIVEN: u64 = VCPU + state::GIVEN as u64;
 const MARKS_LEN: u64 = size_of::<MarkSet>() as u64;
 
 /// The level whose code runs, and so the ring and the window it uses.
@@ -66,13 +67,15 @@ struct Memory {
     shown: u64,
     /// How many interrupts each has taken, for the VMM.
     alive: u64,
+    /// The last reading of the counter that any vCPU was given, if the host's own counters stand apart.
+    given: Option<u64>,
 }
 
 static MEMORY: Once<Memory> = Once::new();
 
 /// Makes the memory, and ring 0's window under the table `root`.
-pub(crate) fn make(root: u64, l: &Layout, cpus: u32) -> Result<(), Error> {
-    let cpus = u64::from(cpus);
+pub(crate) fn make(root: u64, l: &Layout, boot: &Boot) -> Result<(), Error> {
+    let cpus = u64::from(boot.cpus);
     let block = |bytes: u64| {
         let frames = bytes.div_ceil(PAGE).next_power_of_two();
         zeroed(frames.ilog2() as usize).ok_or(Error::Memory)
@@ -84,11 +87,19 @@ pub(crate) fn make(root: u64, l: &Layout, cpus: u32) -> Result<(), Error> {
         // And of the monitor's own one, that says which park it knows.
         shown: block((cpus + 1) * size_of::<Registers>() as u64)?,
         alive: block((cpus + 1) * abi::ALIVE_STEP)?,
+        given: match boot.clocks_apart {
+            0 => None,
+            _ => Some(block(PAGE)?),
+        },
     };
     for n in 0..cpus {
         let at = memory.vcpus + n * size_of::<Vcpu>() as u64;
         let kernel = l.windows[El::El1 as usize] + n * STRIDE;
         let returns = memory.returns + n * 2 * RETURNS_LEN;
+        // Ring 3 doesn't get it: what a program writes there would be every vCPU's time.
+        let given = memory
+            .given
+            .map(|given| (kernel + GIVEN, given, PAGE, DATA));
         for (va, pa, len, flags) in [
             (kernel + VCPU, at, size_of::<Vcpu>() as u64, DATA),
             (kernel + RETURNS, returns + RETURNS_LEN, RETURNS_LEN, DATA),
@@ -98,7 +109,10 @@ pub(crate) fn make(root: u64, l: &Layout, cpus: u32) -> Result<(), Error> {
                 MARKS_LEN,
                 CONSTANTS,
             ),
-        ] {
+        ]
+        .into_iter()
+        .chain(given)
+        {
             // SAFETY: the tables are new, and ring 0's alone.
             unsafe { map(root, va, pa, len, flags)? };
         }
@@ -153,6 +167,13 @@ pub(crate) fn make_own(root: u64, l: &Layout, cpus: u32) -> Result<u64, Error> {
 /// vCPU `number`'s registers, where code of `el` has them.
 pub(crate) fn vcpu(number: u32, el: El) -> *mut Vcpu {
     (place(number, el) + VCPU) as *mut Vcpu
+}
+
+/// The last reading of the counter that any vCPU was given: [`state::Plan::apart`]. `None`: nobody has to look.
+pub(crate) fn given() -> Option<&'static AtomicI64> {
+    let given = MEMORY.get().given?;
+    // SAFETY: `make` made it, for good, and all use is by atomics.
+    Some(unsafe { &*reach(given).cast() })
 }
 
 /// Which runs of pages of code vCPU `number` may enter.

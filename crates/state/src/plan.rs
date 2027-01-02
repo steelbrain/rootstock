@@ -97,7 +97,13 @@ pub struct Plan {
     /// Whether the machine is wide: its kernel has 48 bits of address in each half, and [`host::ADDED`] is added to
     /// each address (docs/interfaces/wide-machines.md, section 8).
     pub wide: bool,
+    /// The vCPUs' time-stamp counters may stand apart (docs/interfaces.md, [`Boot.clocks_apart`](../../../docs/interfaces.md#clocks-apart)). So each
+    /// reading of the ARM counter is raised to the last one that any vCPU was given: a kernel's by its own code, at [`GIVEN`], and a program's by the host.
+    pub apart: bool,
 }
+
+/// From the vCPU's registers: where ring 0's window has the last reading of the counter that any vCPU was given.
+pub const GIVEN: usize = 0x18000;
 
 /// The ARM registers that are in a host register wherever units meet: those that most often pass something
 /// from one to another, by what programs do. 31 is SP. Units have [`host::OWN`] for the others.
@@ -164,6 +170,17 @@ impl Plan {
             general,
             features,
             wide: false,
+            apart: false,
+        }
+    }
+
+    /// The same for a host whose time-stamp counters stand apart.
+    #[must_use]
+    pub fn when_apart(self) -> Plan {
+        Plan {
+            id: self.id + 20,
+            apart: true,
+            ..self
         }
     }
 
@@ -178,16 +195,18 @@ impl Plan {
 mod tests {
     use super::*;
 
-    fn plans() -> [Plan; 6] {
+    fn plans() -> [Plan; 12] {
         let [few, all] = [Features::default(), Features::AVX512];
-        [
+        let plans = [
             Plan::new(few),
             Plan::new(all),
             Plan::for_macos(few),
             Plan::for_macos(all),
             Plan::for_wide(few),
             Plan::for_wide(all),
-        ]
+        ];
+        let apart = plans.clone().map(Plan::when_apart);
+        core::array::from_fn(|n| if n < 6 { &plans[n] } else { &apart[n - 6] }.clone())
     }
 
     #[test]
@@ -223,7 +242,7 @@ mod tests {
 
     #[test]
     fn every_vector_register_has_exactly_one_task() {
-        for (plan, all) in plans().into_iter().zip([0xffff, u32::MAX].repeat(3)) {
+        for (plan, all) in plans().into_iter().zip([0xffff, u32::MAX].repeat(6)) {
             assert_eq!(
                 set(registers(&plan.map.v).chain(plan.vector_scratch())),
                 all
@@ -253,7 +272,8 @@ mod tests {
         let plans = plans();
         for (at, plan) in plans.iter().enumerate() {
             for other in &plans[at + 1..] {
-                assert_ne!((&plan.map, plan.wide), (&other.map, other.wide));
+                let says = |plan: &Plan| (plan.map.clone(), plan.wide, plan.apart);
+                assert_ne!(says(plan), says(other));
                 assert_ne!(plan.id, other.id);
             }
         }

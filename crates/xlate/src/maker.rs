@@ -69,6 +69,8 @@ impl Maker {
             general,
             features,
             wide,
+            // `id` says it.
+            apart: _,
         } = plan;
         let mut settings = Fnv(0xcbf2_9ce4_8422_2325);
         (id, map, general).hash(&mut settings);

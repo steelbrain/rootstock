@@ -188,7 +188,7 @@ impl System {
     fn machine(&self) -> el1::Machine<'static> {
         let shared = SHARED.get();
         el1::Machine {
-            identity: shared.identity,
+            identity: &shared.identity,
             gic: &shared.gic,
             number: self.number,
             now: now(),
@@ -255,7 +255,7 @@ impl System {
     pub(crate) fn interrupt(&self, vcpu: &mut Vcpu) {
         if el1::due(vcpu) {
             // The address is in `cpu.pc` as well.
-            let _ = el1::interrupt(vcpu, &self.machine());
+            let _ = el1::interrupt(vcpu, &SHARED.get().gic, self.number);
         }
     }
 

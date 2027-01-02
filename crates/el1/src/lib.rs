@@ -50,7 +50,7 @@
 //! };
 //! if el1::due(vcpu) {
 //!     vcpu.cpu.pc = next;
-//!     if let Some(pc) = el1::interrupt(vcpu, &machine) {
+//!     if let Some(pc) = el1::interrupt(vcpu, machine.gic, machine.number) {
 //!         return Next::Goto(pc);
 //!     }
 //! }
@@ -99,7 +99,7 @@ use gic::Gic;
 /// What is around a vCPU.
 #[derive(Clone, Copy)]
 pub struct Machine<'a> {
-    pub identity: Identity,
+    pub identity: &'a Identity,
     pub gic: &'a Gic<'a>,
     /// The vCPU's number.
     pub number: usize,

@@ -20,6 +20,7 @@ mod branches;
 mod calls;
 mod clash;
 mod click;
+mod clock;
 pub(crate) mod common;
 mod copies;
 mod crowd;
@@ -118,6 +119,7 @@ pub(crate) fn run(number: usize, name: &str) {
         "numbers" => numbers::run(),
         "own-page" => own_page::run(),
         "clash" => clash::run(),
+        "clock" => clock::run(),
         "click" => click::click(),
         "opening" => click::opening(),
         "drag" => click::drag(),
@@ -171,6 +173,7 @@ pub(crate) fn other(number: usize, name: &str) -> ! {
         "atomics" => atomics::other(),
         "back" => back::other(number),
         "clash" => clash::other(),
+        "clock" => clock::other(),
         "click" | "opening" => click::other(number),
         "drag" => click::hands(number),
         "crowd" => crowd::other(),

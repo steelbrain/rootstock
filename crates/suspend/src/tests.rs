@@ -118,7 +118,7 @@ impl Whole {
             });
             whole.kicked[number] = random.below(2) != 0;
             let machine = Machine {
-                identity: identity(),
+                identity: &identity(),
                 gic: &whole.gic,
                 number,
                 now: NOW,
@@ -245,7 +245,7 @@ impl Whole {
         whole.counter = saved.counter();
         for number in 0..CPUS_HERE {
             let machine = Machine {
-                identity: whole.identity,
+                identity: &whole.identity,
                 gic: &whole.gic,
                 number,
                 now: saved.counter(),
@@ -568,7 +568,7 @@ fn one_that_is_late_leaves_what_others_wrote() {
         .collect();
     let image = Image::new(&memory, CPUS_HERE, SPIS_HERE).unwrap();
     let machine = Machine {
-        identity: identity(),
+        identity: &identity(),
         gic: &whole.gic,
         number: 1,
         now: NOW,

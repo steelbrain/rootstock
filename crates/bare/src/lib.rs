@@ -231,6 +231,7 @@ pub const CASES: &[Case] = cases! {
     "parts" 1
     "window" 2
     "clash" 2
+    "clock" 4
     "products" 1
     "fill" 4
     "missed" 1

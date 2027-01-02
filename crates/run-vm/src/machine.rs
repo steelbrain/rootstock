@@ -207,6 +207,10 @@ pub struct Machine<'a> {
     /// The host keeps this vCPU out of the guest for so long, again and again with as much time between, as one does that fetches memory
     /// from a slow disk.
     pub keeps_out: Option<(u32, Duration)>,
+    /// Each vCPU's time-stamp counter is so many ticks behind that of the vCPU before, as on a host whose CPUs' counters stand apart.
+    pub behind: u64,
+    /// The monitor is told that they may stand apart.
+    pub clocks_apart: bool,
     /// The host has small pages for the ARM memory, as one whose free memory is in pieces.
     pub small_pages: bool,
     /// The same for the monitor's own memory, where the translated code is: small pages alone, or large ones wherever the host can. If
@@ -922,6 +926,8 @@ impl<'a> Machine<'a> {
             without_deadline: false,
             without_hyperv: false,
             keeps_out: None,
+            behind: 0,
+            clocks_apart: false,
             small_pages: false,
             small_own_pages: None,
             waits_inside: true,
@@ -1159,6 +1165,12 @@ impl<'a> Machine<'a> {
             start_state(vcpu, n)?;
             counted &= vcpu.count(&self.count);
         }
+        if self.behind != 0 {
+            let offset = first.tsc_offset()?;
+            for (n, vcpu) in (0..).zip(&vcpus) {
+                vcpu.set_tsc_offset(offset.wrapping_sub(n * self.behind))?;
+            }
+        }
         // Each vCPU's CPUID is set by now, and one says it for all of them.
         let sends = first.send_by_exits();
 
@@ -1342,6 +1354,7 @@ impl<'a> Machine<'a> {
             firmware: self.firmware(),
             engine: self.engine,
             own_cpus,
+            clocks_apart: self.clocks_apart.into(),
             mwait_leaves: (!waits_inside).into(),
             looks_only: self.looks_only.into(),
             wide: match self.wide {

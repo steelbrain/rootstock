@@ -22,13 +22,19 @@ pub(crate) fn place(monitor: &[u8], boot: &Boot) -> Result<(Boot, u64), Error> {
     let (Some(abi::MAGIC), Some(size)) = (magic, at(24).map(u64::from_le_bytes)) else {
         return Err(Error::new("the monitor's file has no header"));
     };
-    // The other half is the header's `reserved`.
     let version = at(16).map_or(0, u64::from_le_bytes) as u32;
     if version != abi::VERSION {
         return Err(Error::new(format!(
             "this monitor speaks version {version} and its starter {}: build both from one commit",
             abi::VERSION
         )));
+    }
+    // `own_cpus`, which is the other half.
+    let knows = at(16).map_or(0, u64::from_le_bytes) >> 32;
+    if boot.clocks_apart != 0 && knows & u64::from(abi::CLOCKS_APART) == 0 {
+        return Err(Error::new(
+            "this monitor is from before there was any help for a PC whose CPUs have counters that differ: take a newer one",
+        ));
     }
     let heap = IMAGE + size.next_multiple_of(2 * MIB);
     let cache = heap + boot.heap.len;
@@ -92,4 +98,58 @@ pub(crate) fn fill(
         put(TABLES + 2 * PAGE + n * 8, &entry.to_le_bytes())?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::mem::offset_of;
+
+    /// The header of a monitor with these words in `own_cpus`.
+    fn monitor(own_cpus: u32) -> Vec<u8> {
+        let mut file = vec![0; PAGE as usize];
+        let mut put = |at: usize, value: &[u8]| file[at..at + value.len()].copy_from_slice(value);
+        put(
+            offset_of!(abi::ImageHeader, magic),
+            &abi::MAGIC.to_le_bytes(),
+        );
+        put(
+            offset_of!(abi::ImageHeader, version),
+            &abi::VERSION.to_le_bytes(),
+        );
+        put(
+            offset_of!(abi::ImageHeader, own_cpus),
+            &own_cpus.to_le_bytes(),
+        );
+        put(offset_of!(abi::ImageHeader, memory), &PAGE.to_le_bytes());
+        file
+    }
+
+    /// The four pairs of old and new. A monitor from before doesn't say that it knows the field, and is taken where the host has one clock. A VMM
+    /// from before writes a shorter `Boot` into memory that is all zero, and on such a host this one leaves the same there.
+    #[test]
+    fn a_monitor_from_before_is_refused_only_where_the_clocks_stand_apart() {
+        /// How long it was before `clocks_apart`.
+        const BEFORE: usize = 408;
+        let [old, new] = [abi::NAMES_CPU, abi::NAMES_CPU | abi::CLOCKS_APART].map(monitor);
+        let apart = Boot {
+            clocks_apart: 1,
+            ..Boot::default()
+        };
+        assert!(place(&old, &apart).is_err());
+        assert!(place(&new, &apart).is_ok());
+        for monitor in [old, new] {
+            let (boot, _) = place(&monitor, &Boot::default()).unwrap();
+            let written = RefCell::new(Vec::<u8>::new());
+            fill(&monitor, &boot, |at, bytes| {
+                if at == BOOT {
+                    written.borrow_mut().extend(bytes);
+                }
+                Ok(())
+            })
+            .unwrap();
+            assert!(written.borrow()[BEFORE..].iter().all(|byte| *byte == 0));
+        }
+    }
 }

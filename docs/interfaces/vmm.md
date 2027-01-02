@@ -27,7 +27,7 @@
   time. The rate is right. The monitor then gives no reading of `CNTVCT_EL0` or `CNTPCT_EL0` that is below one that any vCPU was given before.
   `ImageHeader.own_cpus` has the bit `CLOCKS_APART` if the monitor knows the field, and the version stays the same. So of the four pairs of old and new: a VMM from before refuses such a host itself, whatever the monitor; on any other host it leaves the field zero, as all memory
   behind its own, shorter `Boot` is, and zero is what every monitor from before takes for granted. A VMM that knows the field refuses such a host if the monitor lacks the bit. A machine's saved state says nothing of it: it has the count alone, so it goes on from one kind of host on the other.
-  **No monitor has the bit yet**, so every VMM still refuses.
+  How it does that is in [state.md](state.md#the-counter).
 - **The AES engine of a machine for macOS is in the monitor too** (`aes`), where `Boot.engine` names one and its keys. The monitor clears the
   keys there before the first ARM instruction, and says none in its log. It moves the engine's line in `level` and `raised` itself, by atomic
   changes of that one bit, as the VMM has to do with all others. At the first thing that `aes` doesn't know it lowers the line, writes to the VMM's engine what that has to know

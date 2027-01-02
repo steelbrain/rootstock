@@ -75,7 +75,7 @@ impl Fixture {
 
     fn parts(&mut self) -> (&mut Vcpu, Machine<'_>) {
         let machine = Machine {
-            identity: IDENTITY,
+            identity: &IDENTITY,
             gic: &self.gic,
             number: 0,
             now: self.now,
@@ -113,7 +113,7 @@ impl Fixture {
 
     fn interrupt(&mut self) -> Option<u64> {
         let (vcpu, machine) = self.parts();
-        interrupt(vcpu, &machine)
+        interrupt(vcpu, machine.gic, machine.number)
     }
 
     fn update(&mut self) -> Option<u64> {
@@ -2290,7 +2290,7 @@ fn a_feature_that_the_host_cannot_give_is_nowhere() {
     };
     let (vcpu, machine) = fixture.parts();
     let machine = Machine {
-        identity: Identity { absent, ..IDENTITY },
+        identity: &Identity { absent, ..IDENTITY },
         ..machine
     };
     assert_eq!(reset(vcpu, &machine, 0x4000_0000, 0), Kicks::NONE);

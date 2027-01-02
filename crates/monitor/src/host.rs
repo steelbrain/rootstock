@@ -118,6 +118,15 @@ pub(crate) fn make() {
     } else {
         Plan::new(percpu::features())
     };
+    let plan = match start::boot().clocks_apart {
+        0 => plan,
+        _ => {
+            log::log!(
+                "monitor: this host's CPUs have counters that differ, so each reading of the time waits for the last one of any vCPU"
+            );
+            plan.when_apart()
+        }
+    };
     assert!(plan.map.x[31] == way::SP_HOME, "SP is not in r11");
     log::log!("monitor: register plan {}", plan.id);
     if let Some([heap, code]) = start::divided() {

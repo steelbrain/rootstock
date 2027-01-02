@@ -95,7 +95,7 @@ pub enum Home { Reg(u8), Slot, Smallest(u8) }   // Slot: its place in Cpu. Small
 when it sees the mistake: 20 to 100 cycles, unless it has learned that for this very load. So the fields of `Shown` and `Private` begin where those of `Cpu` end, modulo 1,024, the places of `el1::Place` meet only V8 to V31, `Cpu::qc` V0 to V7, which are in registers on every host, `Cpu::rounds` V16 to V24 and places of theirs, and `Cpu::work` two of the vector registers and debug registers. Assertions
 beside the types hold that. Accesses by another base register don't count, and a Core of the 13th generation has no such distance.
 
-**One plan per machine**, chosen at its start: `Plan::for_macos` where `Boot.firmware` is at 1 MiB, as in Apple's virtual machines, and `Plan::new` for all others. The monitor's log has the plan's number. They differ in two of the eight ARM registers, X8 and X9 for X2 and X21, as Apple's compiler and GCC pass things in others. Translated code and stubs hold for one plan and never ask which. A unit may move registers about inside itself (loops, functions), but is entered and left in the plan, and its side
+**One plan per machine**, chosen at its start: `Plan::for_macos` where `Boot.firmware` is at 1 MiB, as in Apple's virtual machines, and `Plan::new` for all others. The monitor's log has the plan's number. They differ in two of the eight ARM registers, X8 and X9 for X2 and X21, as Apple's compiler and GCC pass things in others. Each has a second one for hosts whose clocks stand apart ([the counter](#the-counter)). Translated code and stubs hold for one plan and never ask which. A unit may move registers about inside itself (loops, functions), but is entered and left in the plan, and its side
 table tells where each register is in between. An instruction that needs more than the scratch registers (`cmpxchg16b`) first stores what is in the others to its place in `Cpu`, as a row of its own, and
 goes on in a row whose map says so.
 
@@ -116,10 +116,17 @@ So nothing about a unit's own registers is known to another unit, and links, dro
 every ARM register whether its value is in the host register or in the vCPU, at each host instruction, so faults, interrupts and `Row` need nothing new. **No register is taken for dead by the ABI**: a
 temporary that a function leaves behind is stored at its border, since a debugger, a signal handler or code that is not a compiler's may read it.
 
-**The virtual counter** is `(tsc * cntvct_mul >> 32) + cntvct_offset`. That is right only where the host's time stamp counter is stable. Where the host's Linux calls it unstable, KVM
-moves each vCPU's as it is scheduled, the vCPUs drift apart by microseconds, and XNU panics on time that runs backwards. **So such a host is refused before the first instruction**, by the VMM, with a sentence that says what the user can look at: if the kernel's current clock source
+<a id="the-counter"></a>**The virtual counter** is `(tsc * cntvct_mul >> 32) + cntvct_offset`. That is right only where the host's time stamp counter is stable. Where the host's Linux calls it unstable, KVM
+moves each vCPU's as it is scheduled, the vCPUs drift apart by microseconds, and XNU panics on time that runs backwards. **Such a host is refused before the first instruction**, by the VMM, with a sentence that says what the user can look at: if the kernel's current clock source
 (`/sys/devices/system/clocksource/clocksource0/current_clocksource`) is neither `tsc` nor a hypervisor's (`kvm-clock`, `hyperv_clocksource...`), or if `KVM_GET_TSC_KHZ` fails. It is the clock source that tells: KVM's documentation has `KVM_GET_TSC_KHZ` fail on a host whose counter is unstable, but KVM gives the rate there all the same (read in Linux 6.12 and 7.3, seen on 7.3.8). The monitor refuses a CPU that doesn't say that its counter keeps its rate (CPUID 0x80000007, EDX bit 8), for a VMM that didn't look, so the VMM passes that bit on as KVM gives it. The bit is the CPU's word alone: it says nothing of a BIOS that has set the counters apart.
-**Open:** a kernel that finds the counter wrong only while the machine runs. To run on such hosts at all the monitor would need a clock that never runs backwards, between vCPUs too.
+**Open:** a kernel that finds the counter wrong only while the machine runs.
+
+**A VMM that wants to run on such a host all the same says so** ([`Boot.clocks_apart`](vmm.md#clocks-apart)), and the machine has a plan of its own (`Plan::when_apart`, whose `apart` is set and whose number is another), so its code and its translation file are nobody else's. Each reading of the
+counter is then raised to the last one that any vCPU was given: one word for all vCPUs, compared with a sign, and replaced by one `lock cmpxchg` if the reading is later. If another vCPU replaces it in between, the reading is what that one put there, as it was read meanwhile; nobody goes round.
+- At EL1 translated code does it, by the word at `state::GIVEN` from the vCPU's registers, in ring 0's window. The monitor's own readings are raised too, a timer's and a saved state's among them.
+- **Ring 3 doesn't have the word**: a program that wrote it would set every vCPU's time. So at EL0 `MRS CNTVCT_EL0` is done by the host, as a register is that units don't know, behind an `lfence`.
+- A timer goes by its own vCPU's counter. So its interrupt never comes before its deadline, and up to as much later as that vCPU is behind.
+- On every other host there is no such word, and no unit has one instruction more.
 
 ## 3.1 Flags
 

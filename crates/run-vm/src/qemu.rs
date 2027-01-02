@@ -162,6 +162,9 @@ pub(crate) fn run(machine: Machine, program: &Path) -> Result<Outcome, Error> {
     if machine.engine.at != 0 {
         return Err(Error::new("QEMU's `virt` has no AES engine"));
     }
+    if machine.behind != 0 || machine.clocks_apart {
+        return Err(Error::new("QEMU looks at the host's clock itself"));
+    }
     if machine.keeps_out.is_some() || machine.host_sleeps.is_some() {
         return Err(Error::new("nothing holds a machine up in QEMU"));
     }

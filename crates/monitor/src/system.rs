@@ -8,8 +8,8 @@
 use alloc::vec::Vec;
 use core::fmt::Arguments;
 use core::sync::atomic::{
-    AtomicU64,
-    Ordering::{Acquire, Relaxed},
+    AtomicI64, AtomicU64,
+    Ordering::{Acquire, Relaxed, SeqCst},
 };
 
 use a64::SysReg;
@@ -20,7 +20,7 @@ use runtime::Next;
 use state::Vcpu;
 
 use crate::lock::{Lock, Once};
-use crate::{aes, apic, counts, log, patience, percpu, rest, start, x86};
+use crate::{aes, apic, counts, log, patience, percpu, rest, start, vcpus, x86};
 #[cfg(feature = "counts")]
 use crate::{late, quiet};
 
@@ -28,6 +28,8 @@ use crate::{late, quiet};
 struct Shared {
     gic: Gic<'static>,
     identity: Identity,
+    /// [`vcpus::given`]
+    given: Option<&'static AtomicI64>,
 }
 
 static SHARED: Once<Shared> = Once::new();
@@ -99,6 +101,7 @@ pub(crate) fn make(before: Option<&'static Shown>) {
             before,
             ..own_identity()
         },
+        given: vcpus::given(),
     });
 }
 
@@ -112,11 +115,32 @@ pub(crate) fn count_from(counter: u64) {
     };
     shown.cntvct_offset = counter.wrapping_sub(timer::count(&shown, x86::rdtsc()));
     COUNTER.set(shown);
+    raised(counter);
 }
 
 /// The virtual counter when the time-stamp counter is `tsc`.
 pub(crate) fn counter(tsc: u64) -> u64 {
-    timer::count(COUNTER.get(), tsc)
+    raised(timer::count(COUNTER.get(), tsc))
+}
+
+/// `count`, or the last reading that any vCPU was given if that is later: [`state::Plan::apart`]. Where another vCPU is given one in between, it is
+/// that, as in translated code.
+#[inline(always)]
+fn raised(count: u64) -> u64 {
+    match SHARED.get().given {
+        None => count,
+        Some(given) => raise(given, count),
+    }
+}
+
+#[cold]
+fn raise(given: &AtomicI64, count: u64) -> u64 {
+    let (count, last) = (count.cast_signed(), given.load(SeqCst));
+    if count <= last {
+        return last.cast_unsigned();
+    }
+    let raised = given.compare_exchange(last, count, SeqCst, SeqCst);
+    raised.map_or_else(|other| other, |_| count).cast_unsigned()
 }
 
 fn show_counter(vcpu: &mut Vcpu) {
@@ -189,10 +213,10 @@ impl System {
     fn machine(&self, vcpu: &Vcpu) -> el1::Machine<'static> {
         let shared = SHARED.get();
         el1::Machine {
-            identity: shared.identity,
+            identity: &shared.identity,
             gic: &shared.gic,
             number: self.number,
-            now: timer::count(&vcpu.shown, x86::rdtsc()),
+            now: raised(timer::count(&vcpu.shown, x86::rdtsc())),
         }
     }
 
@@ -238,7 +262,7 @@ impl System {
             return next;
         }
         vcpu.cpu.pc = at;
-        let taken = el1::interrupt(vcpu, &self.machine(vcpu));
+        let taken = el1::interrupt(vcpu, &SHARED.get().gic, self.number);
         if taken.is_some() {
             counts::interrupts();
         }

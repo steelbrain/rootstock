@@ -77,6 +77,13 @@ impl Emitter<'_> {
         let el1 = self.ctx.has(Ctx::EL1);
         match *inst {
             Inst::Mrs { rt, reg } => match reg {
+                // The host has the last reading that any vCPU was given, and programs must not reach that. What came before is done first, as
+                // in `virtual_counter`.
+                SysReg::CNTVCT_EL0 if self.plan.apart && !el1 => {
+                    self.asm.wait_for_all();
+                    self.stub(Stub::SysRead);
+                    self.write(rt, RAX);
+                }
                 SysReg::CNTVCT_EL0 => self.virtual_counter(rt),
                 // The block is 2^4 words, and EL0 may use DC ZVA.
                 SysReg::DCZID_EL0 => {
@@ -490,6 +497,24 @@ impl Emitter<'_> {
         self.asm.alu(Width::B64, Alu::Or, RAX, RDX);
         let offset = shown(offset_of!(Shown, cntvct_offset));
         self.asm.alu(Width::B64, Alu::Add, RAX, offset);
+        if self.plan.apart {
+            self.raise();
+        }
+    }
+
+    /// The counter in RAX raised to the last one that any vCPU was given, by RDX. Where another vCPU is given one in between, this takes that:
+    /// it was read meanwhile. Signed, as a vCPU that is behind may be below zero at the start.
+    fn raise(&mut self) {
+        let given = Mem::state(state::GIVEN);
+        self.asm.mov(Width::B64, RDX, RAX);
+        self.asm.mov(Width::B64, RAX, given);
+        self.asm.alu(Width::B64, Alu::Cmp, RDX, RAX);
+        let is_behind = self.asm.skip_if(Cc::Le);
+        self.asm.lock_cmpxchg(Width::B64, given, RDX);
+        let another = self.asm.skip_if(Cc::Ne);
+        self.asm.mov(Width::B64, RAX, RDX);
+        self.asm.land(another);
+        self.asm.land(is_behind);
     }
 
     /// What an ISB does for a reading of the counter before it, unless another has.
@@ -792,6 +817,11 @@ mod tests {
 
     /// The order in which a unit of these words has pieces of code that stand for these letters.
     fn order(ctx: Ctx, words: &[u32], pieces: &[(&[u8], char)]) -> String {
+        let plan = Plan::new(Features::default());
+        order_by(&plan, ctx, words, pieces)
+    }
+
+    fn order_by(plan: &Plan, ctx: Ctx, words: &[u32], pieces: &[(&[u8], char)]) -> String {
         let mut unit = Unit::default();
         let request = Request {
             words,
@@ -800,7 +830,7 @@ mod tests {
             tagged: &[],
             ends: &unit::Words::NONE,
             splits: &unit::Words::NONE,
-            plan: &Plan::new(Features::default()),
+            plan,
             limit: 100,
         };
         translate(&request, &mut NoPeek, &mut unit);
@@ -867,5 +897,25 @@ mod tests {
         ] {
             assert_eq!(fences_and_readings(words), seen, "{words:08x?}");
         }
+    }
+    /// On a host whose counters stand apart a kernel's reading is raised to the last one that any vCPU was given. A program must not reach that, so
+    /// it has no reading of its own: nothing but the way to the host, behind the loads before it.
+    #[test]
+    fn where_the_hosts_counters_stand_apart_only_a_kernel_reads_its_own() {
+        const READ: u32 = 0xd53b_e040; // mrs x0, CNTVCT_EL0
+        const LOAD: u32 = 0xf940_0022; // ldr x2, [x1]
+        const RET: u32 = 0xd65f_03c0;
+        let given = (state::GIVEN as i32 - state::BIAS as i32).to_le_bytes();
+        let plan = Plan::new(Features::default());
+        let seen = |plan: &Plan, ctx| {
+            let pieces = [(LFENCE, 'F'), (RDTSC, 'R'), (&given[..], 'G')];
+            order_by(plan, ctx, &[LOAD, READ, RET], &pieces)
+        };
+        assert_eq!([Ctx(0), Ctx::EL1].map(|ctx| seen(&plan, ctx)), ["FR", "FR"]);
+        let apart = plan.when_apart();
+        assert_eq!(
+            [Ctx(0), Ctx::EL1].map(|ctx| seen(&apart, ctx)),
+            ["F", "FRGG"]
+        );
     }
 }

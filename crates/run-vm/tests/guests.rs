@@ -2266,6 +2266,73 @@ mod tests {
         }
     }
 
+    /// The case `clock`: four vCPUs, each of which reads the counter behind what another has told of its reading. `tells`: the monitor is told that the
+    /// host's counters stand apart.
+    fn clock_case(behind: u64, tells: bool) -> Machine<'static> {
+        let number = CASES.iter().position(|of| of.name == "clock").unwrap();
+        let mut machine = Machine::new(flat(&file("ROOTSTOCK_MONITOR")).unwrap());
+        machine.cpus = CASES[number].cpus;
+        machine.ram = Span {
+            at: RAM,
+            len: RAM_LEN,
+        };
+        machine.load.push((LOAD, file("ROOTSTOCK_BARE")));
+        machine.arm_entry = LOAD;
+        machine.arm_x0 = (PROGRAMS.len() + number) as u64;
+        (machine.behind, machine.clocks_apart) = (behind, tells);
+        machine
+    }
+
+    /// How many readings the case's kernel and its program had that were before one that another vCPU had told.
+    fn backwards(outcome: &Outcome) -> [u64; 2] {
+        println!("{:?}, {}", outcome.took, outcome.console);
+        assert_eq!(outcome.end, End::Off, "{}", outcome.log);
+        ["the kernel", "a program"].map(|who| {
+            let told = outcome
+                .console
+                .split_once(&format!("readings by {who} on 4 vCPUs: "));
+            let (times, _) = told.unwrap().1.split_once(' ').unwrap();
+            times.parse().unwrap()
+        })
+    }
+
+    /// Ticks by which each vCPU is behind the one before: a millisecond or less, as much as KVM leaves between two of them on a host that has found its
+    /// CPUs' counters apart.
+    const BEHIND: u64 = 2_000_000;
+
+    /// macOS stops at once when a reading of the time is before the last one. Without a word to the monitor the readings show by how much the counters
+    /// differ here, or the case would say nothing.
+    #[test]
+    #[ignore = "needs /dev/kvm, the monitor and the ARM programs: cargo xtask vm; not in QEMU: it has one clock for all vCPUs"]
+    fn no_vcpu_is_given_a_time_before_one_that_another_was_given() {
+        let back = backwards(&clock_case(BEHIND, false).run().unwrap());
+        assert!(back.iter().all(|&times| times > 1000), "{back:?}");
+        let back = backwards(&clock_case(BEHIND, true).run().unwrap());
+        assert_eq!(back, [0, 0]);
+    }
+
+    /// The machine's state has the count alone, and nothing of how its host keeps time.
+    #[test]
+    #[ignore = "needs /dev/kvm, the monitor and the ARM programs: cargo xtask vm; not in QEMU: it has one clock for all vCPUs"]
+    fn a_suspended_machine_goes_on_on_a_host_that_keeps_time_otherwise() {
+        const OFTEN: Duration = Duration::from_millis(50);
+        let mut machine = clock_case(0, false);
+        let mut hops = 0;
+        let last = loop {
+            machine.suspend = Some(OFTEN);
+            let mut outcome = machine.run().unwrap();
+            let Some(saved) = outcome.saved.take() else {
+                break outcome;
+            };
+            hops += 1;
+            let is_apart = hops % 2 == 1;
+            machine = clock_case(if is_apart { BEHIND } else { 0 }, is_apart);
+            machine.from = Some(saved);
+        };
+        assert_eq!(backwards(&last), [0, 0]);
+        assert!(hops > 2, "{hops}");
+    }
+
     /// The host fetches memory for a vCPU from a slow disk, and KVM keeps it out of the guest for that long, without a word to the others. Then a
     /// `dsb` behind a `TLBI` doesn't wait for it: a user's machine stood still for half a second at a time, as all vCPUs waited for the one that
     /// did. Here the second vCPU does nothing but count, and is out every other 100 ms. The first is done once that count has stood still for over

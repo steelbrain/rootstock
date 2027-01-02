@@ -101,6 +101,7 @@ global_asm!(
         | abi::NUMBERS_CPUS
         | abi::COUNTS
         | abi::NAMES_CPU
+        | abi::CLOCKS_APART
         | code::FROM_END << abi::KERNELS_CODE,
     stack_size = const STACK_SIZE,
     first = sym first,
@@ -372,7 +373,7 @@ fn tables(b: &Boot, boot: u64, l: &Layout) -> Result<u64, paging::Error> {
     for cpu in 0..b.cpus + b.own_cpus {
         percpu::make(bare, l.percpu + u64::from(cpu) * percpu::STRIDE, cpu)?;
     }
-    vcpus::make(bare, l, b.cpus)?;
+    vcpus::make(bare, l, b)?;
     code::make(bare, l, b.cache)?;
     guest::make(b, l, bare)?;
     apart::make(l, bare)?;

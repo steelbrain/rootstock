@@ -39,11 +39,11 @@ pub fn due(vcpu: &Vcpu) -> bool {
 /// Takes the interrupt that waits, if there is one and it is let in. Then the vCPU goes on at the
 /// address given. `cpu.pc` is that of the next instruction, whose registers are all there.
 #[must_use]
-pub fn interrupt(vcpu: &mut Vcpu, machine: &Machine<'_>) -> Option<u64> {
+pub fn interrupt(vcpu: &mut Vcpu, gic: &Gic<'_>, number: usize) -> Option<u64> {
     if !due(vcpu) {
         return None;
     }
-    let (mask, vector) = match ask(vcpu, machine.gic, machine.number)? {
+    let (mask, vector) = match ask(vcpu, gic, number)? {
         Signal::Irq => (psr::I, IRQ),
         Signal::Fiq => (psr::F, FIQ),
         Signal::Wake => return None,
