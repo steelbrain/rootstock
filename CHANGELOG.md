@@ -40,6 +40,8 @@ The monitor's log names its version at each start. The first start after the upd
 
 ## 0.1.0-beta.10 - 2027-01-02
 
+**On x86-64 hosts, use 0.1.0-beta.11 instead if programs run in your guest that you don't trust.** With this version such a program could take over the guest's kernel.
+
 Monitor ABI 8, as in 0.1.0-beta.9. **On arm64 hosts use this version and not 0.1.0-beta.9**, whose guests end there if they have more than one virtual CPU. A machine that was suspended under beta.3 or a later one can go
 on with this one, as the forms in which it was saved are still read. But reims-vgpu's `reims-ctl` resumes it with the monitor that saved it. There what is new below begins once macOS has been shut down and started again.
 The first start after the update translates everything anew. Tried with macOS 27.3 on an AMD and an Intel CPU, each also with a machine that was suspended under beta.9 and one from beta.8, and on an arm64 host with programs and Linux on several virtual CPUs.
@@ -68,6 +70,8 @@ The first start after the update translates everything anew. Tried with macOS 27
 [README.md](README.md#known-limits) has the whole list.
 
 ## 0.1.0-beta.9 - 2027-01-02
+
+**On x86-64 hosts, use 0.1.0-beta.11 instead if programs run in your guest that you don't trust.** With this version such a program could take over the guest's kernel.
 
 **On arm64 hosts, don't use this version**: a guest with more than one virtual CPU ends at its start. Use 0.1.0-beta.10 instead. x86-64 is not affected.
 
@@ -112,6 +116,8 @@ update translates everything anew. Tried on an AMD and an Intel CPU, with macOS 
 [README.md](README.md#known-limits) has the whole list.
 
 ## 0.1.0-beta.8 - 2027-01-01
+
+**On x86-64 hosts, use 0.1.0-beta.11 instead if programs run in your guest that you don't trust.** With this version such a program could take over the guest's kernel.
 
 Monitor ABI 8, as in 0.1.0-beta.7. A machine that was suspended under beta.3 or a later one can go on with this one, as the form in which it is saved is still read. But
 reims-vgpu's `reims-ctl` resumes it with the monitor that saved it. There what is new below begins once macOS has been shut down and started again. The first start after the
@@ -169,6 +175,8 @@ built programs did. The change that caused it is in neither 0.1.0-beta.7 nor thi
 [README.md](README.md#known-limits) has the whole list.
 
 ## 0.1.0-beta.7 - 2026-12-30
+
+**On x86-64 hosts, use 0.1.0-beta.11 instead if programs run in your guest that you don't trust.** With this version such a program could take over the guest's kernel.
 
 Monitor ABI 8, as in 0.1.0-beta.6. A machine that was suspended under beta.3 or a later one can go on with this one. But reims-vgpu's `reims-ctl` resumes it with the
 monitor that saved it. There what is new below begins once macOS has been shut down and started again. The first start after the update translates everything anew. Tried on an AMD and an Intel CPU,
@@ -238,6 +246,8 @@ with macOS 27.3: a machine that was suspended under beta.6 goes on.
 [README.md](README.md#known-limits) has the whole list.
 
 ## 0.1.0-beta.6 - 2026-12-30
+
+**On x86-64 hosts, use 0.1.0-beta.11 instead if programs run in your guest that you don't trust.** With this version such a program could take over the guest's kernel.
 
 Monitor ABI 8, as in 0.1.0-beta.5.1. A machine that was suspended under beta.3 or a later one can go on with this one. But reims-vgpu's `reims-ctl` resumes it with the
 monitor that saved it. There what is new below begins once macOS has been shut down and started again. The first start after the update translates everything anew. Tried on an AMD and an Intel CPU,
@@ -355,6 +365,8 @@ with macOS 27.3: a machine that was suspended under beta.5.1 goes on.
 
 ## 0.1.0-beta.5.1 - 2026-12-29
 
+**On x86-64 hosts, use 0.1.0-beta.11 instead if programs run in your guest that you don't trust.** With this version such a program could take over the guest's kernel.
+
 This is 0.1.0-beta.5 with one fault mended, and nothing else in it is changed. Monitor ABI 8, as there, and the state of a suspended machine has the same form.
 
 ### Fixed
@@ -376,6 +388,8 @@ A test of its own holds it: `a_unit_that_goes_as_a_vcpu_looks_at_its_tables_is_n
 - And all those of [0.1.0-beta.5](CHANGELOG.md#010-beta5---2026-12-29).
 
 ## 0.1.0-beta.5 - 2026-12-29
+
+**On x86-64 hosts, use 0.1.0-beta.11 instead if programs run in your guest that you don't trust.** With this version such a program could take over the guest's kernel.
 
 Monitor ABI 8, as in 0.1.0-beta.4. The state of a suspended machine has the same form as in beta.4, so one that was suspended under
 beta.3 or beta.4 can go on with this one. But reims-vgpu's `reims-ctl` resumes it with the monitor that saved it. There what is new below begins once macOS has been shut down and started again. The first
@@ -402,6 +416,8 @@ and so does one that was suspended under this version.
 [README.md](README.md#known-limits) has the whole list.
 
 ## 0.1.0-beta.4 - 2026-12-29
+
+**On x86-64 hosts, use 0.1.0-beta.11 instead if programs run in your guest that you don't trust.** With this version such a program could take over the guest's kernel.
 
 Monitor ABI 8, as in 0.1.0-beta.3. A machine that was suspended under that one can go on with this one: tried once each on an AMD and an Intel CPU, with macOS 27.3. But
 reims-vgpu's `reims-ctl` resumes it with the monitor that saved it. There what is new below begins once macOS has been shut down and started again. The first
@@ -461,6 +477,8 @@ comes out wrong.
 
 ## 0.1.0-beta.3 - 2026-12-29
 
+**On x86-64 hosts, use 0.1.0-beta.11 instead if programs run in your guest that you don't trust.** With this version such a program could take over the guest's kernel.
+
 Monitor ABI 8, as in 0.1.0-beta.2. A machine that was suspended under that one can go on with this one: tried once each on an AMD and an Intel CPU, with
 macOS 27.3. But reims-vgpu's `reims-ctl` resumes it with the monitor that saved it. There what is new below begins once macOS has been shut down and started
 again.
@@ -502,6 +520,8 @@ again.
 
 ## 0.1.0-beta.2 - 2026-12-29
 
+**On x86-64 hosts, use 0.1.0-beta.11 instead if programs run in your guest that you don't trust.** With this version such a program could take over the guest's kernel.
+
 Monitor ABI 8, as in 0.1.0-beta.1. A machine that was suspended under that one can go on with this one: tried once, with macOS
 27.3 on an AMD CPU. But reims-vgpu's `reims-ctl` resumes it with the monitor that saved it. There the mends below begin once macOS has been shut down and
 started again.
@@ -526,6 +546,8 @@ started again.
 - The monitor's log begins with its version and the CPU's features, so that a log from somebody else's PC can be read.
 
 ## 0.1.0-beta.1 - 2026-12-29
+
+**On x86-64 hosts, use 0.1.0-beta.11 instead if programs run in your guest that you don't trust.** With this version such a program could take over the guest's kernel.
 
 The first release. Monitor ABI 8.
 
