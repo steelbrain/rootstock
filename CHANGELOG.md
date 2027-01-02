@@ -13,6 +13,10 @@ QEMU, must have the same one.
 - Every minute the log says for how much of it the busiest virtual processor had something to do, beside all of them together. One that is always busy among eight
   made 13 %, which looked like a machine with nothing to do.
 
+### Known
+
+- On a guest kernel with 48 bits of address, as most distributions' have, about one start in 128 of a program built with Go 1.26 or later is many times slower. It has been so since these kernels start, and [README.md](README.md#known-limits) says why.
+
 ## 0.1.0-beta.8 - 2027-01-01
 
 Monitor ABI 8, as in 0.1.0-beta.7. A machine that was suspended under beta.3 or a later one can go on with this one, as the form in which it is saved is still read. But

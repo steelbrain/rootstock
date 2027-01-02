@@ -75,6 +75,9 @@ that CPU. Programs that mostly make system calls or start others run at 30 % to 
 - On x86-64 a guest whose kernel uses 48 bits of address runs slower than one with 47 or fewer: 17 programs took 5.0 % more in the middle and
   19 % at most. Many distributions build their standard arm64 kernel so. `run-vm` starts them ([which ones](crates/run-vm/README.md#linux-from-a-distribution));
   reims-vgpu's QEMU starts them too, in its version of 30 December 2026 or a later one.
+- With such a kernel about one start in 128 of a program built with Go 1.26 or later is many times slower than the others. Go chooses by chance where a
+  program's memory lies, and two of the 256 places that it may get belong to the kernel on an x86-64 CPU, so each access there is done by hand: in a test
+  3 million of them took 2.4 s, and 0.1 s elsewhere. Start the program again, and it is most likely fast. This is being mended.
 - When other programs keep the PC busy, the guest waits noticeably for its turn.
 - Up to 0.1.0-beta.6: on Windows, while other programs use every core of the PC, macOS can stand still, for minutes, as it starts. Fewer virtual processors help, about a third of the PC's
   threads. 0.1.0-beta.7 has a cure, with which macOS came to its desktop in both of two starts beside 12 busy programs.
