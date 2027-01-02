@@ -84,7 +84,9 @@ Such a second version of hot code was built all the same: of up to 8 pages, by a
     | the partner further on in the same run of code | 24 % |
     | loops of several blocks, outer ones among them, and long ones | 72 % |
 
-  - **What it cost all others**: 3.1 % more instructions to make any unit, and 3 to 4 % more time for a fault that goes to the ARM kernel. Neither was mended.
+  - **By time in a benchmark**, Geekbench 6.7.3 in Linux on one CPU (Zen 4, 2 January 2027): none of its 16 parts had as much as 0.1 % of its cycles in such a loop. With products of matrices of bytes joined too it is 0.2 % of the total at most, each loop's time
+    halved, as they stand in loops with branches; with those loops as well 3.2 %.
+  - **What it cost all others**: at first 3.1 % more instructions to make any unit. Built again on 2 January 2027, with one question a step for a unit without pairs and all that they need behind one pointer, it was 0.3 to 0.5 %.
 
   A loop that does nothing but vector arithmetic stays near half of a native build that uses 256 bits: 49 % for the bench's `simd`, 27 % for its `matrix`, on Zen 4. What would change it: programs with much time in such loops. Then it takes the partner further on, loops of several blocks, and integers.
 - **FMLA has a comparison for NaNs in front**, one for each two of them, as x86 takes another operand's NaN than ARM does. On a Core Ultra 9 it runs on the two units that multiply, so the loop of `matrix` takes 6.4 cycles a turn, and 4.5 without (4.6 for a native one that
