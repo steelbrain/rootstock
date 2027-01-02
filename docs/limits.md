@@ -30,7 +30,7 @@ Many distributions build their standard arm64 kernel so. They start in `run-vm` 
 reims-vgpu's QEMU since 30 December 2026.
 
 - **They run slower** than kernels with 47 bits or fewer. On a Zen 4, both with pages of 4 KiB, a build of many short processes took 19 % more time, and 21 % on
-  four processors. Python took 23 to 26 % more. Of 23 programs that only compute, half took at least 6 % more, and the slowest 26 %.
+  four processors. Python took 22 to 25 % more. Of 23 programs that only compute, half took at least 6 % more, and the slowest 26 %.
 - **Programs built with Go 1.26 or later.** About one start in 85 reads and writes files and pipes slowly, at some 14 MB/s. Go chooses by chance where a
   program's memory lies, and three of the 256 places that it may get belong to the kernel on an x86-64 CPU or lie right before one that does. What the
   kernel copies there is done by hand, a few bytes at a time. What the program does by itself is as fast as in any other start.
