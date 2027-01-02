@@ -120,7 +120,7 @@ starts the machine may delete it while the machine is off, and the next start is
 
 Nobody has to delete it after an update, of the guest or of Rootstock. Translated code is used only if the instructions it was made from
 are the ones in the guest's memory now, by their SHA-256 digest, and only by a monitor with the same translator and settings as the one
-that made it. `ls -l` shows the file's limit, `du -h` what it takes. [interfaces.md](interfaces.md) has its form, in section 7.
+that made it. `ls -l` shows the file's limit, `du -h` what it takes. [interfaces/translation-file.md](interfaces/translation-file.md) has its form, in section 7.
 
 QEMU only names files of `~/.cache/rootstock` that no start has used for 60 days, and deletes nothing.
 

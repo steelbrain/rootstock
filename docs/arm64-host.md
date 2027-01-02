@@ -1,7 +1,7 @@
 # On an arm64 host
 
 How arm64e code, and an ARM system made for Apple's CPUs, runs on an arm64 CPU that lacks what it uses: pointer authentication, LSE atomics, RCpc loads, half precision, AES and SHA, PAN, pages of
-16 KiB. The least CPU we serve is ARMv8.0 with CRC32, such as a Cortex-A72. [interfaces.md](interfaces.md) is about x86-64 hosts; its sections 8 and 9 hold here too where this page says nothing else.
+16 KiB. The least CPU we serve is ARMv8.0 with CRC32, such as a Cortex-A72. [interfaces](interfaces/README.md) is about x86-64 hosts; its sections 8 and 9 hold here too where this page says nothing else.
 
 ## 1. The decision: in place
 
@@ -281,7 +281,7 @@ atomic accesses". The manual's own sentence, known to us only from a quotation, 
 our tests. So a program that counts on that, beyond what ARM promises, can go wrong on such a host. To do them all as one step made `awk` and `tcc` take 40 % longer, as copies of memory are made of them.
 
 *A known difference*: a store whose base register is SP or X29 is not made one step, so a pair on a stack that another thread reads meanwhile can be of two stores. Only the base register's number decides: the same address in any other register is stored in
-one step. x86-64 hosts do the same (rule 9 of [interfaces.md](interfaces.md)). Such stores are most of all pairs, and with them `awk` would take more than twice as long.
+one step. x86-64 hosts do the same ([rule 9](interfaces/rules.md)). Such stores are most of all pairs, and with them `awk` would take more than twice as long.
 
 **Known differences.** A branch to an address with a tag, where TBID says that code has none, goes on without the tag instead of faulting; an `ERET` there faults as it should. A guest that reads or runs an address of a region of stubs (section 2) may not get its translation fault. And `LDRSB` and `LDRSH` of a device's register
 give it without its sign, zeros above. The serial port's page is mapped (section 1 has what a trap costs), so the host answers such a load and not the monitor. No system tried so far loads a device's register so.

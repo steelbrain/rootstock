@@ -7,7 +7,7 @@ here and not today's speed. For that run `cargo xtask speed` ([what it needs](..
 
 ## Registers
 
-Each unit has registers of its own: 8 are in place wherever units meet, and 3 are each unit's to choose ([interfaces.md](interfaces.md), section 3). Before, 11 were the same everywhere. Of all x86 instructions that a program executes, by exact count on 26 December 2026,
+Each unit has registers of its own: 8 are in place wherever units meet, and 3 are each unit's to choose ([interfaces/state.md](interfaces/state.md), section 3). Before, 11 were the same everywhere. Of all x86 instructions that a program executes, by exact count on 26 December 2026,
 these load or store an ARM register:
 
 | | lua | awk | tcc | python | sort | sqlite | gzip | sha256 | sha3 |
@@ -261,7 +261,7 @@ A small interpreter whose every jump Zen 4 guesses wrong in place (11 million of
 them at the unit's end cost about 100 instructions for each ARM word, about 5 % of what the translator takes.) User cycles on a Core Ultra 9 against the same code without it, in pairs as above: `tcc` +0.4 %, `lua` -0.1 %, `sqlite` +0.5 %, `awk` +0.2 %,
 `gzip` 0.0 %, 21 to 62 pairs each, and `sqlite` asked the second cache for 8 % more code, though there was less of it (2026-12-26, `dist`). Later they were in at the unit's end, for units that a vCPU at rest made once more, and went with [those](#where-code-lies-and-what-a-cpu-guesses).
 
-**The flags within a byte's reach** ([interfaces.md](interfaces.md), section 3; 1.4 to 2 % less code) were in before Zen 4 had said much. Measured again there with many layouts, still beside other work: `lua` +0.6 % (60 pairs, quarters at -0.6 and +2.5 %) and `python` +0.5 % (106 pairs,
+**The flags within a byte's reach** ([interfaces/state.md](interfaces/state.md), section 3; 1.4 to 2 % less code) were in before Zen 4 had said much. Measured again there with many layouts, still beside other work: `lua` +0.6 % (60 pairs, quarters at -0.6 and +2.5 %) and `python` +0.5 % (106 pairs,
 -1.7 and +3.0 %), with as many instructions, and 1 % fewer mispredictions in both. That is no loss that these quarters let one see. The Core has -0.2 to -2.2 % in five programs.
 
 ### Where code lies, and what a CPU guesses
@@ -325,7 +325,7 @@ of 390 had 50 %, and only 128 had 77 %. The kernel's 24 pieces hold nearly all t
 was half an hour later. To move it took 2.2 s in the running machine, 1.4 ms for the longest piece. The guest pays for it where the host has few whole pieces left; what that costs it isn't measured.
 
 **Calls and jumps to an address in a register at EL1** wait for the address in ring 0, as Linux's automatic IBRS holds in its guests too (`run-vm`'s example `jumps` measures it). By samples of cycles these branches and what follows them are 8 to 9 % of
-what macOS's kernel takes, and guesses (interfaces.md, section 7) can win 5 to 8 % of it. Two ideas for the same lookups are not in:
+what macOS's kernel takes, and guesses ([interfaces/cache.md](interfaces/cache.md), section 7) can win 5 to 8 % of it. Two ideas for the same lookups are not in:
 
 - *A second lookup table for EL1 without gates*, for a vCPU that has found all of the kernel's run. A gate at a lookup is two instructions. It saved 1 to 3 cycles of 50 where 16 functions take turns, and nothing where 256 do, by the CPU's counters.
 - *A new page of the kernel's code that takes no marks*, as it can be in the way of nobody. New pages were 9,313 of the asks in a start, 0.1 % of the time.
@@ -440,7 +440,7 @@ unmapping. Without it a page read for the first time took 2 109 ns for 1 461, an
 
 ### A program at another address
 
-When a program begins at another address than before, the units of its pages move there (interfaces.md, section 7). A page that is awake is put to sleep first, for whoever comes next. Moving units straight from a page that is awake, but that
+When a program begins at another address than before, the units of its pages move there ([interfaces/cache.md](interfaces/cache.md), section 7). A page that is awake is put to sleep first, for whoever comes next. Moving units straight from a page that is awake, but that
 nobody is in, is not in, as no form of it was faster everywhere. Time against that of today, `cargo xtask case slide begins`, and a case of its own with 1,000 pages of a library at other addresses, for one vCPU / four at once (two Zen 4 with other work beside it,
 `dist`, 29 December 2026):
 

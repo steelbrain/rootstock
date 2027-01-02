@@ -13,7 +13,7 @@ For those who change it:
 
 - [AGENTS.md](../AGENTS.md): the rules
 - [plan.md](plan.md): what is built, proven, decided and open, and how Rootstock differs from an ARM CPU
-- [interfaces.md](interfaces.md): how the parts meet, and the rules that keep the translation correct
+- [interfaces/](interfaces/README.md): how the parts meet, and the rules that keep the translation correct. A page for each part, which its README lists
 - [arm64-host.md](arm64-host.md): how it works on an arm64 host
 - [measurements.md](measurements.md): what was measured and tried, also what gained nothing
 

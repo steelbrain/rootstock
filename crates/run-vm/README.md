@@ -82,7 +82,7 @@ memory, macOS's plan of registers, a translation file, and no vCPU of the monito
 
 `tests/guests.rs` runs the ARM programs of [`bare`](../bare) and compares with a real chip's answers. The monitor keeps other ARM
 registers in the CPU's own for macOS than for Linux, and more of them with AVX-512. Those programs run with macOS's, as users have them, and by
-`cargo xtask vm --checks` with macOS's on a CPU without AVX-512, with Linux's, and some of them in a [wide machine](../../docs/interfaces.md) too, whose kernel has 48 bits of address. They run in parts, and by a part's number they
+`cargo xtask vm --checks` with macOS's on a CPU without AVX-512, with Linux's, and some of them in a [wide machine](../../docs/interfaces/wide-machines.md) too, whose kernel has 48 bits of address. They run in parts, and by a part's number they
 also have other things that users have: a CPU without AVX-512, one without PCID and SHA too, a translation file, no vCPU of the monitor's own. With
 `ROOTSTOCK_LINUX` naming a directory with `Image-*` kernels and an `initramfs.cpio`, it starts these too: once until
 their own tests have run, on 1 vCPU, and to a shell on 1 and on 4, or both on each number that `ROOTSTOCK_LINUX_CPUS`

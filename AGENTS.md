@@ -13,7 +13,7 @@ native speed: as fast as the same program built for the host's CPU.
 
 Read these before you change code:
 
-- [docs/interfaces.md](docs/interfaces.md): the contract between the crates, and the rules that keep
+- [docs/interfaces/](docs/interfaces/README.md): the contract between the crates, and the rules that keep
   the translation correct.
 - [docs/arm64-host.md](docs/arm64-host.md): how the same code runs on an arm64 host, if you work on that.
 - [docs/plan.md](docs/plan.md): what is proven and where, what is decided and why, what is open, and how Rootstock knowingly
@@ -64,7 +64,7 @@ did. After changing one, run `cargo xtask referee --record NAME` on an ARM Mac a
 
 | what | where |
 |---|---|
-| the crates, and what each owns | `crates/`, [docs/interfaces.md](docs/interfaces.md) section 2 |
+| the crates, and what each owns | `crates/`, [docs/interfaces/README.md](docs/interfaces/README.md) section 2 |
 | `cargo xtask` | `xtask/`, which takes no dependencies |
 | lints, profiles and every external dependency's version | `Cargo.toml` |
 | compiler flags and the build cache | `.cargo/config.toml`, `scripts/rustc-wrapper` |
@@ -118,7 +118,7 @@ how to use and test it, and where things are. The workspace takes every director
 ## Working in parallel
 
 - Split work along crate and module boundaries, and settle the interface between the parts first. A
-  change to docs/interfaces.md is a commit of its own, read by whoever works on either side of the call.
+  change to docs/interfaces/ is a commit of its own, read by whoever works on either side of the call.
 - Nobody waits for another's real part: build against a stand-in made from the interface.
 - Each agent works in its own git worktree, on its own branch, and changes only the files its part
   covers.

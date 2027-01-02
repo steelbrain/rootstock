@@ -14,7 +14,7 @@ Two traits are what it needs from others:
 Where a host keeps a translation file (`cache::store::Kept`), the loop asks it for a unit before it has one
 translated, and hands over what was.
 
-So the monitor and the test hosts run the same loop. Section 6 of [docs/interfaces.md](../../docs/interfaces.md) says
+So the monitor and the test hosts run the same loop. Section 6 of [docs/interfaces](../../docs/interfaces/host.md) says
 what each call may do and what holds while it is made.
 
 ## Where things are

@@ -11,7 +11,7 @@ The guest's CPU as translated code sees it.
 - `Features`: what a host's CPU has beyond the least that is asked.
 
 The offsets and the plan are built into every unit, so a change here changes all translated code. Section 3 of
-[docs/interfaces.md](../../docs/interfaces.md) gives the reasons for the layout.
+[docs/interfaces/state.md](../../docs/interfaces/state.md) gives the reasons for the layout.
 
 ## Where the 16 general registers of x86-64 go
 

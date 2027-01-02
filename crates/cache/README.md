@@ -21,7 +21,7 @@ What makes that hard is that ARM code changes while other vCPUs run it. The cach
   For a unit that is longer than any piece that is free, only what lies next to each other goes (`src/stretch.rs`).
 
 The [crate's documentation](src/lib.rs) has the calls in the order a vCPU makes them, and rules 3 to 6 of
-[docs/interfaces.md](../../docs/interfaces.md), section 9, say why.
+[docs/interfaces/rules.md](../../docs/interfaces/rules.md), section 9, say why.
 
 It works on two areas of memory for each exception level that its user maps, and uses no operating system.
 
@@ -36,7 +36,7 @@ It works on two areas of memory for each exception level that its user maps, and
 - `src/breaks.rs`: where vCPUs have breakpoints in registers, in front of which units for debuggers end.
 - `src/x86.rs`: the few x86 bytes the cache writes itself. `src/guesses.rs`: what branches to an address in a register remember. A unit as
   bytes is in [`image`](../image).
-- `src/pages.rs`: pages of code without a space, by number, and `src/pages/`: the indexes that find them without a lock. docs/interfaces.md, section 12.8.
+- `src/pages.rs`: pages of code without a space, by number, and `src/pages/`: the indexes that find them without a lock. [docs/interfaces/pages-without-a-space.md](../../docs/interfaces/pages-without-a-space.md), section 12.8.
 - `src/frames.rs`: what is known of a few frames, and an answer without the lock for all others.
 - `src/store.rs`: the form in which units are kept in a file. `src/store/kept.rs`: that file while a machine runs: what it
   had at the start, what is on its way there, and the units at hand of both. What the file is and who writes it, a host

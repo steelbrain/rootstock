@@ -44,7 +44,7 @@ as the driver's call took that long. With all CPUs in use by other programs the 
 ## AMD's CPUs
 
 Until 29 December 2026 the monitor ended there at its start. It had its timer come at a value of the time-stamp counter, and no CPU of AMD's that we have seen has such a timer (TSC deadline). KVM makes one for every machine by itself. Windows gives a machine only what the CPU has: one that asks for it
-all the same is made without an error, and doesn't get it. Now the monitor goes by the older timer of the interrupt controller there, which counts down: [interfaces.md](interfaces.md#timer).
+all the same is made without an error, and doesn't get it. Now the monitor goes by the older timer of the interrupt controller there, which counts down: [interfaces/vmm.md](interfaces/vmm.md#timer).
 
 It was tried on an EPYC 7763 (Zen 3), in one of GitHub's machines with 4 threads and Windows Server 2025. All ARM programs of `bare` passed, and 17 of the monitor's own 19 tests. The other two have 16 and 20 vCPUs and ran out of time there; with that timer they pass under KVM, and under Windows on our i7-8700B.
 

@@ -7,7 +7,7 @@ and left with the registers in fixed places (the `Plan` of [`state`](../state));
 others in the host's registers. ARM's flags stay in x86's from the instruction that sets them to
 the one that reads them, and are saved only where something in between would overwrite them.
 
-Three rules shape everything here; section 9 of [docs/interfaces.md](../../docs/interfaces.md) has the rest:
+Three rules shape everything here; section 9 of [docs/interfaces](../../docs/interfaces/rules.md) has the rest:
 
 - At every host instruction that can fault, all ARM registers have their values from before the ARM instruction.
 - An instruction that is not covered becomes a call that reports it. It is never guessed and never skipped.

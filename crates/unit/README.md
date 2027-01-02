@@ -16,4 +16,4 @@ the file on disk.
 
 The crate has no logic beside that but `Unit::check`, which refuses a unit that breaks these rules, and no dependencies.
 [`xlate`](../xlate) makes units and [`cache`](../cache) places them. Section 5 of
-[docs/interfaces.md](../../docs/interfaces.md) is the contract.
+[docs/interfaces/translator.md](../../docs/interfaces/translator.md) is the contract.
