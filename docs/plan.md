@@ -281,8 +281,8 @@ None of the following is a wrong number under macOS or Linux as far as we know. 
 | Input Denormal (IDC) is not told of | FPCR.FZ is set and a denormal operand meets a quiet NaN | A comparison of each operand with itself |
 | DC ZVA and reads of CNTVCT_EL0 work in every program | A kernel keeps them from programs, by SCTLR_EL1.DZE or CNTKCTL_EL1. Linux and macOS don't | Nothing in units, but a set of its own for programs under such a kernel |
 
-**Not offered, and the identity registers say so:** SVE, SME, the performance monitor, memory tagging, BTI, access and dirty flags set by the CPU, 52-bit addresses, pages of 64 KiB, RNDR, RAS, FEAT_AFP, AArch32 at any level, and FPCR's bits that trap exceptions. Virtual addresses have 47 bits, one fewer than those registers
-can say; a kernel that uses 48 is refused. FEAT_FP16 and FEAT_FHM are there, but on x86-64 only machines for macOS, which are those with Apple's AES engine or vCPUs numbered in a row, are told of them:
+**Not offered, and the identity registers say so:** SVE, SME, the performance monitor, memory tagging, BTI, access and dirty flags set by the CPU, 52-bit addresses, pages of 64 KiB, RNDR, RAS, FEAT_AFP, AArch32 at any level, and FPCR's bits that trap exceptions. Virtual addresses have up to 48
+bits; on x86-64 a kernel that uses all of them runs slower than one with 47 ([README.md](../README.md#known-limits)), and is refused in QEMU so far (section 5). FEAT_FP16 and FEAT_FHM are there, but on x86-64 only machines for macOS, which are those with Apple's AES engine or vCPUs numbered in a row, are told of them:
 x86 calculates in single precision for each operation in half precision and converts before and behind it, where a program that isn't told converts once. [`el1`'s `identity.rs`](../crates/el1/src/identity.rs) has every field, beside an Apple M3's.
 
 An arm64 host has these differences and a few of its own: [arm64-host.md](arm64-host.md).
