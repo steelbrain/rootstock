@@ -17,6 +17,8 @@ unsafe extern "C" {
     fn _exit(status: c_int) -> !;
     fn signal(number: c_int, handler: extern "C" fn(c_int)) -> *mut c_void;
     fn raise(number: c_int) -> c_int;
+    fn pthread_sigmask(how: c_int, which: *const [u64; 16], before: *mut [u64; 16]) -> c_int;
+    fn setitimer(which: c_int, to: *const [i64; 4], before: *mut [i64; 4]) -> c_int;
     fn mmap(
         at: *mut c_void,
         len: usize,
@@ -33,7 +35,7 @@ unsafe extern "C" {
     fn sched_setaffinity(of: c_int, len: usize, cpus: *const u64) -> c_int;
 }
 
-const TESTS: [(&str, fn()); 10] = [
+const TESTS: [(&str, fn()); 11] = [
     ("numbers", numbers),
     ("memory", memory),
     ("threads", threads),
@@ -41,6 +43,7 @@ const TESTS: [(&str, fn()); 10] = [
     ("processes", processes),
     ("copies-on-write", copies_on_write),
     ("signals", signals),
+    ("signals-anywhere", signals_anywhere),
     ("own-code", own_code),
     ("moved-code", moved_code),
     ("time", time),
@@ -191,6 +194,165 @@ fn signals() {
         assert_eq!(unsafe { raise(SIGUSR1) }, 0);
         assert_eq!(TAKEN.load(Relaxed), n);
     }
+}
+
+/// What a signal that comes anywhere must not change: sums that go by flags, by carries, by numbers alone in a register, and by lanes.
+fn sums(seed: u64) -> [u64; 5] {
+    let mut state = seed | 1;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    let text: Vec<u8> = (0..3000).map(|_| next() as u8).collect();
+    let mut words = 0_u64;
+    let (mut in_word, mut depth) = (false, 0_i32);
+    for &byte in &text {
+        match byte {
+            b'a'..=b'z' | b'A'..=b'Z' if !in_word => {
+                (in_word, words) = (true, words.wrapping_mul(31) + 1)
+            }
+            b'a'..=b'z' | b'A'..=b'Z' => words = words.wrapping_mul(33) ^ u64::from(byte | 32),
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' if depth > 0 => depth -= 1,
+            b'0'..=b'9' => words = words.wrapping_mul(10).wrapping_add(u64::from(byte - b'0')),
+            0..=32 => in_word = false,
+            _ => words = words.rotate_left(u32::from(byte) & 31) ^ depth as u64,
+        }
+    }
+    let mut wide = [seed as u128 | 1, 3, 5, 7];
+    for n in 0..400_u128 {
+        let [a, b, c, d] = wide;
+        let (sum, carry) = a.overflowing_add(b.rotate_left(61));
+        let (rest, borrow) = c.overflowing_sub(d ^ n);
+        wide = [
+            b.wrapping_mul(0x2545_f491_4f6c_dd1d),
+            rest,
+            sum ^ u128::from(borrow),
+            d.wrapping_add(a) + u128::from(carry),
+        ];
+    }
+    let carries = wide
+        .iter()
+        .fold(0, |all: u128, one| all.rotate_left(9) ^ one);
+    let (mut one, mut two, mut small) = (1.0_f64, 0.5_f64, 1.0_f32);
+    for n in 1..1500_u32 {
+        let x = f64::from(n);
+        one = one * 0.999 + (x * two).sqrt();
+        two = if one > 1000.0 {
+            one / x - 0.25
+        } else {
+            two.mul_add(1.5, 1.0 / x)
+        };
+        two = two.abs().min(1e6);
+        small = (small * 1.25 + two as f32).max(x as f32 * 0.125) % 4096.0;
+    }
+    let numbers = one.to_bits() ^ two.to_bits().rotate_left(17) ^ u64::from(small.to_bits());
+    let mut lanes = [0_u32; 64];
+    for (at, row) in text.chunks_exact(64).enumerate() {
+        for (lane, &byte) in lanes.iter_mut().zip(row) {
+            *lane = (*lane).wrapping_mul(0x0100_0193) ^ (u32::from(byte) + at as u32);
+        }
+    }
+    let lanes = lanes
+        .iter()
+        .fold(0_u64, |all, &one| all.rotate_left(7) ^ u64::from(one));
+    let mut all: Vec<u64> = (0..300).map(|_| next()).collect();
+    all.sort_unstable();
+    let sorted = all.iter().fold(0_u64, |sum, one| sum.wrapping_mul(3) ^ one);
+    [
+        words,
+        carries as u64 ^ (carries >> 64) as u64,
+        numbers,
+        lanes,
+        sorted,
+    ]
+}
+
+static CAME: AtomicU64 = AtomicU64::new(0);
+
+/// Leaves another value in every register that it may, and in the flags.
+extern "C" fn spoil(_: c_int) {
+    CAME.fetch_add(1, Relaxed);
+    // SAFETY: it names all that it changes. FPSR has only what has happened.
+    unsafe {
+        asm!(
+            "mov x9, #-1", "msr fpsr, x9", "msr nzcv, x9",
+            "movi v0.16b, #255", "mov v1.16b, v0.16b", "mov v2.16b, v0.16b", "mov v3.16b, v0.16b", "mov v4.16b, v0.16b",
+            "mov v5.16b, v0.16b", "mov v6.16b, v0.16b", "mov v7.16b, v0.16b", "mov v16.16b, v0.16b", "mov v17.16b, v0.16b",
+            "mov v18.16b, v0.16b", "mov v19.16b, v0.16b", "mov v20.16b, v0.16b", "mov v21.16b, v0.16b", "mov v22.16b, v0.16b",
+            "mov v23.16b, v0.16b", "mov v24.16b, v0.16b", "mov v25.16b, v0.16b", "mov v26.16b, v0.16b", "mov v27.16b, v0.16b",
+            "mov v28.16b, v0.16b", "mov v29.16b, v0.16b", "mov v30.16b, v0.16b", "mov v31.16b, v0.16b",
+            "mov x0, x9", "mov x1, x9", "mov x2, x9", "mov x3, x9", "mov x4, x9", "mov x5, x9", "mov x6, x9", "mov x7, x9", "mov x8, x9",
+            "mov x10, x9", "mov x11, x9", "mov x12, x9", "mov x13, x9", "mov x14, x9", "mov x15, x9", "mov x16, x9", "mov x17, x9",
+            out("v8") _, out("v9") _, out("v10") _, out("v11") _, out("v12") _, out("v13") _, out("v14") _, out("v15") _,
+            clobber_abi("C"),
+        );
+    }
+}
+
+/// A timer's signal comes at any instruction of a thread, and the kernel goes back to the middle of its code. By hand it can have how many
+/// milliseconds it takes and how many microseconds there are from one signal to the next.
+fn signals_anywhere() {
+    const SIGALRM: c_int = 14;
+    const BLOCK: c_int = 0;
+    const UNBLOCK: c_int = 1;
+    const ALARM: [u64; 16] = {
+        let mut all = [0; 16];
+        all[0] = 1 << (SIGALRM - 1);
+        all
+    };
+    let asked = |at| {
+        let asked = std::env::args().nth(at)?;
+        asked.parse().ok()
+    };
+    let lasts = Duration::from_millis(asked(2).unwrap_or(500));
+    let each = asked(3).unwrap_or(1000).cast_signed();
+    let seeds = || (1..=16_u64).map(|n| n.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+    let alone: Vec<_> = seeds().map(sums).collect();
+    // SAFETY: the handler changes its own registers and a counter, and the two times are seconds and microseconds.
+    let is_set = unsafe {
+        signal(SIGALRM, spoil);
+        // A thread that only waits would get them all.
+        pthread_sigmask(BLOCK, &ALARM, ptr::null_mut());
+        setitimer(0, &[0, each, 0, each], ptr::null_mut())
+    };
+    assert_eq!(is_set, 0);
+    let (begun, rounds) = (Instant::now(), AtomicU64::new(0));
+    let wrong: Mutex<Vec<String>> = Mutex::default();
+    thread::scope(|all| {
+        for _ in 0..thread::available_parallelism().map_or(1, usize::from) {
+            all.spawn(|| {
+                // SAFETY: a set of signals has 128 bytes here.
+                unsafe { pthread_sigmask(UNBLOCK, &ALARM, ptr::null_mut()) };
+                while begun.elapsed() < lasts {
+                    let round = rounds.fetch_add(1, Relaxed);
+                    for (number, (seed, alone)) in seeds().zip(&alone).enumerate() {
+                        let now = sums(seed);
+                        if now != *alone {
+                            let told = format!("round {round}, {number}: {now:x?} for {alone:x?}");
+                            wrong.lock().unwrap().push(told);
+                        }
+                    }
+                }
+            });
+        }
+    });
+    // SAFETY: as above; it ends the timer.
+    unsafe { setitimer(0, &[0; 4], ptr::null_mut()) };
+    println!(
+        "{} rounds, {} signals",
+        rounds.load(Relaxed),
+        CAME.load(Relaxed)
+    );
+    let wrong = wrong.into_inner().unwrap();
+    assert!(
+        wrong.is_empty(),
+        "{} wrong: {}",
+        wrong.len(),
+        wrong[..wrong.len().min(20)].join("\n")
+    );
 }
 
 /// Writes a function to the same place again and again, and calls it each time, as an engine for JavaScript does.
