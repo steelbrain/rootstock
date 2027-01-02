@@ -20,6 +20,9 @@ What a user may run into. What differs from an ARM CPU in detail, instruction by
 ## macOS
 
 - **Stutters.** With a program such as Chrome open, dragging and scrolling can stutter, more so with more virtual processors than the CPU has fast cores.
+  On an Intel laptop CPU with two kinds of cores the cause was the CPU's clock: a picture that came late took the same instructions and the same cycles as the
+  others, while the CPU ran at 2 to 2.5 GHz and not at over 3. What helps there is
+  [no more virtual processors than it has fast cores](qemu.md#what-a-program-that-starts-macos-has-to-do).
 - **Moments without an answer.** When a large program is started for the first time, all of macOS can stand still for a moment. So it can while virtual
   processors wait for the translation file: 1.8 s was the longest seen, on a busy host whose disk is reached over the network.
 - **Programs for Intel Macs don't run**, as they need Rosetta.
