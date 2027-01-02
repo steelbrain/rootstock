@@ -122,6 +122,21 @@ fn field(value: u64, at: u32, len: u32) -> u64 {
     value >> at & ((1 << len) - 1)
 }
 
+/// How many bits an ASID has.
+fn asid_mask(tcr: u64) -> u16 {
+    if field(tcr, 36, 1) == 0 { 0xff } else { 0xffff }
+}
+
+impl Half {
+    /// Where the first table is by this half's TTBR.
+    fn table_of(&self, ttbr: u64) -> u64 {
+        let top = self.granule.bits() + (3 - self.first) * self.granule.stride();
+        // The first table may be shorter than a page; it is aligned to its own size, 64 bytes or more.
+        let aligned = ((1u64 << (self.bits - top)) * 8).max(64);
+        ttbr & 0x0000_ffff_ffff_fffe & !(aligned - 1)
+    }
+}
+
 impl Regime {
     /// # Errors
     /// A setting this machine cannot carry out. With translation off, nothing is refused.
@@ -150,12 +165,7 @@ impl Regime {
         } else {
             r.ttbr1
         };
-        let asid_mask = if field(r.tcr, 36, 1) == 0 {
-            0xff
-        } else {
-            0xffff
-        };
-        regime.asid = (from >> 48) as u16 & asid_mask;
+        regime.asid = (from >> 48) as u16 & asid_mask(r.tcr);
         if !on {
             regime.pa_bits = r.pa_bits;
             return Ok(regime);
@@ -186,6 +196,22 @@ impl Regime {
         regime.low = half(0, r.wide, low, r.ttbr0, r.tcr, [0, 7, 37, 41, 51, 55])?;
         regime.high = half(1, r.wide, high, r.ttbr1, r.tcr, [16, 23, 38, 42, 52, 56])?;
         Ok(regime)
+    }
+
+    /// Has it be what [`Regime::new`] makes of the registers `now`, if it is that of `of` and only TTBR0 differs: a system goes from program to program
+    /// so, thousands of times a second. The ASID and the first table from before, or `None`, and then nothing has changed.
+    pub fn go_to_program(&mut self, of: &Registers, now: &Registers) -> Option<(u16, u64)> {
+        let ttbr0 = of.ttbr0;
+        if (Registers { ttbr0, ..*now }) != *of || !self.on {
+            return None;
+        }
+        let low = self.low.as_mut()?;
+        let before = (self.asid, low.table);
+        low.table = low.table_of(now.ttbr0);
+        if field(now.tcr, 22, 1) == 0 {
+            self.asid = (now.ttbr0 >> 48) as u16 & asid_mask(now.tcr);
+        }
+        Some(before)
     }
 
     /// The half that `va` belongs to, by bit 55, and whether it is the high one.
@@ -246,18 +272,19 @@ fn half(
         return Err(Refused::Width { half: number, bits });
     }
     let first = 3 - (bits - granule.bits() - 1) / granule.stride();
-    let top = granule.bits() + (3 - first) * granule.stride();
-    // The first table may be shorter than a page; it is aligned to its own size, 64 bytes or more.
-    let aligned = ((1u64 << (bits - top)) * 8).max(64);
     let tagged = field(tcr, tagged, 1) != 0;
-    Ok(Some(Half {
+    let half = Half {
         granule,
         bits,
-        table: ttbr & 0x0000_ffff_ffff_fffe & !(aligned - 1),
+        table: 0,
         first,
         tagged,
         tagged_code: tagged && field(tcr, data_only, 1) == 0,
         flat_permissions: field(tcr, flat, 1) != 0,
         el1_only: field(tcr, el1_only, 1) != 0,
+    };
+    Ok(Some(Half {
+        table: half.table_of(ttbr),
+        ..half
     }))
 }

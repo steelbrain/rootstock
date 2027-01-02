@@ -16,7 +16,7 @@ use crate::{
 };
 use abi::Boot;
 use core::arch::global_asm;
-use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::*};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::*};
 
 // `rdi`: the boot block. `rsi`: the vCPU's number. No stack.
 global_asm!(
@@ -153,6 +153,8 @@ static ENTRY: AtomicU64 = AtomicU64::new(0);
 static BARE: AtomicU64 = AtomicU64::new(0);
 static OWN: AtomicU64 = AtomicU64::new(0);
 static BOOT: AtomicU64 = AtomicU64::new(0);
+/// What the boot block says of it, once for all: each way out asks for it a few times.
+static WIDE: AtomicBool = AtomicBool::new(false);
 /// Where the memory for code begins, if that was for us to say, else 0.
 static BORDER: AtomicU64 = AtomicU64::new(0);
 static ONLINE: AtomicU32 = AtomicU32::new(0);
@@ -197,6 +199,12 @@ pub(crate) fn divided() -> Option<[u64; 2]> {
 pub(crate) fn boot() -> &'static Boot {
     // SAFETY: set by `first`; the VMM promises to change the block no more.
     unsafe { &*(BOOT.load(Acquire) as *const Boot) }
+}
+
+/// Whether the machine is a wide one, for good: one that becomes wide goes on in another monitor.
+#[inline(always)]
+pub(crate) fn is_wide() -> bool {
+    WIDE.load(Relaxed)
 }
 
 /// Where the first vCPU's `rax` and `rdx` take it.
@@ -249,6 +257,7 @@ unsafe extern "C" fn first(at: *mut Boot) -> Crossing {
         Err(paging::Error::Taken(at)) => log::crash(format_args!("{at:#x} is mapped twice")),
     };
     BOOT.store(layout.own + at as u64, Relaxed);
+    WIDE.store(boot.is_wide(), Relaxed);
     AREAS.store(layout.percpu, Relaxed);
     layout::set(layout);
     ENTRY.store(main as *const () as u64 - image() + layout.image, Relaxed);

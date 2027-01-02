@@ -462,6 +462,76 @@ mod tests {
     }
 
     #[test]
+    fn another_program_makes_the_regime_that_its_registers_would() {
+        let first = Registers {
+            sctlr: 1,
+            tcr: 17 | 17 << 16 | 2 << 14 | 1 << 30,
+            ttbr0: 0x1234_0000_4567_8000,
+            ttbr1: 0x5678_0001_0000_0000,
+            mair: 0xff,
+            pa_bits: 40,
+            wide: false,
+        };
+        // Each size and width, both ways to say the ASID and how long it is, the low half switched off, and all but the address bits set.
+        for (size, granule) in (16..=39).flat_map(|size| [0, 1, 2].map(|granule| (size, granule))) {
+            for more in [
+                0,
+                1 << 22,
+                1 << 36,
+                1 << 22 | 1 << 36,
+                1 << 7,
+                1 << 37 | 1 << 55,
+            ] {
+                let of = Registers {
+                    tcr: size | 17 << 16 | granule << 14 | 1 << 30 | more,
+                    ..first
+                };
+                let made = Regime::new(&of).unwrap();
+                for ttbr0 in [
+                    0,
+                    !0,
+                    of.ttbr0,
+                    0x9abc_0000_4567_8000,
+                    0x1234_0000_dead_bee1,
+                ] {
+                    let now = Registers { ttbr0, ..of };
+                    let mut regime = made;
+                    let before = regime.go_to_program(&of, &now);
+                    assert_eq!(before.is_some(), made.low.is_some());
+                    if let (Some(before), Some(low)) = (before, made.low) {
+                        assert_eq!(before, (made.asid, low.table));
+                        assert_eq!(regime, Regime::new(&now).unwrap());
+                    }
+                }
+            }
+        }
+        let made = Regime::new(&first).unwrap();
+        for now in [
+            Registers {
+                sctlr: 1 | 1 << 19,
+                ..first
+            },
+            Registers {
+                tcr: first.tcr | 1 << 36,
+                ..first
+            },
+            Registers { ttbr1: 0, ..first },
+            Registers { mair: 0, ..first },
+            Registers {
+                wide: true,
+                ..first
+            },
+        ] {
+            let mut regime = made;
+            assert_eq!(
+                regime.go_to_program(&first, &Registers { ttbr0: 0, ..now }),
+                None
+            );
+            assert_eq!(regime, made);
+        }
+    }
+
+    #[test]
     fn a_tag_is_no_part_of_an_address() {
         let tcr = 17 | 17 << 16 | 2 << 14 | 1 << 30 | 1 << 37 | 1 << 51;
         let r = Regime::new(&Registers {

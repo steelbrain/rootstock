@@ -1134,7 +1134,7 @@ mod tests {
 
     fn all_parts(wide: Wide) -> String {
         let outcome = wide_case("parts", wide);
-        is_all_right(&outcome, 6);
+        is_all_right(&outcome, 7);
         // By hand each takes some microseconds, as in the second layout.
         let one = outcome
             .console

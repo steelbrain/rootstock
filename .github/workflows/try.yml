@@ -1,0 +1,61 @@
+{
+ "name": "Try",
+ "on": {
+  "push": {
+   "branches": [
+    "public/try/**"
+   ]
+  }
+ },
+ "permissions": {
+  "contents": "read"
+ },
+ "env": {
+  "CARGO_TERM_COLOR": "never"
+ },
+ "jobs": {
+  "try": {
+   "runs-on": "ubuntu-26.04",
+   "timeout-minutes": 45,
+   "steps": [
+    {
+     "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+     "with": {
+      "persist-credentials": false
+     }
+    },
+    {
+     "run": "rustup toolchain install"
+    },
+    {
+     "uses": "taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a",
+     "with": {
+      "tool": "cargo-nextest@0.9.151"
+     }
+    },
+    {
+     "uses": "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
+     "id": "linux",
+     "with": {
+      "path": "linux",
+      "key": "linux-${{ hashFiles('scripts/linux/*') }}"
+     }
+    },
+    {
+     "if": "steps.linux.outputs.cache-hit != 'true'",
+     "run": "sudo apt-get update -q\nsudo apt-get install -qy --no-install-recommends bc bison clang cpio flex lld llvm make xz-utils\nscripts/linux/build.sh linux"
+    },
+    {
+     "run": "sudo chmod 666 /dev/kvm; mkdir -p ~/rootstock; ln -s \"$PWD/linux\" ~/rootstock/linux; echo \"ROOTSTOCK_LINUX=$PWD/linux\" >> \"$GITHUB_ENV\""
+    },
+    {
+     "shell": "bash",
+     "env": {
+      "RUN": "grep -m1 'model name' /proc/cpuinfo; ORDERS=200 cargo nextest run --locked --retries 1 -p mmu -p monitor -p regret -p xtask  -E 'not test(/orders::/)'; r=$?; ROOTSTOCK_LINUX= cargo xtask vm --retries 1 -E 'binary(machinery)' && exit $r"
+     },
+     "run": "echo \"FAR BEGINS\"; r=0; timeout 15m bash -c \"$RUN\" 2>&1 || r=$?; echo; echo \"FAR ENDS $r on $(sed -n \"s/^model name.*: //p;T;q\" /proc/cpuinfo)\"; exit $r"
+    }
+   ]
+  }
+ }
+}

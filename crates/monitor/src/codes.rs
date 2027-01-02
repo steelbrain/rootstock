@@ -389,11 +389,6 @@ impl Codes {
             asid: 0,
             ..*regime
         };
-        if low(before) != low(now) {
-            // EL0's return stack and lookup table are another program's now, and an ERET may go on with them
-            // without asking for the space. This has it ask.
-            *ready = Ready::NOT;
-        }
         // Another program is no reason to find what is global again, but all else that says what a table's entries mean is.
         let meaning = |regime: &Regime| Regime {
             low: regime.low.map(|half| Half { table: 0, ..half }),
@@ -403,13 +398,26 @@ impl Codes {
         if meaning(before) != meaning(now) {
             self.forget(shared, COMMON, ALL);
         }
-        if low(before) != low(now) && core::mem::take(&mut self.is_low) {
+        if low(before) != low(now) {
+            self.go_to_program(shared, before.asid != now.asid, ready);
+        }
+        if high(before) != high(now) {
+            self.is_own = false;
+            self.forget(shared, KERNEL, HIGH);
+        }
+    }
+
+    /// Other tables are in use for the low half, or as it `has_another` ASID other pages of the same: a part of [`Codes::follow`], and all of it where
+    /// the registers say the same but for TTBR0.
+    pub(crate) fn go_to_program(&mut self, shared: &Shared, has_another: bool, ready: &mut Ready) {
+        // EL0's return stack and lookup table are another program's now, and an ERET may go on with them
+        // without asking for the space. This has it ask.
+        *ready = Ready::NOT;
+        if core::mem::take(&mut self.is_low) {
             self.forget(shared, KERNEL, LOW);
         }
         // No TLBI comes with another ASID, and the kernel's code that is one ASID's alone may be other code there.
-        let has_other = before.asid != now.asid && self.is_own;
-        if high(before) != high(now) || has_other {
-            self.is_own = false;
+        if has_another && core::mem::take(&mut self.is_own) {
             self.forget(shared, KERNEL, HIGH);
         }
     }

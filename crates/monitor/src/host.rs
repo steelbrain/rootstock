@@ -111,7 +111,7 @@ pub(crate) fn make() {
     let begins = saved.map_or(Begins::Anew, |_| Begins::FromAState);
     system::make(saved.map(|saved| saved.shown()));
     let firmware = start::boot().firmware;
-    let plan = if start::boot().is_wide() {
+    let plan = if start::is_wide() {
         Plan::for_wide(percpu::features())
     } else if firmware.len != 0 && firmware.at == APPLES_FIRMWARE {
         Plan::for_macos(percpu::features())
@@ -328,6 +328,8 @@ pub(crate) struct Monitor {
     shadow: Shadow,
     /// How ARM addresses are translated now.
     regime: Regime,
+    /// What `regime` was made of.
+    paged: Registers,
     /// Whose code it may run.
     codes: Codes,
     /// The last access that the ARM system was told it may not do, until that comes again.
@@ -531,7 +533,7 @@ impl Site {
 pub(crate) fn reset() -> Registers {
     Registers {
         pa_bits: system::own_identity().told_bits(),
-        wide: start::boot().is_wide(),
+        wide: start::is_wide(),
         ..Registers::default()
     }
 }
@@ -564,13 +566,15 @@ impl Monitor {
     /// are.
     pub(crate) fn new() -> Monitor {
         let number = percpu::me().number;
-        let regime = Regime::new(&reset()).unwrap_or_else(refused);
+        let paged = reset();
+        let regime = Regime::new(&paged).unwrap_or_else(refused);
         let mut monitor = Monitor {
             here: Here {
                 number: number as usize,
             },
             shadow: tables::shadow(number as usize),
             regime,
+            paged,
             codes: Codes::new(number as usize),
             aborted: None,
             faulted: Box::default(),
@@ -596,6 +600,17 @@ impl Monitor {
     pub(crate) fn translate(&mut self, vcpu: &mut Vcpu, registers: &Registers) {
         // Seldom does it: for tables of an address space that has none.
         patience::may_wait();
+        let paged = replace(&mut self.paged, *registers);
+        // Nearly always. All else is as it was, so nobody has to look for what differs.
+        if let Some(before) = self.regime.go_to_program(&paged, registers) {
+            self.enter_space();
+            if before != codes::program(&self.regime) {
+                let ready = &mut vcpu.private.ready[El::El0 as usize];
+                let has_other = before.0 != self.regime.asid;
+                self.codes.go_to_program(shared(), has_other, ready);
+            }
+            return;
+        }
         let regime = match Regime::new(registers) {
             Ok(regime) => regime,
             Err(_) if may_widen(registers) => self.widen(vcpu),
@@ -1013,7 +1028,7 @@ impl Monitor {
     pub(crate) fn fill(&mut self, vcpu: &mut Vcpu, va: u64, write: bool) -> Result<bool, Failed> {
         let access = if write { Access::Write } else { Access::Read };
         // In a wide machine only `LDTR` and its like have the CPU look for an address of the low half in EL1.
-        let is_users = start::boot().is_wide() && va >> 63 == 0;
+        let is_users = start::is_wide() && va >> 63 == 0;
         let user = El::of(vcpu.private.ctx) == El::El0 || is_users;
         let pan = pan(&self.regime, vcpu);
         let filled = self
@@ -1060,7 +1075,7 @@ impl Monitor {
 
     /// The ARM address that code of a level meant by one of x86's. `open`: EL1 may reach the pages of programs.
     pub(crate) fn arm_address(&self, at: u64, el: El, open: bool) -> u64 {
-        if !start::boot().is_wide() {
+        if !start::is_wide() {
             return at;
         }
         // The tests of a stretch keep each kind of access to its own parts.
@@ -1330,7 +1345,7 @@ impl Monitor {
     fn watch_for_event(&mut self, vcpu: &Vcpu) {
         let first = vcpu.cpu.excl_val[0] as u8;
         let mut watched = None;
-        if let Some(address) = vcpu.cpu.exclusive_address(start::boot().is_wide()) {
+        if let Some(address) = vcpu.cpu.exclusive_address(start::is_wide()) {
             // How many bytes it read is not known. A lock's lowest one changes with every owner.
             let _ = self.parts(vcpu, address, 1, Access::Read, |piece, _, _| {
                 if let Piece::Ram(at) = piece {
@@ -1929,7 +1944,7 @@ impl Host for Monitor {
     unsafe fn enter(&mut self, vcpu: &mut Vcpu, frame: &mut Frame) -> Left {
         patience::done();
         apart::pass();
-        let open = !start::boot().is_wide() && !pan(&self.regime, vcpu);
+        let open = !start::is_wide() && !pan(&self.regime, vcpu);
         self.tell_units(vcpu);
         let own: *mut Monitor = self;
         percpu::me().way.serve(Some(own));
@@ -2370,8 +2385,7 @@ fn pan(regime: &Regime, vcpu: &Vcpu) -> bool {
 
 /// The same by the registers alone: whether AC is 0 in EL1. In a wide machine it is, but where a unit sets it for itself.
 pub(crate) fn closed(vcpu: &Vcpu) -> bool {
-    start::boot().is_wide()
-        || vcpu.private.pan != 0 && vcpu.private.regs[Place::Sctlr as usize] & 1 != 0
+    start::is_wide() || vcpu.private.pan != 0 && vcpu.private.regs[Place::Sctlr as usize] & 1 != 0
 }
 
 /// Where a wide machine has the kernel's half.

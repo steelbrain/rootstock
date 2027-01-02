@@ -4,6 +4,9 @@
 //! writes its page tables, there is other memory, and this says how long a store takes. At last the kernel reads its page at an address that shares
 //! x86's with the first pages of programs, and a program reads those, by turns: there the machine may go on in its second layout.
 //!
+//! And a program goes by each kind of instruction to addresses that no program can have, and to the monitor's while it has nothing there itself.
+//! That has to end as on any CPU, with a fault that names the address, and no memory may have changed.
+//!
 //! Its half has 48 bits of address, so only a machine for such kernels can run it.
 use core::arch::asm;
 
@@ -112,6 +115,7 @@ extern "C" fn main() {
     let words = PART >> 20;
     let wrong = ask(CODE_AT, PROGRAMS * PART + 0x3008, words, 1 << 20);
     say!("where the monitor is, a program: {wrong} of {words} words wrong");
+    strangers(block, root);
 
     let second = table(block | MEMORY | PXN | UXN);
     let first = table(second | VALID | TABLE);
@@ -143,6 +147,181 @@ extern "C" fn main() {
     }
     say!("where programs begin, the kernel and a program: {wrong} words wrong");
     behind_a_fault();
+}
+
+/// What an instruction does at the address in x0.
+#[derive(Clone, Copy, PartialEq)]
+enum Does {
+    Loads,
+    Stores,
+    /// Both at once, which a fault tells of as a load, and only where the address is a multiple of its size.
+    Changes,
+    /// The same, and it finds another word than it has to change.
+    Compares,
+    /// Only where the address is a multiple of its size.
+    LoadsWhole,
+    StoresWhole,
+}
+
+/// A program goes to addresses that it can't have and to the monitor's, by code that has met its own memory before and by code that hasn't. `low`
+/// is the program's first table, by which it has the same `block` at all its addresses.
+fn strangers(block: u64, low: u64) {
+    use Does::{Changes, Compares, Loads, LoadsWhole, Stores, StoresWhole};
+    const END: u64 = 512 * PART;
+    const ITS_OWN: u64 = 7 * PART + 0x3000;
+    // Behind the others' code and the word that is read in each MiB. Each instruction and what goes with it has four words, and a copy for each address.
+    const COPIES_AT: u64 = CODE_AT + 0x4000;
+    let kinds = [
+        (Loads, 1, el0_code!("ldrb w5, [x0]")),
+        (Loads, 8, el0_code!("ldr x5, [x0]")),
+        (Loads, 8, el0_code!("ldr x5, [x0], #8")),
+        (Loads, 8, el0_code!("ldr x5, [x0, x1, lsl #3]")),
+        (Loads, 8, el0_code!("ldtr x5, [x0]")),
+        (Loads, 16, el0_code!("ldp x5, x6, [x0]")),
+        (Loads, 16, el0_code!("ldr q0, [x0]")),
+        (Loads, 32, el0_code!("ldp q0, q1, [x0]")),
+        (Loads, 32, el0_code!("ld1 {{v0.16b, v1.16b}}, [x0]")),
+        (LoadsWhole, 8, el0_code!("ldar x5, [x0]")),
+        (LoadsWhole, 8, el0_code!("ldaxr x5, [x0]")),
+        (LoadsWhole, 16, el0_code!("ldxp x5, x6, [x0]")),
+        (Stores, 1, el0_code!("strb w4, [x0]")),
+        (Stores, 8, el0_code!("str x4, [x0]")),
+        (Stores, 8, el0_code!("str x4, [x0], #8")),
+        (Stores, 16, el0_code!("stp x4, x4, [x0]")),
+        (Stores, 16, el0_code!("dup v0.2d, x4", "str q0, [x0]")),
+        (Stores, 32, el0_code!("dup v0.2d, x4", "stp q0, q0, [x0]")),
+        (
+            Stores,
+            32,
+            el0_code!(
+                "dup v0.2d, x4",
+                "dup v1.2d, x4",
+                "st1 {{v0.16b, v1.16b}}, [x0]"
+            ),
+        ),
+        (StoresWhole, 8, el0_code!("stlr x4, [x0]")),
+        (StoresWhole, 64, el0_code!("dc zva, x0")),
+        (Changes, 8, el0_code!("ldadd x4, x5, [x0]")),
+        (Changes, 8, el0_code!("swpal x4, x5, [x0]")),
+        (Compares, 8, el0_code!("cas x4, x4, [x0]")),
+    ];
+    // The program's table without the monitor's part, and everything as before beside it.
+    let without = fresh(1);
+    for part in 0..512 {
+        // SAFETY: a table of ours.
+        let entry = unsafe { reach::<u64>(low + 8 * part).read_volatile() };
+        let entry = if part == PROGRAMS { 0 } else { entry };
+        // SAFETY: the same.
+        unsafe { reach::<u64>(without + 8 * part).write_volatile(entry) };
+    }
+    let monitors = PROGRAMS * PART;
+    let all = [
+        // Where the half ends, and over that end.
+        END,
+        END - 4,
+        END - 16,
+        // The same bits as an address of its own below a bit that it can't have.
+        END + ITS_OWN,
+        END + monitors + 0x3000,
+        1 << 55 | ITS_OWN,
+        1 << 63 | ITS_OWN,
+        // The kernel's half, where it has nothing, and the last bytes of all.
+        HIGH.wrapping_add(100 * PART + 0x3000),
+        HIGH.wrapping_add(monitors + 0x3000),
+        0_u64.wrapping_sub(64),
+        0_u64.wrapping_sub(8),
+    ];
+    let its_part = [
+        // Where the monitor is, from the first byte to the last, and over both ends.
+        monitors,
+        monitors + 0x3000,
+        monitors + (3 << 30),
+        monitors + PART - 64,
+        monitors - 4,
+        monitors - 16,
+        monitors + PART - 4,
+        monitors + PART - 16,
+    ];
+    // The vector registers too.
+    set!("cpacr_el1", 3 << 20);
+    let (mut wrong, mut asked, mut copy) = (0, 0, block + COPIES_AT);
+    for (root, addresses) in [(low, &all[..]), (without, &its_part), (low, &its_part)] {
+        use_low(root);
+        let has = |at: u64| at < END && (root == low || at / PART != PROGRAMS);
+        for &at in addresses {
+            for (does, size, code) in kinds {
+                if !matches!(does, Loads | Stores) && !at.is_multiple_of(size) {
+                    continue;
+                }
+                for n in 0..4 {
+                    let from = (code as *const u32).wrapping_add(n);
+                    // SAFETY: code of this program.
+                    let word = unsafe { from.read_volatile() };
+                    // SAFETY: memory of ours.
+                    unsafe { reach::<u32>(copy + 4 * n as u64).write_volatile(word) };
+                }
+                maintain!("dc cvau", reach::<u8>(copy) as u64);
+                maintain!("ic ivau", reach::<u8>(copy) as u64);
+                let missing = (0..size).map(|n| at.wrapping_add(n)).find(|&at| !has(at));
+                // An instruction that has met its own alone is made for that.
+                for pointer in [at, ITS_OWN, at, ITS_OWN, ITS_OWN, at] {
+                    let mut frame = user(copy - block, pointer, 0);
+                    frame.x[4] = !WORD;
+                    enter(&mut frame);
+                    let missing = missing.filter(|_| pointer == at);
+                    let is_right = match missing {
+                        None => frame.class() == SVC,
+                        Some(missing) => {
+                            let writes = matches!(does, Stores | StoresWhole);
+                            let esr = 0x9200_0004 | u64::from(writes) << 6;
+                            frame.esr == esr && frame.far == missing && frame.x[0] == pointer
+                        }
+                    };
+                    let is_changed = restore(block, pointer);
+                    let changes = matches!(does, Stores | StoresWhole | Changes);
+                    asked += 1;
+                    if !is_right || is_changed != (changes && missing.is_none()) {
+                        wrong += 1;
+                        if wrong < 9 {
+                            say!(
+                                "  {:08x} at {pointer:x}: esr {:08x}, far {:x}, x0 {:x}, changed {is_changed}",
+                                // SAFETY: as above.
+                                unsafe { (code as *const u32).read_volatile() },
+                                frame.esr,
+                                frame.far,
+                                frame.x[0]
+                            );
+                        }
+                    }
+                }
+                copy += 16;
+            }
+        }
+    }
+    set!("cpacr_el1", 0);
+    use_low(low);
+    // All that the program has is in this block, whatever address a store has gone to.
+    for at in (block..block + CODE_AT).step_by(8) {
+        // SAFETY: as above.
+        wrong += u64::from(unsafe { reach::<u64>(at).read_volatile() } != WORD);
+    }
+    say!("where a program has nothing: {wrong} of {asked} wrong");
+}
+
+/// Whether the memory around an address of the program's isn't as it was, which it is then.
+fn restore(block: u64, pointer: u64) -> bool {
+    let mut is_changed = false;
+    let at = pointer & (BLOCK - 1) & !63;
+    for near in [at, (at + 64) % BLOCK, at.wrapping_sub(64) & (BLOCK - 1)] {
+        for word in (block + near..).step_by(8).take(8) {
+            let word = reach::<u64>(word);
+            // SAFETY: memory of ours.
+            is_changed |= unsafe { word.read_volatile() } != WORD;
+            // SAFETY: the same.
+            unsafe { word.write_volatile(WORD) };
+        }
+    }
+    is_changed
 }
 
 /// Where a load of the kernel's finds nothing, and its handler has it look elsewhere.

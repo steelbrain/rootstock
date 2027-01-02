@@ -157,7 +157,7 @@ pub(crate) fn gic() -> &'static Gic<'static> {
 /// The registers that say how addresses are translated.
 pub(crate) fn paging(vcpu: &Vcpu) -> mmu::Registers {
     mmu::Registers {
-        wide: start::boot().is_wide(),
+        wide: start::is_wide(),
         ..el1::paging(vcpu, &SHARED.get().identity)
     }
 }
