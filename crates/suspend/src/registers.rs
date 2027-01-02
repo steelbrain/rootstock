@@ -2,6 +2,22 @@
 use a64::SysReg;
 use el1::Place;
 
+/// The breakpoints and watchpoints past the first two of each, which older monitors didn't have.
+pub(crate) const MORE: [(SysReg, Place); 12] = [
+    (SysReg::DBGBVR2_EL1, Place::Dbgbvr2),
+    (SysReg::DBGBCR2_EL1, Place::Dbgbcr2),
+    (SysReg::DBGBVR3_EL1, Place::Dbgbvr3),
+    (SysReg::DBGBCR3_EL1, Place::Dbgbcr3),
+    (SysReg::DBGBVR4_EL1, Place::Dbgbvr4),
+    (SysReg::DBGBCR4_EL1, Place::Dbgbcr4),
+    (SysReg::DBGBVR5_EL1, Place::Dbgbvr5),
+    (SysReg::DBGBCR5_EL1, Place::Dbgbcr5),
+    (SysReg::DBGWVR2_EL1, Place::Dbgwvr2),
+    (SysReg::DBGWCR2_EL1, Place::Dbgwcr2),
+    (SysReg::DBGWVR3_EL1, Place::Dbgwvr3),
+    (SysReg::DBGWCR3_EL1, Place::Dbgwcr3),
+];
+
 /// The register that the ARM system writes, and where `el1` has what is kept of it.
 pub(crate) const REGISTERS: [(SysReg, Place); 40] = [
     (SysReg::SCTLR_EL1, Place::Sctlr),

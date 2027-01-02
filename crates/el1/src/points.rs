@@ -22,13 +22,20 @@ pub(crate) mod control {
     pub(crate) const IS_LINKED: u64 = 1 << 20;
 }
 
-const BREAKPOINTS: [(Place, Place); 2] = [
+/// As many as Apple's CPUs have. Each of EL0's returns to a program looks at all, if one is on.
+const BREAKPOINTS: [(Place, Place); 6] = [
     (Place::Dbgbvr0, Place::Dbgbcr0),
     (Place::Dbgbvr1, Place::Dbgbcr1),
+    (Place::Dbgbvr2, Place::Dbgbcr2),
+    (Place::Dbgbvr3, Place::Dbgbcr3),
+    (Place::Dbgbvr4, Place::Dbgbcr4),
+    (Place::Dbgbvr5, Place::Dbgbcr5),
 ];
-const WATCHPOINTS: [(Place, Place); 2] = [
+const WATCHPOINTS: [(Place, Place); 4] = [
     (Place::Dbgwvr0, Place::Dbgwcr0),
     (Place::Dbgwvr1, Place::Dbgwcr1),
+    (Place::Dbgwvr2, Place::Dbgwcr2),
+    (Place::Dbgwvr3, Place::Dbgwcr3),
 ];
 
 /// A watchpoint of EL0.
@@ -52,7 +59,7 @@ const fn is_on(control: u64) -> bool {
 
 /// Where a vCPU at EL0 stops, while its context has [`unit::Ctx::POINTS`].
 #[must_use]
-pub fn breakpoints(vcpu: &Vcpu) -> [Option<u64>; 2] {
+pub fn breakpoints(vcpu: &Vcpu) -> [Option<u64>; 6] {
     BREAKPOINTS.map(|(value, control)| {
         let control = control.get(vcpu);
         let is_plain = control & control::BREAKPOINT_TYPE == 0;
@@ -62,7 +69,7 @@ pub fn breakpoints(vcpu: &Vcpu) -> [Option<u64>; 2] {
 
 /// Which accesses it stops at.
 #[must_use]
-pub fn watchpoints(vcpu: &Vcpu) -> [Option<Watchpoint>; 2] {
+pub fn watchpoints(vcpu: &Vcpu) -> [Option<Watchpoint>; 4] {
     WATCHPOINTS.map(|(value, control)| {
         let control = control.get(vcpu);
         if !is_on(control) || control & control::IS_LINKED != 0 {

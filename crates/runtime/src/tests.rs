@@ -2182,7 +2182,9 @@ fn a_vcpu_stops_at_its_breakpoints_and_at_nobody_elses() {
                         [None, None],
                         [at(3), at(1)],
                         [None, at(0)],
-                    ];
+                    ]
+                    // The first register and the last.
+                    .map(|[first, last]| [first, None, None, None, None, last]);
                     let from = seen(&vcpu.cpu);
                     let mut hits = Vec::new();
                     for (n, breaks) in all.into_iter().enumerate() {
@@ -2194,7 +2196,7 @@ fn a_vcpu_stops_at_its_breakpoints_and_at_nobody_elses() {
                         // What another one has had since, or lets go of.
                         machine
                             .cache
-                            .break_at(1, [at(2), None].map(|pc| pc.filter(|_| n % 3 == 1)));
+                            .break_at(1, [at(2).filter(|_| n % 3 == 1); BREAKPOINTS]);
                         assert_eq!(runtime.run(vcpu, machine, translator), Stopped::Left);
                         let expected = machine.expected.iter();
                         let expected = expected.filter(|(pc, _)| breaks.contains(&Some(*pc)));

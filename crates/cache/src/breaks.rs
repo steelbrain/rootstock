@@ -12,7 +12,7 @@ use crate::moments::Dropped;
 use crate::{Cache, Inner, Key, PAGE, Why, slots_of};
 
 /// So many each vCPU can have.
-pub const BREAKPOINTS: usize = 2;
+pub const BREAKPOINTS: usize = 6;
 
 /// Those of each vCPU that it had last. `None` also for a register that it doesn't use.
 pub(crate) type Breaks = Box<[[Option<u64>; BREAKPOINTS]]>;

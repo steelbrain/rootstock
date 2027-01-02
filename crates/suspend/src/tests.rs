@@ -233,7 +233,9 @@ impl Whole {
             &self.gic,
             vcpus,
         );
-        memory.into_iter().map(AtomicU64::into_inner).collect()
+        let mut words: Vec<u64> = memory.into_iter().map(AtomicU64::into_inner).collect();
+        words.truncate(words[2] as usize);
+        words
     }
 
     fn load(words: &[u64]) -> Result<Whole, Refusal> {
@@ -417,7 +419,7 @@ fn what_is_cut_short_or_of_another_machine_is_refused_by_name() {
         Some(Refusal::Gic(interrupt))
     );
     let mut form = words.clone();
-    form[1] += 1;
+    form[1] = u64::from(FORM + 1) | (CPUS_HERE as u64) << 32;
     assert_eq!(Whole::load(&form).err(), Some(Refusal::Form(FORM + 1)));
 
     let refusal = |boot: &Boot, identity: &Identity| {
@@ -457,17 +459,28 @@ fn what_is_cut_short_or_of_another_machine_is_refused_by_name() {
     );
 }
 
-/// What a monitor wrote that didn't have the register for Intel programs.
+/// What a monitor wrote that had two breakpoints and two watchpoints, which is what this one writes while no others are set; and one that didn't
+/// have the register for Intel programs either.
 #[test]
-fn a_state_of_the_form_before_goes_on() {
+fn a_state_of_a_form_before_goes_on() {
     let mut before = Whole::random(&mut Random(5));
+    let form = |words: &[u64]| words[1] as u32;
+    assert_eq!(form(&before.save()), FORM);
+    for vcpu in &mut before.vcpus {
+        for (_, place) in MORE {
+            vcpu.private.regs[place as usize] = 0;
+        }
+    }
+    let words = before.save();
+    assert_eq!(form(&words), 2);
+    assert_eq!(Whole::load(&words).unwrap().save(), words);
     for vcpu in &mut before.vcpus {
         vcpu.private.regs[Place::IntelFlags as usize] = 0;
     }
     let words = before.save();
     let mut old = words.clone();
     old.truncate(words.len() - CPUS_HERE);
-    old[1] = u64::from(BEFORE) | (CPUS_HERE as u64) << 32;
+    old[1] = 1 | (CPUS_HERE as u64) << 32;
     old[2] = old.len() as u64;
     let mut old = sealed(old);
     assert_eq!(Whole::load(&old).unwrap().save(), words);

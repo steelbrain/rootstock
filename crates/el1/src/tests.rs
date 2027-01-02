@@ -188,7 +188,7 @@ const LEFT_OUT: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "breakpoints and watchpoints past the two of each that ID_AA64DFR0_EL1 tells of",
+        "breakpoints past the six and watchpoints past the four that ID_AA64DFR0_EL1 tells of",
         &["DBGBVR", "DBGBCR", "DBGWVR", "DBGWCR"],
     ),
     (
@@ -504,11 +504,11 @@ fn a_control_register_keeps_the_bits_of_what_the_cpu_has() {
         (SysReg::TCR_EL1, &tcr, &[]),
         (SysReg::MDSCR_EL1, &mdscr, &[]),
         (SysReg::DBGBCR0_EL1, &breakpoint, &[]),
-        (SysReg::DBGBCR1_EL1, &breakpoint, &[]),
+        (SysReg::DBGBCR5_EL1, &breakpoint, &[]),
         (SysReg::DBGWCR0_EL1, &watchpoint, &[]),
-        (SysReg::DBGWCR1_EL1, &watchpoint, &[]),
-        (SysReg::DBGBVR1_EL1, &control(2, 63), &[]),
-        (SysReg::DBGWVR1_EL1, &control(2, 63), &[]),
+        (SysReg::DBGWCR3_EL1, &watchpoint, &[]),
+        (SysReg::DBGBVR5_EL1, &control(2, 63), &[]),
+        (SysReg::DBGWVR3_EL1, &control(2, 63), &[]),
         (SysReg::MDCCINT_EL1, &[29, 30], &[]),
         (SysReg::CSSELR_EL1, &control(0, 3), &[]),
         (SysReg::CNTKCTL_EL1, &control(0, 9), &[]),
@@ -611,12 +611,7 @@ fn a_write_that_asks_for_what_nobody_does_is_told_of() {
     assert_eq!(unmet(SysReg::SCTLR_EL1, SCTLR_RESET | 1 << 25 | 5), 1 << 25);
     assert_eq!(unmet(SysReg::SCTLR_EL1, SCTLR_RESET | 2), 2);
     assert_eq!(unmet(SysReg::SCTLR_EL1, SCTLR_RESET & !(1 << 28)), 1 << 28);
-    for control in [
-        SysReg::DBGBCR0_EL1,
-        SysReg::DBGBCR1_EL1,
-        SysReg::DBGWCR0_EL1,
-        SysReg::DBGWCR1_EL1,
-    ] {
+    for (_, control) in BREAKPOINTS.into_iter().chain(WATCHPOINTS) {
         assert_eq!(unmet(control, 0b101), 0, "{control}");
         // For EL1 too, and linked to a context.
         assert_eq!(unmet(control, 1 << 20 | 0b111), 1 << 20 | 2, "{control}");
@@ -933,13 +928,19 @@ fn a_kernel_that_masks_its_steps_takes_no_more_of_them() {
     assert_eq!(steps(&mut fixture), None);
 }
 
-const BREAKPOINTS: [(SysReg, SysReg); 2] = [
+const BREAKPOINTS: [(SysReg, SysReg); 6] = [
     (SysReg::DBGBVR0_EL1, SysReg::DBGBCR0_EL1),
     (SysReg::DBGBVR1_EL1, SysReg::DBGBCR1_EL1),
+    (SysReg::DBGBVR2_EL1, SysReg::DBGBCR2_EL1),
+    (SysReg::DBGBVR3_EL1, SysReg::DBGBCR3_EL1),
+    (SysReg::DBGBVR4_EL1, SysReg::DBGBCR4_EL1),
+    (SysReg::DBGBVR5_EL1, SysReg::DBGBCR5_EL1),
 ];
-const WATCHPOINTS: [(SysReg, SysReg); 2] = [
+const WATCHPOINTS: [(SysReg, SysReg); 4] = [
     (SysReg::DBGWVR0_EL1, SysReg::DBGWCR0_EL1),
     (SysReg::DBGWVR1_EL1, SysReg::DBGWCR1_EL1),
+    (SysReg::DBGWVR2_EL1, SysReg::DBGWCR2_EL1),
+    (SysReg::DBGWVR3_EL1, SysReg::DBGWCR3_EL1),
 ];
 /// On, for EL0, as kernels have them.
 const POINT: u64 = 0b101;
@@ -981,17 +982,17 @@ fn a_breakpoint_is_an_address_of_48_bits_and_no_context() {
     let mut fixture = Fixture::new();
     fixture.set(SysReg::DBGBVR0_EL1, 0x1234_5678_9abc);
     fixture.set(SysReg::DBGBCR0_EL1, POINT | 0xf << 5);
-    fixture.set(SysReg::DBGBVR1_EL1, 0x0001_ffff_8000_1000);
-    fixture.set(SysReg::DBGBCR1_EL1, POINT | 0xf << 5);
+    fixture.set(SysReg::DBGBVR5_EL1, 0x0001_ffff_8000_1000);
+    fixture.set(SysReg::DBGBCR5_EL1, POINT | 0xf << 5);
     let high = 0xffff_ffff_8000_1000;
     assert_eq!(
         breakpoints(&fixture.vcpu),
-        [Some(0x1234_5678_9abc), Some(high)]
+        [Some(0x1234_5678_9abc), None, None, None, None, Some(high)]
     );
     // One that is linked to a context, and one for EL1.
     fixture.set(SysReg::DBGBCR0_EL1, POINT | 0xf << 5 | 1 << 20);
-    fixture.set(SysReg::DBGBCR1_EL1, 0b11 | 0xf << 5);
-    assert_eq!(breakpoints(&fixture.vcpu), [None; 2]);
+    fixture.set(SysReg::DBGBCR5_EL1, 0b11 | 0xf << 5);
+    assert_eq!(breakpoints(&fixture.vcpu), [None; 6]);
     fixture.drop_to_el0(0x1000, 0);
     assert_eq!(fixture.raise(Trap::Breakpoint), VECTORS + 0x400);
     assert_eq!(fixture.syndrome(), (0x30, 0x22));
@@ -1015,12 +1016,15 @@ fn a_watchpoint_is_for_the_bytes_that_its_registers_name() {
     for (value, select, mask, bytes) in cases {
         for access in 0..4 {
             let mut fixture = Fixture::new();
-            let [(at, control), _] = WATCHPOINTS;
+            // Each of them in turn.
+            let number = (access as usize + mask as usize) % WATCHPOINTS.len();
+            let (at, control) = WATCHPOINTS[number];
             fixture.set(at, value);
             fixture.set(control, POINT | access << 3 | select << 5 | mask << 24);
             let what = format!("{value:#x}, {select:#b}, {mask}, {access}");
-            let [first, second] = watchpoints(&fixture.vcpu);
-            assert_eq!(second, None);
+            let mut all = watchpoints(&fixture.vcpu);
+            let first = all[number].take();
+            assert_eq!(all, [const { None }; 4]);
             let expected = bytes.map(|(first, last)| Watchpoint {
                 bytes: first..=last,
                 loads: access & 1 != 0,
@@ -1047,7 +1051,7 @@ fn a_watchpoint_is_for_the_bytes_that_its_registers_name() {
 #[test]
 fn an_access_tells_the_block_where_it_met_a_watchpoint() {
     let mut fixture = Fixture::new();
-    let [(at, control), (other, its)] = WATCHPOINTS;
+    let [(at, control), .., (other, its)] = WATCHPOINTS;
     fixture.set(at, 0x1048);
     fixture.set(control, POINT | 0b10 << 3 | 0xff << 5);
     fixture.set(other, 0x1030);

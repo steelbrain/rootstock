@@ -289,6 +289,30 @@ static ROWS: &[Row] = &[
         mdscr::SS | mdscr::TDCC | mdscr::KDE | mdscr::MDE,
     )
     .after(After::Debugger(mdscr::SS | mdscr::KDE | mdscr::MDE)),
+    word(SysReg::DBGBVR2_EL1, Place::Dbgbvr2, !3),
+    word(SysReg::DBGBCR2_EL1, Place::Dbgbcr2, 0x00ff_e1e7)
+        .idle(control::EL1 | control::BREAKPOINT_TYPE)
+        .after(POINT),
+    word(SysReg::DBGWVR2_EL1, Place::Dbgwvr2, !3),
+    word(SysReg::DBGWCR2_EL1, Place::Dbgwcr2, 0x1f1f_ffff)
+        .idle(control::EL1 | control::IS_LINKED)
+        .after(POINT),
+    word(SysReg::DBGBVR3_EL1, Place::Dbgbvr3, !3),
+    word(SysReg::DBGBCR3_EL1, Place::Dbgbcr3, 0x00ff_e1e7)
+        .idle(control::EL1 | control::BREAKPOINT_TYPE)
+        .after(POINT),
+    word(SysReg::DBGWVR3_EL1, Place::Dbgwvr3, !3),
+    word(SysReg::DBGWCR3_EL1, Place::Dbgwcr3, 0x1f1f_ffff)
+        .idle(control::EL1 | control::IS_LINKED)
+        .after(POINT),
+    word(SysReg::DBGBVR4_EL1, Place::Dbgbvr4, !3),
+    word(SysReg::DBGBCR4_EL1, Place::Dbgbcr4, 0x00ff_e1e7)
+        .idle(control::EL1 | control::BREAKPOINT_TYPE)
+        .after(POINT),
+    word(SysReg::DBGBVR5_EL1, Place::Dbgbvr5, !3),
+    word(SysReg::DBGBCR5_EL1, Place::Dbgbcr5, 0x00ff_e1e7)
+        .idle(control::EL1 | control::BREAKPOINT_TYPE)
+        .after(POINT),
     fixed(SysReg::MDRAR_EL1, 0).read_only(),
     made(SysReg::OSLAR_EL1).write_only(),
     made(SysReg::OSLSR_EL1).read_only(),

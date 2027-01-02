@@ -13,6 +13,7 @@ QEMU, must have the same one.
 - Every minute the log says for how much of it the busiest virtual processor had something to do, beside all of them together. One that is always busy among eight
   made 13 %, which looked like a machine with nothing to do.
 - That line also comes from a guest whose virtual processors are all busy without a pause. There was none until now if one had a single virtual processor that looped, say.
+- The first start after the update translates everything anew.
 
 ### Known
 
@@ -23,6 +24,9 @@ QEMU, must have the same one.
 - On x86-64, a Linux whose kernel has 48 bits of address could read or write the monitor's memory inside the virtual machine, which mostly ended the machine: if its kernel took a fault or an interrupt, came back to the
   middle of its own code with other numbers in its registers, and one of those was a wild address in the one part of 512 GiB in which the monitor is. No kernel does that without a mistake of its own. The host
   was not in reach. Since 0.1.0-beta.6.
+- A debugger in a guest can use six breakpoints in the CPU's registers and four watchpoints at a time, as on a Mac. It was told of two of each. All ten at once were tried in Linux; macOS 27.3 sees as many, and its watchpoints were tried. A machine that was
+  suspended under an older version goes on with two until it is started anew. One that was started under this version and is suspended can't go on with 0.1.0-beta.8 or older:
+  that is refused before anything has run.
 
 ### Faster
 
