@@ -1,9 +1,10 @@
 //! Waiting for another vCPU, as the other monitor's `lock` asks for it. Nothing here tells which vCPUs the host runs, so
 //! waiters spin.
 
-/// What a vCPU leaves in a lock it holds: not 0, and nobody asks which one it is.
+/// What a vCPU leaves in a lock it holds. All go by one name here, for which nobody concludes who it is: with any other, whoever waits
+/// would take the holder for himself.
 pub(crate) fn name() -> u32 {
-    1
+    regret::locks::ANYBODY
 }
 
 /// One turn of a loop that waits for a lock.

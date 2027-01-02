@@ -1,4 +1,4 @@
-//! What Cargo itself lets a manifest or the lockfile get wrong.
+//! What Cargo itself lets a manifest or the lockfile get wrong, and the compiler a name.
 
 use std::fs;
 use std::io;
@@ -65,6 +65,16 @@ pub(crate) fn problems(root: &Path) -> io::Result<Vec<String>> {
         if !package.join("README.md").is_file() {
             problems.push(format!("{shown}: write a README.md beside it"));
         }
+        for source in sources(&package)? {
+            let shown = source.strip_prefix(root).unwrap_or(&source).display();
+            let lines = shared_names(&fs::read_to_string(&source)?);
+            problems.extend(lines.iter().map(|line| {
+                format!(
+                    "{shown}:{line}: several vCPUs have this name, and whoever waits for a lock takes its holder for himself: \
+                     give `regret::locks::ANYBODY`"
+                )
+            }));
+        }
         let directory = package.file_name().unwrap_or_default().to_string_lossy();
         if package_name(&manifest) != Some(&*directory) {
             problems.push(format!(
@@ -73,6 +83,39 @@ pub(crate) fn problems(root: &Path) -> io::Result<Vec<String>> {
         }
     }
     Ok(problems)
+}
+
+/// The Rust files of a package's own program.
+fn sources(package: &Path) -> io::Result<Vec<PathBuf>> {
+    let (mut sources, mut left) = (Vec::new(), vec![package.join("src")]);
+    while let Some(directory) = left.pop() {
+        for entry in fs::read_dir(directory)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                left.push(path);
+            } else if path.extension().is_some_and(|end| end == "rs") {
+                sources.push(path);
+            }
+        }
+    }
+    sources.sort();
+    Ok(sources)
+}
+
+/// The lines in which the name that a vCPU has for locks is a number, and so the same for all. Tests of the locks themselves may do that.
+fn shared_names(source: &str) -> Vec<usize> {
+    let lines = source.lines().map(str::trim);
+    let lines: Vec<&str> = lines.take_while(|line| *line != "mod tests {").collect();
+    let is_number = |value: &str| value.starts_with(|first: char| first.is_ascii_digit());
+    let is_shared = |at: &usize| {
+        let before = at.checked_sub(1).map_or("", |before| lines[before]);
+        let in_function = before.ends_with("fn name() -> u32 {");
+        let in_closure = lines[*at].split_once("name: || ");
+        in_function && is_number(lines[*at])
+            || in_closure.is_some_and(|(_, value)| is_number(value))
+    };
+    let all = (0..lines.len()).filter(is_shared);
+    all.map(|at| at + 1).collect()
 }
 
 /// The lockfile as the next commit will hold it. The one on disk may rightly differ
@@ -137,6 +180,21 @@ mod tests {
             Some("a")
         );
         assert_eq!(package_name("[lib]\nname = \"b\"\n"), None);
+    }
+
+    #[test]
+    fn a_name_that_all_vcpus_have_is_found() {
+        let function = |value| format!("pub(crate) fn name() -> u32 {{\n    {value}\n}}\n");
+        let closure = |value| format!("Waits {{\n    name: || {value},\n}}\n");
+        for value in ["1", "0x7f"] {
+            assert_eq!(shared_names(&function(value)), [2]);
+            assert_eq!(shared_names(&closure(value)), [2]);
+            assert!(shared_names(&format!("mod tests {{\n{}", closure(value))).is_empty());
+        }
+        for value in ["regret::locks::ANYBODY", "me().number + 1"] {
+            assert!(shared_names(&function(value)).is_empty());
+            assert!(shared_names(&closure(value)).is_empty());
+        }
     }
 
     #[test]

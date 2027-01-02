@@ -8,15 +8,16 @@ QEMU, must have the same one.
 
 ## Unreleased
 
+### Fixed
+
+- On arm64 hosts a guest with more than one virtual processor ended at its start, in 0.1.0-beta.9 alone.
+- A machine that was suspended under 0.1.0-beta.6 is no longer refused with "vCPU 0 can't have ... in FPCR". A system that had written bits there which its CPU doesn't have
+  kept them in that version alone, and every version since refused it. It goes on now.
+
 ### Changed
 
 - With QEMU, the log's line of each minute also comes from a guest whose virtual processors all go on without any interrupt, as in a loop that has them off.
 - The first start after the update translates everything anew.
-
-### Fixed
-
-- A machine that was suspended under 0.1.0-beta.6 is no longer refused with "vCPU 0 can't have ... in FPCR". A system that had written bits there which its CPU doesn't have
-  kept them in that version alone, and every version since refused it. It goes on now.
 
 ## 0.1.0-beta.9 - 2027-01-02
 
