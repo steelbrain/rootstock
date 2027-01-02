@@ -24,7 +24,7 @@ For example:
 |---|---|---|
 | Programs for Linux | In a process, on Linux and macOS | In a process, on Linux |
 | Linux | With KVM | With KVM and QEMU |
-| macOS for Apple silicon | With KVM and reims-vgpu's QEMU ([below](#macos)). On Windows 11 as a trial, on Intel CPUs | Not tried |
+| macOS for Apple silicon | With KVM and reims-vgpu's QEMU ([below](#macos)). On Windows 11 as a trial | Not tried |
 
 Other systems for arm64 may run or not: nobody has tried.
 
