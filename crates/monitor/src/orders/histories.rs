@@ -20,8 +20,8 @@ use super::tlb::{
 };
 use super::turns::{Choice, EVERYBODY_WAITS, Ran, every};
 use Do::{
-    Await, Back, Bl, Branch, Call, Code, Dsb, KernelBl, KernelRet, Loop, Met, Ret, Run, Sleep,
-    Start, Tell, Tlbi, Unkept, Write,
+    Await, Back, Bl, Branch, Call, Code, Dsb, KernelBl, KernelRet, Links, Loop, Met, Ret, Run,
+    Sleep, Start, Tell, Tlbi, Unkept, Write,
 };
 
 const GLOBAL: bool = true;
@@ -107,6 +107,7 @@ fn needs(history: &History) -> impl Iterator<Item = Event> {
         (Event::Waits, waits && others),
         (Event::Overtaken, changes && others),
         (Event::Met, any(&|does| matches!(does, Met))),
+        (Event::Linked, any(&|does| matches!(does, Links))),
     ];
     needs
         .into_iter()
@@ -2251,6 +2252,36 @@ fn a_return_goes_to_no_code_that_was_dropped_since_the_call() {
                     units,
                 });
             }
+        }
+    }
+}
+
+/// What a page's units lead to is looked for without the cache's lock, and meanwhile it changes, is mapped elsewhere, goes to make room, or the
+/// page itself does. Once the change is over nobody comes to what was there before by a link that was made of what was found.
+#[test]
+fn what_a_page_is_linked_to_goes_as_it_is_found() {
+    let code = |n| {
+        let drop = Tlbi(Drop::Code(frame(n)), EVERYWHERE);
+        vec![Code(frame(n)), Dsb, drop, Dsb]
+    };
+    let maps = |n| {
+        let write = Write(last(0) + n * 8, page(frame(9), GLOBAL));
+        vec![write, Dsb, all_at(n * PAGE, EVERYWHERE), Dsb]
+    };
+    // No jump leads back, and none goes off by a way to EL1, so the first two pages are not linked as both are there.
+    let begins = [Run(PAGE), Run(0), Tell, Run(0), Links];
+    let along = [Run(PAGE), Run(0), Run(PAGE)];
+    let others = [Run(PART), Run(PART + PAGE), Run(2 * PAGE), Run(3 * PAGE)];
+    for change in [code(1), maps(1), code(0), maps(0)] {
+        for (units, behind) in [(48, &[][..]), (48, &along), (4, &others)] {
+            hold(&History {
+                words: tables(&[&[Some(0), Some(1)]], GLOBAL),
+                cpus: vec![
+                    (A, [&begins[..], &along, &along].concat()),
+                    (A, [&[Await(1)], &change[..], behind].concat()),
+                ],
+                units,
+            });
         }
     }
 }

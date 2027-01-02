@@ -8,6 +8,10 @@ QEMU, must have the same one.
 
 ## Unreleased
 
+### Changed
+
+- Several programs that compile at the same time are done sooner: four loops of gcc in a Linux with four virtual processors by some 4 %.
+
 ### Fixed
 
 - On a CPU with AVX-512 and also AVX-VNNI-INT8 or the instructions for SHA-512, a guest would have ended at its first `SDOT`, `UDOT`, `USDOT` or `SUDOT`, or `SHA512H`. We have no such CPU:

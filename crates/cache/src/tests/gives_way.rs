@@ -211,6 +211,51 @@ fn swap(b: &Bench, [old, new]: [Key; 2], units: &[Unit]) {
 }
 
 #[test]
+fn what_is_found_for_a_page_without_the_lock_is_linked_only_if_it_still_stands() {
+    let [page, other] = [key(1, A), key(2, B)];
+    // The unit leads to the first word of the other page, and the next one that is made of its frame to the third.
+    let to = |word: i64| piece(0, (B - A) as i64 + 4 * word);
+    for case in 0..5 {
+        let b: &'static Bench = Box::leak(Box::new(bench_of(1 << 14)));
+        let there = b.place(other, &piece(0, 0)).unwrap();
+        let from = b.place(page, &to(0)).unwrap();
+        let mut is_first = true;
+        let others_do = move || {
+            if !core::mem::take(&mut is_first) {
+                return;
+            }
+            match case {
+                0 => {}
+                // What it leads to goes, and another unit gets its place.
+                1 => {
+                    b.change(other.frame);
+                    let new = b.place(other, &piece(2, 0)).unwrap();
+                    assert_eq!(new.unit.slot, there.unit.slot);
+                }
+                2 => drop(b.cache.unmark(None, B..=B)),
+                // The page itself goes, and another unit gets its place, which leads elsewhere.
+                3 => {
+                    b.change(page.frame);
+                    let new = b.place(page, &to(2)).unwrap();
+                    assert_eq!(new.unit.slot, from.unit.slot);
+                }
+                // Somebody has linked it.
+                _ => assert!(b.cache.link(b.asked(from), b.find(&other, 0).unwrap())),
+            }
+        };
+        acting(others_do, || b.cache.link_page(&page));
+        if matches!(case, 0 | 4) {
+            assert_eq!(jump(from.host + 3), there.host);
+        } else {
+            // The one that is there now.
+            b.asked(b.find(&page, 0).unwrap());
+        }
+        #[cfg(not(feature = "orders"))]
+        b.cache.assert_books(&b.at);
+    }
+}
+
+#[test]
 fn units_that_get_the_slots_of_a_page_that_is_linked_lead_to_nothing_of_it() {
     const UNITS: u32 = 100;
     let b: &'static Bench = Box::leak(Box::new(bench_of(1 << 14)));

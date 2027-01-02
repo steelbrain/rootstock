@@ -1789,20 +1789,57 @@ impl Cache {
     pub fn link_page(&self, key: &Key) {
         /// So many units at one hold of the lock.
         const AT_ONCE: usize = 32;
+        let level = level(key.ctx);
         let mut inner = self.inner.lock();
         let Some(page) = inner.pages.get(key) else {
             return;
         };
+        let mut out = Vec::new();
         for slots in slots_of(&page.starts).chunks(AT_ONCE) {
             if inner.pages.get(key).is_none_or(|page| page.asleep) {
                 return;
             }
             for &slot in slots {
-                inner.link_own(key, slot, &self.moments);
+                inner.link_own((key, slot), &mut out, &self.moments);
             }
             self.keep_lists(&mut inner);
-            inner = inner.give_way();
+            // To look for what the ways out of the page lead to takes most of the time, and the lock is not needed for it. Whatever has
+            // become of either end since, `link` sees, as it does for a vCPU that has looked for the end itself.
+            let found: Vec<(u32, Found)>;
+            (inner, found) = inner.give_way_and(|| {
+                let found = out.drain(..).filter_map(|(exit, pc, run)| {
+                    let to = self.awake((key.ctx, pc), run)?;
+                    Some((exit, to))
+                });
+                found.collect()
+            });
+            for (exit, to) in found {
+                // Others mostly want the lock for less than all of these take.
+                if inner.is_wanted() {
+                    self.keep_lists(&mut inner);
+                    inner = inner.give_way();
+                }
+                // Its memory may be another unit's by now.
+                let is_there = inner.exit(level, exit).is_some();
+                if is_there && inner.link_of(level, exit).is_none() {
+                    inner.link((level, exit), to, &self.moments);
+                }
+            }
+            self.keep_lists(&mut inner);
         }
+    }
+
+    /// The unit for an address in a page of such a run that is awake, if there is one.
+    fn awake(&self, (ctx, pc): (Ctx, u64), run: Option<u32>) -> Option<Found> {
+        let mut found = None;
+        self.records.with_address(ctx, pc, |code, life, key| {
+            if found.is_none() {
+                let word = ((pc - key.va_page) / 4) as u32;
+                let its = self.entries((code, life), |entries| self.entry(key, entries, word));
+                found = its.and_then(|(its, to)| to.filter(|_| its == run));
+            }
+        });
+        found
     }
 
     /// Whether a program has written code to this frame itself since the kernel last said that its bytes are others: it told by an `ic ivau` of its
@@ -3245,18 +3282,6 @@ impl Inner {
         area.run(code_of(area, start))
     }
 
-    /// The code of an address in the pages that are awake, of those whose run `may` be the one.
-    fn awake(&self, ctx: Ctx, pc: u64, may: impl Fn(Option<u32>) -> bool) -> Option<Found> {
-        let mut found = None;
-        self.records.with_address(ctx, pc, |_, _, key| {
-            let page = self.pages.get(key).filter(|page| !page.asleep);
-            if found.is_none() && page.is_some_and(|page| may(page.number)) {
-                found = self.start(key, ((pc - key.va_page) / 4) as u32);
-            }
-        });
-        found
-    }
-
     /// Notes a unit that is written, and adds its entries to `starts`, for [`Inner::lead_to`]. `page` is what its page has, if it is
     /// there. Returns the unit, where it is in the area, and the number of its page. `None`, and nothing changes, if it can't have a
     /// place in the lists.
@@ -3469,9 +3494,14 @@ impl Inner {
         true
     }
 
-    /// Links the exits of a page's unit to what they lead to, if that is there and whoever may be in the unit may be there:
-    /// in its page, or in another of its run.
-    fn link_own(&mut self, key: &Key, slot: u32, moments: &Moments) {
+    /// Links the exits of a page's unit to what they lead to in the page, if that is there. Of those that lead to other pages it gives the
+    /// address, and the run of this one: whoever may be in the unit may be in others of that.
+    fn link_own(
+        &mut self,
+        (key, slot): (&Key, u32),
+        out: &mut Vec<(u32, u64, Option<u32>)>,
+        moments: &Moments,
+    ) {
         let Some(run) = self
             .placed
             .get(slot)
@@ -3492,12 +3522,9 @@ impl Inner {
                 continue;
             };
             let inside = pc.wrapping_sub(key.va_page);
-            let to = if inside < PAGE {
-                self.start(key, inside as u32 / 4)
-            } else {
-                self.awake(key.ctx, pc, |its| its == run)
-            };
-            if let Some(to) = to {
+            if inside >= PAGE {
+                out.push((exit, pc, run));
+            } else if let Some(to) = self.start(key, inside as u32 / 4) {
                 self.link((level, exit), to, moments);
             }
         }

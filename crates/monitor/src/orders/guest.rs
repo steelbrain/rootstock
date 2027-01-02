@@ -66,6 +66,8 @@ pub(crate) enum Do {
     Dsb,
     /// EL0 asks for another unit in place of the one that it is in, which goes alone.
     Met,
+    /// The page that EL0 is in is linked to what is there, as once its units have come from the translation file.
+    Links,
     /// Goes on once this has been said so often.
     Await(usize),
     /// The same, but it sleeps in the monitor until then.
@@ -145,10 +147,12 @@ pub(crate) enum Event {
     Met,
     /// A page of code is used at another address than it was made for.
     Moved,
+    /// [`Do::Links`] links a jump.
+    Linked,
 }
 
 /// How many kinds there are, by the last one.
-pub(crate) const EVENTS: usize = Event::Moved as usize + 1;
+pub(crate) const EVENTS: usize = Event::Linked as usize + 1;
 
 struct Guest {
     cpus: Mutex<Cpus>,
@@ -708,6 +712,20 @@ impl<'a> Own<'a> {
                     }
                     continue;
                 }
+                Some(Do::Links) if !el1 => {
+                    self.list.pop_front();
+                    // SAFETY: the vCPU is in the unit.
+                    if let Some(origin) = unsafe { self.shared.cache.origin(host) } {
+                        let asks =
+                            || Own::called(Own::jump(host + u64::from(JUMPS[1].0))).is_some();
+                        let asked = asks();
+                        self.shared.cache.link_page(&origin.key);
+                        if asked && !asks() {
+                            self.guest.has(Event::Linked);
+                        }
+                    }
+                    continue;
+                }
                 _ if !el1 => {
                     self.stops_in(vcpu.private.ctx, (pc, host));
                     if self.goes_by_itself(vcpu, frame, Ctx::EL1)
@@ -750,6 +768,10 @@ impl<'a> Own<'a> {
                 }
                 Some(Do::Bl(to) | Do::Ret(to) | Do::Call(to)) => to,
                 Some(Do::Back(to)) => to + 4,
+                Some(Do::Links) => {
+                    self.list.pop_front();
+                    continue;
+                }
                 Some(Do::KernelBl(_) | Do::KernelRet(_)) => unreachable!("both are done above"),
                 Some(Do::Switch(to)) if self.may_switch => {
                     self.list.pop_front();

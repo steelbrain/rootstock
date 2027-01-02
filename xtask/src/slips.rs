@@ -233,6 +233,7 @@ const PLANNED: &[&str] = &[
     "--",
     "a_page_that_comes_back_to_its_run_is",
     "a_tlbi_that_finds_no_code_is_heard",
+    "what_a_page_is_linked_to_goes_as_it_is_found",
     "what_a_vcpu_dropped_for_itself_does_not_come_back",
     "what_is_dropped_again_while_somebody_looks",
     "who_comes_as_a_page_is_cut",
@@ -316,6 +317,11 @@ const WAYS: Slips = Slips {
             "            let slept = Retired::Units(key, NONE, wide);\n            inner.retired.push_back((moment, slept));",
             "            _ = wide;",
         ),
+        (
+            "what was found without the lock still stands",
+            "let Some(target) = self.live(to.unit) else {",
+            "let Some(target) = self.placed.get(to.unit.slot) else {",
+        ),
     ],
 };
 
@@ -325,6 +331,7 @@ const ALONE: &[&str] = &[
     "--lib",
     "--",
     "pages_that_follow_another_to_a_run",
+    "what_is_found_for_a_page_without_the_lock",
     "who_comes_to_a_page_as_it_moves",
     "who_sends_a_tlbi_keeps_no_mark",
 ];
@@ -340,6 +347,11 @@ const NUMBERS: Slips = Slips {
             "a page's record is that of its address, whatever has moved",
             "let stays = code.run() == run && code.life() == life;",
             "_ = life;\n        let stays = code.run() == run;",
+        ),
+        (
+            "a unit in the slot of another is that one",
+            "let its = self.placed.generation(id.slot) == id.generation;",
+            "let its = true;",
         ),
         (
             "a run's number is free as soon as the run is gone",
