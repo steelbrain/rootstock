@@ -12,7 +12,7 @@ QEMU, must have the same one.
 
 Monitor ABI 8, as in 0.1.0-beta.7. A machine that was suspended under beta.3 or a later one can go on with this one, as the form in which it is saved is still read. But
 reims-vgpu's `reims-ctl` resumes it with the monitor that saved it. There what is new below begins once macOS has been shut down and started again. The first start after the
-update translates everything anew.
+update translates everything anew. Tried on an AMD and an Intel CPU, with macOS 27.3: a machine that was suspended under beta.7 goes on.
 
 **Don't use the nightly and the weekly build of 30 December 2026** (`nightly-2026-12-30.40973d9` and `2026-12-30.40973d9`): with them a guest can stand still for good. In a test of ours a Linux guest that
 built programs did. The change that caused it is in neither 0.1.0-beta.7 nor this version.
