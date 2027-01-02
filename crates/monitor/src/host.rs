@@ -829,7 +829,6 @@ impl Monitor {
             let vectors = || percpu::me().way.vectors();
             // SAFETY: the vCPU is between two units, and goes there now or not at all.
             stop.homes.may_go_on(&vcpu.cpu, homes(), vectors)
-                && (!start::boot().is_wide() || runtime::have_been_asked(&vcpu.cpu, false))
                 && unsafe { cache().again(self.here.number, &stop.place) }
         })
     }

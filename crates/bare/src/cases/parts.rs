@@ -8,7 +8,7 @@
 use core::arch::asm;
 
 use crate::cases::now;
-use crate::cpu::{SVC, enter, user};
+use crate::cpu::{Frame, SVC, enter, hook, user};
 use crate::mmu::{
     Granule, HIGH, MEMORY, PXN, READ_ONLY, TABLE, USER, UXN, VALID, WIDE, climb, fresh, reach,
     settle, use_low,
@@ -142,6 +142,36 @@ extern "C" fn main() {
         wrong += ask(CODE_AT, FIRST_PAGES * PART + 0x3008, 16, 1 << 20);
     }
     say!("where programs begin, the kernel and a program: {wrong} words wrong");
+    behind_a_fault();
+}
+
+/// Where a load of the kernel's finds nothing, and its handler has it look elsewhere.
+const NOTHING: u64 = HIGH.wrapping_add(220 * PART + 0x3008);
+
+/// The kernel reads by a register, and by another one where nothing is. The handler gives both of them other addresses, the first one where the
+/// monitor is, and the kernel goes on there.
+fn behind_a_fault() {
+    const THERE: u64 = HIGH.wrapping_add(ON_THEM * PART + 0x3008);
+    fn elsewhere<const KERNELS: u64>(frame: &mut Frame) {
+        assert!(frame.far == NOTHING, "another fault");
+        frame.x[3] = THERE;
+        frame.x[0] = HIGH.wrapping_add(KERNELS * PART + 0x3008);
+    }
+    let mut wrong = 0;
+    for handler in [elsewhere::<KERNELS>, elsewhere::<{ KERNELS + 1 }>] {
+        hook(Some(handler));
+        for _ in 0..256 {
+            let (a, b, c): (u64, u64, u64);
+            // SAFETY: all of these words are mapped once the handler is done, and nobody writes them.
+            unsafe {
+                asm!("ldr {a}, [x0]", "ldr {b}, [x3]", "ldr {c}, [x0, #8]", a = out(reg) a, b = out(reg) b, c = out(reg) c,
+                    inout("x0") THERE => _, inout("x3") NOTHING => _, options(nostack, readonly));
+            }
+            wrong += [a, b, c].iter().filter(|&&found| found != WORD).count();
+        }
+        hook(None);
+    }
+    say!("behind a fault, the kernel: {wrong} of 1536 words wrong");
 }
 
 /// Other memory than everywhere else, at the end of the kernel's half. `before` is a table with what the others have.

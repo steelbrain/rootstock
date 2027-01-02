@@ -878,12 +878,28 @@ unsafe extern "sysv64" fn short() {
         "mov [rax + {GPR} + 104], r13",
         "mov [rax + {GPR} + 112], r14",
         "mov [rax + {GPR} + 120], r15",
+        "push rcx",
+        "push r8",
+        "push r9",
+        "push r10",
         "push rax",
         "call {to_stop}",
         "pop rdi",
+        "pop r10",
+        "pop r9",
+        "pop r8",
+        "pop rcx",
+        "test rax, rax",
+        "jz 6f",
         "mov rsi, rax",
         "mov rdx, gs:[{VCPU}]",
         "jmp {go_general}",
+        // Not there after all: as where no unit is.
+        "6:",
+        "mov rsi, [rdi + {GPR} + 48]",
+        "mov r11, [rdi + {GPR} + 88]",
+        "mov rdi, [rdi + {GPR} + 56]",
+        "jmp 3b",
         FRAME = const FRAME,
         GPR = const offset_of!(Frame, gpr),
         VCPU = const VCPU,
@@ -998,7 +1014,6 @@ unsafe extern "sysv64" fn eret(pushed: &mut Pushed) -> Short {
         && way.rsp.get() != 0
         && host.stopped_at(vcpu, pc)
     {
-        way.left.set(None);
         vcpu.cpu.pc = pc;
         return Short::ToStop;
     }
@@ -1006,7 +1021,7 @@ unsafe extern "sysv64" fn eret(pushed: &mut Pushed) -> Short {
 }
 
 /// Has the frame lead to where the vCPU was stopped, for [`go_general`], whose five words are the answer. The frame has the registers
-/// that units have where they meet.
+/// that units have where they meet. Null: what the unit has asked there isn't so of the registers that the vCPU has now.
 unsafe extern "sysv64" fn to_stop() -> *const [u64; 5] {
     let way = &percpu::me().way;
     // SAFETY: as in `eret`, which has just let go of it.
@@ -1016,7 +1031,13 @@ unsafe extern "sysv64" fn to_stop() -> *const [u64; 5] {
     // SAFETY: that of the same `enter`, which does nothing until it is back.
     let frame = unsafe { &mut *way.frame.get() };
     let gpr = &mut frame.gpr;
+    // Only now all of the ARM CPU's registers are there to be looked at.
     runtime::take(&mut vcpu.cpu, gpr, host::plan());
+    let is_el1 = El::of(vcpu.private.ctx) == El::El1;
+    if start::boot().is_wide() && !runtime::have_been_asked(&vcpu.cpu, is_el1) {
+        return core::ptr::null();
+    }
+    way.left.set(None);
     let Some((rip, eflags)) = host.to_stop(vcpu, gpr) else {
         log::crash(format_args!("no way back to {:#x}", vcpu.cpu.pc))
     };

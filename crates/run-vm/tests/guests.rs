@@ -1270,7 +1270,7 @@ mod tests {
             .filter(|line| line.contains("wrong"));
         let is_right = |line: &str| line.contains(": 0 ");
         assert_eq!(outcome.end, End::Off, "{}", outcome.log);
-        assert_eq!(told.clone().count(), 5);
+        assert_eq!(told.clone().count(), 6);
         assert!(told.into_iter().all(is_right));
         assert!(self::is_right(&outcome), "{}", outcome.log);
         // By hand each takes some microseconds, as in the second layout.

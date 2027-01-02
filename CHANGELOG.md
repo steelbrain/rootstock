@@ -18,6 +18,12 @@ QEMU, must have the same one.
 
 - On a guest kernel with 48 bits of address, as most distributions' have, about one start in 128 of a program built with Go 1.26 or later is hundreds of times slower and may seem to hang. It has been so since these kernels start, and [README.md](README.md#known-limits) says why.
 
+### Fixed
+
+- On x86-64, a Linux whose kernel has 48 bits of address could read or write the monitor's memory inside the virtual machine, which mostly ended the machine: if its kernel took a fault or an interrupt, came back to the
+  middle of its own code with other numbers in its registers, and one of those was a wild address in the one part of 512 GiB in which the monitor is. No kernel does that without a mistake of its own. The host
+  was not in reach. Since 0.1.0-beta.6.
+
 ### Faster
 
 - `run-vm` runs a Linux whose kernel has 48 bits of address, as most distributions' standard kernels have, some 11 % faster where many short programs run: 64 compilers, one after the other, take 170 ms of CPU for 192
