@@ -15,7 +15,9 @@ What a user may run into. What differs from an ARM CPU in detail, instruction by
 - **A busy host.** When other programs keep the PC busy, the guest waits noticeably for its turn. Give a machine no more virtual processors than the host
   has CPUs free for it.
 - **Programs that start others**, compilers and browsers run at about half of the host's speed: [the numbers](speed.md#how-fast-whole-programs-are-for-m7).
-- **Loops of LDXR and STXR that take the first node off a list** stop the other virtual processors for some microseconds each.
+- **Loops of LDXR and STXR that take the first node off a list** stop the other virtual processors for some microseconds each. If several virtual
+  processors do so at once while other programs keep the PC busy, one such operation can take milliseconds: 1.3 to 7.5 with seven of eight virtual processors on
+  a Zen 4. No program is known to have met it, and most programs for newer CPUs use other instructions for this.
 
 ## macOS
 
