@@ -17,6 +17,9 @@ on:
       wait:
         description: "Build and check at once, but publish only once the branch public/publish is at this commit"
         type: boolean
+      checked:
+        description: "The whole check has passed on this commit elsewhere: don't wait for it here. master's own run goes on beside"
+        type: boolean
   push:
     branches: [public/release-rehearsal]
 
@@ -70,6 +73,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           REHEARSAL: ${{ github.event_name == 'push' }}
+          CHECKED: ${{ inputs.checked }}
           BY_HAND: ${{ github.event_name == 'workflow_dispatch' }}
           RELEASE_VERSION: ${{ inputs.version }}
         run: |
@@ -98,9 +102,11 @@ jobs:
           checked=false
           [ -z "$green" ] || checked=$(gh api "repos/$GH_REPO/compare/$green...$GITHUB_SHA" --jq \
             '(.status | IN("identical", "ahead")) and (.files | all(.filename | test("\\.md$|^LICENSE$|^\\.github/")))')
+          # Who starts a release by hand may say that it has passed on machines of our own.
+          [ "$CHECKED" != true ] || checked=true
           printf '%s\n' "checked=$checked" "version=$version" "$due" "versioned=$versioned" "rehearsal=$REHEARSAL" "any=$any" | tee -a "$GITHUB_OUTPUT"
 
-  # Nothing is released of a commit that the whole check has not passed on: here, if it hasn't yet on master. A rehearsal, which goes
+  # Nothing is released of a commit that the whole check has not passed on: here, if it hasn't yet on master or, as who starts it says, elsewhere. A rehearsal, which goes
   # away at once, does without.
   check:
     needs: due
