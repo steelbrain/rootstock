@@ -208,12 +208,12 @@ impl fmt::Display for Differs {
 }
 
 /// What a record is. One that this monitor doesn't know is passed over. The numbers 1, 3 and 4 are taken: monitors up to
-/// 0.1.0-beta.9 had them for units made a second time.
+/// 0.1.0-beta.10 had them for units made a second time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Kind {
     /// The units that were made when somebody needed them.
     Units = 0,
-    /// A [`Profile`]. These are in batches of their own, whose identity is always [`PROFILES`]. Monitors up to 0.1.0-beta.9 had some of pages
+    /// A [`Profile`]. These are in batches of their own, whose identity is always [`PROFILES`]. Monitors up to 0.1.0-beta.10 had some of pages
     /// with code there, too.
     Profile = 2,
 }
@@ -1112,7 +1112,7 @@ impl Index {
             let mut read = Reader(row);
             let (page, sum) = (read.array().ok()?, read.array().ok()?);
             let (ctx, len) = (read.u32().ok()?, read.u32().ok()?);
-            // And the number of the start that used it last, for monitors up to 0.1.0-beta.9.
+            // And the number of the start that used it last, for monitors up to 0.1.0-beta.10.
             let (_, [kind, ..]) = (read.u32().ok()?, read.array::<4>().ok()?);
             let entries = u64::from_le_bytes(read.array().ok()?);
             let from = next;

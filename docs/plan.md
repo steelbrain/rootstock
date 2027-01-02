@@ -46,7 +46,7 @@ threads. Linux starts with 17, 18, 24 and 32 and uses them all.
 | Devices | The VMM's: QEMU, or `run-vm` in tests | They have nothing to do with the CPU |
 | The guest | Unchanged | It is what we are for |
 | A second, optimizing translation of hot code | No. It was built, was never on for users, and has been taken out. Our branch `second-versions-kept`, which is not published, has all of it, in its history | Real programs were slower with it in 12 of 12 comparisons on 28 December 2026 ([measurements](measurements.md)) |
-| Making known code once more while a virtual CPU rests, by the ways that its branches took | No. It was built, was on for users until 0.1.0-beta.9, and has been taken out. The same branch has it, at its end | Such units took a fifth more room, and the kernel's two fifths. Six real programs were not steadily faster by them, nor was a login of macOS ([measurements](measurements.md#where-code-lies-and-what-a-cpu-guesses)) |
+| Making known code once more while a virtual CPU rests, by the ways that its branches took | No. It was built, was on for users until 0.1.0-beta.10, and has been taken out. The same branch has it, at its end | Such units took a fifth more room, and the kernel's two fifths. Six real programs were not steadily faster by them, nor was a login of macOS ([measurements](measurements.md#where-code-lies-and-what-a-cpu-guesses)) |
 
 ## 2. The pieces
 

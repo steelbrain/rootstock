@@ -12,6 +12,7 @@ QEMU, must have the same one.
 
 - While the machine rested, Rootstock looked which ways the branches of programs go, and translated the same code once more by that, for the next start. It no longer does, which saves 40 to
   70 seconds of processor time in a new machine's first hour. What was translated so took a fifth more room, and no program that we timed was steadily faster by it.
+  The first start after the update translates everything anew.
 
 ## 0.1.0-beta.10 - 2027-01-02
 
