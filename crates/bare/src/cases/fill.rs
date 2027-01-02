@@ -7,6 +7,9 @@
 //! counted while macOS opened programs. As counted there is also which pages of a table a program touches: of four side by
 //! side 1.8, of eight 2.3, of 32 3.5 and of the 128 in 2 MiB 5, nearly all to read.
 //!
+//! The `TLBI`s meanwhile name a page that nobody has. A monitor that knows which pages it has given to somebody passes them by, as ours does,
+//! so these parts don't say what it costs to look through those that a program has missed: the case `missed` does.
+//!
 //! One page of ten counts. Before it, a program reads as much as puts the machine's own tables and code out of the CPU's
 //! nearer caches, as they are by the time that a real program's next page is missing. Each visit goes over the pages twice:
 //! `NAME, again` is the same page when it is there.

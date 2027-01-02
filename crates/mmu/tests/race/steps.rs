@@ -3111,6 +3111,38 @@ fn what_a_tlbi_for_one_asid_did_not_name_goes_with_the_next_one() {
     }
 }
 
+/// A fault brings the pages beside its own as well, whatever their size. A `TLBI` for another space that names one of these alone is found by the space
+/// that was away.
+#[test]
+fn a_global_page_that_came_beside_another_goes_too_while_its_space_is_away() {
+    for bits in [12, 14, 16] {
+        for beside in 1..4 {
+            let (machine, shape) = machine(true, 60);
+            let low = 1 << 29;
+            let links = [0, 1].map(|space| space_with_pages_of(&machine, space, low, bits));
+            let table = TABLES_AT + 0xa_0000;
+            let mut one = One::new(&machine, shape);
+            for n in 0..4 {
+                let entry = (MEMORY + (n << bits)) | GLOBAL;
+                machine.world().tables.insert(table + n * 8, entry);
+            }
+            for link in links {
+                one.write_at(None, link, table | 3);
+            }
+            one.enter(0);
+            one.touch(low);
+            let va = low + (beside << bits);
+            assert!(one.reach(va).is_some(), "{bits} bits: it comes beside");
+            one.enter(1);
+            one.write_at(None, table + beside * 8, 0);
+            one.invalidate(Some(ENDED), va, 1 << bits);
+            one.enter(0);
+            assert_eq!(one.reach(va), None, "{bits} bits, {beside}");
+            assert!(one.reach(low).is_some(), "{bits} bits: nobody named it");
+        }
+    }
+}
+
 /// Whichever parts of a table are written while a space is away, by one `TLBI` or by several: what went from there is gone as it is
 /// back, and nothing else is.
 #[test]

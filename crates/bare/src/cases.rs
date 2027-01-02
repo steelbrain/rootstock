@@ -46,6 +46,7 @@ mod large;
 mod late;
 mod lock;
 mod lookup;
+mod missed;
 mod numbers;
 mod opens_again;
 mod own_page;
@@ -153,6 +154,7 @@ pub(crate) fn run(number: usize, name: &str) {
         "take" => retain::takes(8),
         "write" => retain::writes(8),
         "fill" => fill::run(),
+        "missed" => missed::run(),
         "begin" => begin::run(),
         "starts" => begin::starts::run(),
         "ends" => ends::run(),

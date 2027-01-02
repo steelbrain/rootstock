@@ -158,6 +158,7 @@ const OTHERS: &[(&str, &[&str])] = &[
             "mmu/shadow.rs LARGE_BITS",
             "mmu/shadow.rs PAGES",
             "mmu/shadow.rs WORDS",
+            "mmu/shadow/had.rs PIECE_BITS",
             "mmu/shadow/origins.rs ENTRIES",
             "mmu/shadow/origins.rs QUARTERS",
             "mmu/shadow/watch.rs BITS",
@@ -230,6 +231,7 @@ const OTHERS: &[(&str, &[&str])] = &[
             "cache/store/last.rs TURNS",
             "mmu/shadow.rs LOOKS",
             "mmu/shadow.rs MANY",
+            "mmu/shadow/had.rs MANY",
             "mmu/shadow/origins.rs PARTS",
             "mmu/shadow/places.rs MOST_UPPER",
             "mmu/shadow/watch.rs IN_PASS",
@@ -274,6 +276,7 @@ const OTHERS: &[(&str, &[&str])] = &[
             "cache/store/table.rs LINES",
             "mmu/shadow.rs GROUPS",
             "mmu/shadow.rs PIECES",
+            "mmu/shadow/had.rs WORDS",
             "cache/pages/index.rs EACH",
             // The counts of `Traps`. The other of that name is in `bounds!`.
             "runtime/lib.rs PLACES",

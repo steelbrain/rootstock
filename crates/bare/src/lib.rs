@@ -233,6 +233,7 @@ pub const CASES: &[Case] = cases! {
     "clash" 2
     "products" 1
     "fill" 4
+    "missed" 1
     "ends" 4
     "slept" 4
     "slide" 4

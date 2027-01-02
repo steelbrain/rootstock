@@ -64,12 +64,14 @@ use crate::{Access, Fault, Leaf};
 
 mod books;
 mod copies;
+mod had;
 mod origins;
 mod places;
 mod watch;
 mod wide;
 
 use copies::Copies;
+use had::Had;
 use origins::Origins;
 use places::{Parts, Places};
 pub use watch::unwritten;
@@ -165,9 +167,8 @@ pub struct Shape {
 pub const SETS: usize = 64;
 /// Sets are looked up by the lowest bits of their ASID.
 const GROUPS: usize = 64;
-/// A set that missed more `TLBI`s that may concern any set starts empty. To look for the page of each takes some 50 ns, and it
-/// mostly isn't there. An empty set takes a fault for each page that is used again, of 1 to 2 µs, so this many cost no more
-/// than some 20 pages do.
+/// A set that missed more `TLBI`s that may concern any set starts empty. To look for the page of each took 410 to 515 cycles in macOS before there were
+/// [bits](had) to ask first, and it mostly isn't there. An empty set takes a fault for each page that is used again, of 1 to 2 µs.
 const RECENT: usize = 512;
 /// So often [`Shadow::look`] tries before it has others wait for it.
 const LOOKS: usize = 3;
@@ -530,6 +531,15 @@ struct Set {
     doubtful: Option<(u64, u64)>,
 }
 
+/// What is known of a set that few ask for.
+#[derive(Debug)]
+struct OfSet {
+    /// The places of its last level.
+    parts: Parts,
+    /// Where it has had global pages.
+    had: Had,
+}
+
 /// One vCPU's tables, for that vCPU alone. It is handed on by value on a stack of the monitor, once for each function on the
 /// way, so all that there is many of lies on the heap.
 #[derive(Debug)]
@@ -583,8 +593,7 @@ pub struct Shadow {
     watch: Watch,
     places: Places,
     copies: Copies,
-    /// The places of each set's last level.
-    parts: Box<[Parts]>,
+    of_sets: Box<[OfSet]>,
     /// How the last walk for a fault in the low and in the high half got to its last table. The next one mostly gets to the same.
     paths: [Option<Path>; 2],
     /// The last walks to pages of devices, each at a place that its address gives it: an access of one is done by hand each time,
@@ -691,7 +700,12 @@ impl Shadow {
             places: Places::new(),
             // The high half has some as if it were a set.
             copies: Copies::new(cpu, shape.sets + 1),
-            parts: (0..shape.sets).map(|_| Parts::of_a_set()).collect(),
+            of_sets: (0..shape.sets)
+                .map(|_| OfSet {
+                    parts: Parts::of_a_set(),
+                    had: Had::NONE,
+                })
+                .collect(),
             paths: [None; 2],
             devices: many(None),
             apart: None,
@@ -856,8 +870,9 @@ impl Shadow {
         self.release_all(h, list);
         self.sets[set].kernels = false;
         self.sets[set].doubtful = None;
-        let half = self.parts[set].half();
-        self.parts[set].begin(half);
+        let half = self.of_sets[set].parts.half();
+        self.of_sets[set].parts.begin(half);
+        self.of_sets[set].had = Had::NONE;
     }
 
     /// Empties the high half of all sets.
@@ -1008,7 +1023,7 @@ impl Shadow {
         let old = self.now;
         self.places.follow(regime);
         if self.sets[old].key == Some(key) {
-            self.parts[old].follow(regime.low);
+            self.of_sets[old].parts.follow(regime.low);
             return Ok(());
         }
         // While the old tables are still in use: once they have no high half either, the CPU cannot
@@ -1062,7 +1077,7 @@ impl Shadow {
             // The kernel's own pages of the low half are done by hand in a wide machine.
             (new.closed, new.kernels) = (self.wide.is_some(), false);
             new.followed = self.for_all_count;
-            self.parts[place].begin(regime.low);
+            self.of_sets[place].parts.begin(regime.low);
             self.holders[usize::from(key.asid) % GROUPS] |= 1 << place;
             if regret::ON {
                 let used = self.sets.iter().filter(|set| set.key.is_some()).count();
@@ -1076,18 +1091,8 @@ impl Shadow {
             h.store(self.shape.cpu(self.cpu, IN_USE), self.packed(set));
         }
         let mut keep = !self.sets[set].stale;
-        let followed = self.sets[set].followed;
-        let missed = self.for_all_count - followed;
-        regret::filled(Bound::Missed, missed, RECENT as u64);
-        if missed > RECENT as u64 {
-            self.regret(h, Bound::Missed, Some(set));
-            self.empty(h, set);
-            keep = false;
-        } else {
-            for number in followed..self.for_all_count {
-                let op = self.for_all[number as usize % RECENT];
-                keep &= !self.apply_low(h, set, &op, false);
-            }
+        if self.sets[set].followed != self.for_all_count {
+            keep &= !self.catch_up(h, set);
         }
         if let Some((va, last)) = self.sets[set].doubtful.take() {
             keep &= !self.compare_low(h, regime, set, (va, last), false);
@@ -1103,6 +1108,42 @@ impl Shadow {
         self.use_own(h);
         self.answer(h);
         Ok(())
+    }
+
+    /// Goes through the `TLBI`s that a set has missed, or empties it if they are too many. Whether anything went. By itself, so that
+    /// a set that has missed none pays nothing for it.
+    #[inline(never)]
+    fn catch_up<H: Hardware>(&mut self, h: &H, set: usize) -> bool {
+        let followed = self.sets[set].followed;
+        let missed = self.for_all_count - followed;
+        regret::filled(Bound::Missed, missed, RECENT as u64);
+        if missed > RECENT as u64 {
+            self.regret(h, Bound::Missed, Some(set));
+            self.empty(h, set);
+            return true;
+        }
+        let mut any = false;
+        for number in followed..self.for_all_count {
+            let op = self.for_all[number as usize % RECENT];
+            any |= self.may_concern(set, &op) && self.apply_low(h, set, &op, false);
+        }
+        any
+    }
+
+    /// Whether a `TLBI` that a set has missed may take anything from it. One for another space is among these only as global
+    /// pages are near, of whatever space, and then this mostly spares a walk.
+    fn may_concern(&self, set: usize, op: &Op) -> bool {
+        match *op {
+            Op::Range {
+                asid: Some(asid),
+                va,
+                len,
+            } if self.sets[set].key.is_some_and(|key| key.asid != asid) => self
+                .halves
+                .within(va, len)
+                .is_some_and(|part| self.of_sets[set].had.may_have(part)),
+            _ => true,
+        }
     }
 
     /// Units may do `LDTR` and `STTR` of addresses below this, and must leave the others to be done by hand:
@@ -1290,7 +1331,7 @@ impl Shadow {
             // later is then no news to anybody.
             if let Some(of) = &last {
                 match whose {
-                    Some(set) => self.parts[set].doubt(at, of.packed()),
+                    Some(set) => self.of_sets[set].parts.doubt(at, of.packed()),
                     None => self.places.doubt(at, of.packed()),
                 }
             }
@@ -2038,6 +2079,10 @@ impl Shadow {
         }
         self.sets[self.now].kernels |= !high && !leaf.allows.user;
         if !high && leaf.allows.global {
+            // Pages beside it may come with it.
+            self.of_sets[self.now]
+                .had
+                .add(leaf.va, leaf.bits + TOGETHER.ilog2());
             for piece in pieces((leaf.va, leaf.va + ((1 << leaf.bits) - 1))) {
                 self.globals[piece / 64] |= 1 << (piece % 64);
             }
@@ -2065,12 +2110,12 @@ impl Shadow {
                 if high {
                     self.places.doubt(leaf.va, of);
                 } else {
-                    self.parts[self.now].doubt(leaf.va, of);
+                    self.of_sets[self.now].parts.doubt(leaf.va, of);
                 }
             }
             has_copy = self.copies.filled(owner, (leaf.va, leaf.bits));
         } else if !high {
-            self.parts[self.now].give_up(leaf.va);
+            self.of_sets[self.now].parts.give_up(leaf.va);
         } else if old & PRESENT == 0 {
             self.places.add_block();
         }
@@ -2227,7 +2272,7 @@ impl Shadow {
             if high {
                 self.places.add_table(va);
             } else {
-                self.parts[self.now].add_table(va);
+                self.of_sets[self.now].parts.add_table(va);
             }
         }
         let value = self.physical(h, new) | PRESENT | WRITE | USER | USED;

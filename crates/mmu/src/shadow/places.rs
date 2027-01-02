@@ -246,7 +246,7 @@ impl Shadow {
         set: usize,
         loaded: bool,
     ) -> bool {
-        let parts = &self.parts[set];
+        let parts = &self.of_sets[set].parts;
         let half = parts
             .half
             .filter(|_| !parts.is_full && parts.half == regime.low);
@@ -258,8 +258,8 @@ impl Shadow {
         let (mut walker, mut gone) = (Walker::new(h, regime), false);
         // What the last walk led to: a table is for several parts.
         let mut table: Option<LastTable> = None;
-        for n in 0..self.parts[set].last.len() {
-            let place = self.parts[set].last[n];
+        for n in 0..self.of_sets[set].parts.last.len() {
+            let place = self.of_sets[set].parts.last[n];
             if table.is_none_or(|table| place.va < table.va || place.va > table.end()) {
                 table = walker.last_table(place.va, false);
             }
@@ -276,7 +276,7 @@ impl Shadow {
             let state = self.watch.state(h, page);
             let part = (place.va, place.va + size);
             // Before the comparison, as in the high half. That goes by the same walk, so by the table that `of` is.
-            self.parts[set].last[n] = Place {
+            self.of_sets[set].parts.last[n] = Place {
                 va: place.va,
                 of,
                 page,
