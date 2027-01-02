@@ -198,9 +198,11 @@ pub(crate) fn translated<T>(
     fn all<'a>(texts: &[&'a str]) -> Vec<&'a [u8]> {
         texts.iter().map(|text| text.as_bytes()).collect()
     }
+    // A static program of glibc's ends at once if what it finds under /proc/self/exe is no absolute path.
+    let path = fs::canonicalize(file).map_err(|error| format!("{file}: {error}"))?;
     let program = Program {
         file: &bytes,
-        path: file.as_bytes(),
+        path: path.as_os_str().as_encoded_bytes(),
         arguments: &all(arguments),
         environment: &all(environment),
     };
@@ -476,13 +478,15 @@ pub(crate) fn mean(shares: &[f64]) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    use std::{env, fs, process};
+
     use by_hand::Translator;
     use run_user::features;
     use runtime::Translate;
     use state::Plan;
     use unit::Ctx;
 
-    use super::Watched;
+    use super::{Watched, translated};
 
     /// Else it shows and times code that users don't get.
     #[test]
@@ -498,5 +502,50 @@ mod tests {
             let ctx = Ctx::default();
             assert_eq!(watched.goes_on(word, ctx), alone.goes_on(word, ctx));
         }
+    }
+
+    /// It ends with 0 if the first letter that it reads under `/proc/self/exe` is a slash.
+    #[test]
+    fn a_program_named_by_a_relative_path_finds_its_absolute_one() {
+        const CODE: [u32; 11] = [
+            0x1000_0161, // adr x1, NAME, which is behind the code
+            0x9280_0c60, // mov x0, #-100
+            0xd100_43ff, // sub sp, sp, #16
+            0x9100_03e2, // mov x2, sp
+            0xd280_0023, // mov x3, #1
+            0xd280_09c8, // mov x8, #78: readlinkat
+            0xd400_0001, // svc #0
+            0x3940_03e0, // ldrb w0, [sp]
+            0x5100_bc00, // sub w0, w0, #'/'
+            0xd280_0ba8, // mov x8, #93: exit
+            0xd400_0001, // svc #0
+        ];
+        const NAME: &[u8] = b"/proc/self/exe\0";
+        const BASE: u64 = 0x40_0000;
+        let size = (64 + 56 + size_of_val(&CODE) + NAME.len()) as u64;
+        let mut file = b"\x7fELF\x02\x01\x01\0\0\0\0\0\0\0\0\0".to_vec();
+        file.extend([2, 183, 1, 0].map(u16::to_le_bytes).concat());
+        file.extend([BASE + 64 + 56, 64, 0].map(u64::to_le_bytes).concat());
+        file.extend([0, 0, 64, 56, 1, 64, 0, 0].map(u16::to_le_bytes).concat());
+        file.extend([1u32, 5].map(u32::to_le_bytes).concat());
+        file.extend(
+            [0, BASE, BASE, size, size, 0x4000]
+                .map(u64::to_le_bytes)
+                .concat(),
+        );
+        file.extend(CODE.map(u32::to_le_bytes).concat());
+        file.extend(NAME);
+        let path = env::temp_dir().join(format!("speed-path-{}", process::id()));
+        fs::write(&path, file).unwrap();
+        let up = env::current_dir()
+            .unwrap()
+            .components()
+            .skip(1)
+            .map(|_| "..")
+            .collect::<Vec<_>>();
+        let relative = format!("{}{}", up.join("/"), path.display());
+        let ran = translated(&relative, &[&relative], &[], |_| ()).map(|_| ());
+        fs::remove_file(&path).unwrap();
+        assert_eq!(ran, Ok(()));
     }
 }
