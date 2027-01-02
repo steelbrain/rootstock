@@ -80,7 +80,7 @@ pub(crate) type Hook = fn(&mut crate::traps::Frame) -> bool;
 
 #[repr(C, align(4096))]
 pub(crate) struct PerCpu {
-    /// Its own address: what `gs:0` reads.
+    /// Where all vCPUs have it. [`me`] is another address of it.
     me: *const PerCpu,
     pub(crate) number: u32,
     _zero: u32,
@@ -122,32 +122,41 @@ impl PerCpu {
     }
 }
 
-/// Offsets from `gs` for the vectors' code.
-pub(crate) const GS_IST_MAIN: usize = offset_of!(PerCpu, task) + offset_of!(Task, ist);
-pub(crate) const GS_WAY: usize = offset_of!(PerCpu, way);
-pub(crate) const GS_CRASH_TOP: usize = offset_of!(PerCpu, crash_top);
+/// How far from the image's first byte assembly finds a field of this vCPU's: `[rip + {IMAGE} + {field}]`.
+const fn from_image(field: usize) -> isize {
+    field as isize - ALIAS as isize
+}
+pub(crate) const IST_MAIN_AT: isize = from_image(offset_of!(PerCpu, task) + offset_of!(Task, ist));
+pub(crate) const WAY_AT: isize = from_image(offset_of!(PerCpu, way));
+pub(crate) const CRASH_TOP_AT: isize = from_image(offset_of!(PerCpu, crash_top));
 const _: () = assert!(size_of::<PerCpu>() as u64 <= DATA_AT.1 && size_of::<Task>() == 104);
+
+/// The address of this vCPU's that is another one on each.
+#[cfg(feature = "selftest")]
+pub(crate) fn elsewhere() -> u64 {
+    me().me as u64
+}
 
 /// Where this vCPU's stack for interrupts begins.
 #[cfg(feature = "selftest")]
 pub(crate) fn interrupts_top() -> u64 {
-    me().me as u64 - DATA_AT.0 + INTERRUPT.0 + INTERRUPT.1
+    elsewhere() - DATA_AT.0 + INTERRUPT.0 + INTERRUPT.1
 }
 
-/// This vCPU's.
+/// This vCPU's. The address is the same on each, for its own code alone: nobody gives it to another vCPU.
+#[inline(always)]
 pub(crate) fn me() -> &'static PerCpu {
-    let me: *const PerCpu;
-    // SAFETY: `load` set the segment's base before anything asks, and `me` is the first field.
-    unsafe {
-        asm!("mov {}, gs:[0]", out(reg) me, options(nostack, readonly, preserves_flags));
-        &*me
-    }
+    let me = (start::image() - ALIAS) as *const PerCpu;
+    // SAFETY: each vCPU is on tables that have its own there before anything asks (`alias`).
+    unsafe { &*me }
 }
 
 /// Whether this vCPU has its own area yet.
 pub(crate) fn is_there() -> bool {
-    // SAFETY: the base is 0 until `load`, by the reset state the VMM starts a vCPU in.
-    unsafe { rdmsr(MSR_GS_BASE) != 0 }
+    let task: u16;
+    // SAFETY: reads a register, which is another one until `load`.
+    unsafe { asm!("str {:x}", out(reg) task, options(nomem, nostack, preserves_flags)) };
+    task == TASK
 }
 
 /// This vCPU's number, also before it has its own area.
@@ -226,8 +235,8 @@ pub(crate) fn make(root: u64, area: u64, number: u32) -> Result<(), paging::Erro
     unsafe { paging::map(root, area + WINDOW, 0, PAGE, 0) }
 }
 
-/// So far below the image each vCPU has its own [`PerCpu`] a second time, in its own tables. What comes from ring 3 finds it there by the address
-/// of its code: `gs` has what the program wanted until then, as ring 3 may change its base.
+/// So far below the image each vCPU has its own [`PerCpu`] a second time, in its own tables, and finds it by the address of its code. Nothing goes by
+/// `gs`: ring 3 may change its base.
 pub(crate) const ALIAS: u64 = LARGE;
 
 /// Maps that for vCPU `number`, under the top-level table `own` alone, which has all else of `shared`. Or under that, for the one that uses it.
@@ -411,7 +420,6 @@ pub(crate) unsafe fn load(area: u64) {
             task = in(reg) u64::from(TASK),
             t = out(reg) _,
         );
-        wrmsr(MSR_GS_BASE, data as u64);
     }
     crate::traps::load();
     control();

@@ -11,7 +11,7 @@
 | the last 3 | Nothing there. Inside a unit, the ARM registers that it uses most among the rest: the unit's **own** ones. On a wide machine ([section 8](wide-machines.md)) `r10` is none of them: it holds what is added to an ARM address |
 | `xmm0`, `xmm14`, `xmm15`, and `k1` with AVX-512 | Scratch inside one ARM instruction. Upper halves of `ymm` too, and with AVX-512 all of `zmm`. Their 128 bits may pass something from one instruction to the next in a straight run, so whoever goes on in a unit gives all of `Frame.v` back |
 | the other 13 `xmm` (29 with AVX-512) | ARM V registers, as the `Plan` says |
-| `gs` base | The monitor's per-vCPU data. Translated code does not use it |
+| `gs` base | Nobody's. Ring 3 can change it, so the monitor finds its per-vCPU data by the address of its own code, which each vCPU's tables have other pages at ([rule 11](rules.md)), and the stubs of EL1 find theirs by `rbp` |
 | `EFLAGS` | ARM flags, between a flag-setting instruction and its use, as the side table says. DF is 0. AC is the inverse of PAN in ring 0 (section 8) |
 | `MXCSR` | Follows FPCR, and with FPCR.FZ also FPSR; set by a write of either. Its flags are part of FPSR. Exceptions are masked, but for those after which x86's answer is not ARM's ([section 6](host.md)) |
 
@@ -75,8 +75,10 @@ pub struct Private {
     pub may_switch: u64,                  // 1: units of EL1 may note a write of a TTBR and go on, if PAN is set (section 8)
     pub switched: u64,                    // 1: one has, and the host has not seen to it yet
     pub ready: [Ready; 2],                // of EL0 and EL1: what a host needs to go there by itself (section 6)
-    pub behind: Apart<51>,                // so that `regs` is 1424 bytes on
+    pub stub_behind: u64, pub stub: u64,  // what a stub of EL1 notes as it leaves: the address behind its call, and its number
+    pub behind: Apart<49>,                // so that `regs` is 1424 bytes on
     pub regs: [u64; 256],                 // all other system registers, by `el1::Place`
+    pub goes_to: [u64; 4],                // behind `parts` and what else a wide machine has: where the monitor has EL1's stubs go
 }
 /// `ctx`: what the level's current lookup table is for. `returns`: its `rsp`, or 0: only the runtime may enter code of that level.
 #[repr(C)] pub struct Ready { pub ctx: Ctx, pub returns: u64 }

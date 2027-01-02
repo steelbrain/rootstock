@@ -35,6 +35,10 @@ the Zen 4 at 6565ff4a for 5 691 at f1605c79). Since 12e32dc4 there is no such co
 does the first `LDTR` or `STTR` after a switch by hand, once, 1 to 2 us. The test kernels have CONFIG_ARM64_TLB_RANGE, as distributions do and macOS has its like: one TLBI does for all pages of an
 unmapping. Without it a page read for the first time took 2 109 ns for 1 461, and 1 MiB mapped, touched and unmapped 174 us for 129 (Zen 4, before faults had their short way).
 
+**The base of `gs` at each way in.** A program of x86's can set it, so the monitor set it anew whenever ring 3 was left, by one `wrgsbase`. In a loop by itself that took 9 ns. On the way it took a Zen 4 65 to 72 cycles: a call of the kernel and back went from 391
+to 464, and a fault of a program from 1,032 to 1,098 (`cargo xtask case events`, by turns on a Ryzen 7 8745H, 2 January 2027). Most likely all loads by `gs` behind it waited for it. The monitor uses no `gs` any more: it finds the vCPU's data by the address of its own code, and the stubs of EL1 by `rbp`.
+A call took 405 cycles then against the 421 of the monitor without that mend, by turns on the same kind of CPU, and 628 to 634 instructions in all three. What gained nothing: to give the way in a line of its own, so that no line of the vCPU's data was in use by two addresses (526 and 531 cycles).
+
 ## A program at another address
 
 When a program begins at another address than before, the units of its pages move there ([interfaces/cache.md](../interfaces/cache.md), section 7). A page that is awake is put to sleep first, for whoever comes next. Moving units straight from a page that is awake, but that

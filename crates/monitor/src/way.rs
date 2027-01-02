@@ -31,12 +31,12 @@ use unit::{Ctx, Home, Stub};
 
 use crate::counts::{self, What};
 use crate::host::{Monitor, Slot};
-use crate::percpu::{self, GS_WAY, KERNEL_CODE, KERNEL_DATA, USER_CODE, USER_DATA};
+use crate::percpu::{self, KERNEL_CODE, KERNEL_DATA, USER_CODE, USER_DATA, WAY_AT};
 use crate::vcpus::{self, El};
 use crate::x86::*;
 use crate::{alone, code, host, layout, log, minute, start, traps};
 
-/// What a vCPU keeps for its way back, at a fixed distance from `gs`.
+/// What a vCPU keeps for its way back. Assembly finds it by its own address, as in [`percpu::me`].
 #[repr(C)]
 pub(crate) struct Way {
     frame: Cell<*mut Frame>,
@@ -46,17 +46,7 @@ pub(crate) struct Way {
     rsp: Cell<u64>,
     /// Where `syscall` was: it says which of EL0's stubs.
     from: Cell<u64>,
-    /// The number of EL1's stub, and the address after its call.
-    number: Cell<u64>,
-    behind: Cell<u64>,
-    /// Where EL1's stubs go: they are too far from the monitor's text for a direct jump.
-    leave: Cell<u64>,
-    /// Where EL1's `Stub::Eret` goes: [`short_eret`], or the same. And the address behind the `syscall`
-    /// of EL0's `Stub::Svc`, or 0 if it goes no other way than the others.
-    leave_eret: Cell<u64>,
-    /// The same for `Stub::Tables` and `Stub::Quick`.
-    leave_tables: Cell<u64>,
-    leave_quick: Cell<u64>,
+    /// The address behind the `syscall` of EL0's `Stub::Svc`, or 0 if it goes no other way than the others.
     svc: Cell<u64>,
     /// Where EL0's [`land`] is, once this vCPU has been in translated code, and the words that it loads.
     land: Cell<u64>,
@@ -83,26 +73,28 @@ pub(crate) struct Way {
     noted: Cell<bool>,
 }
 
-const FRAME: usize = GS_WAY + offset_of!(Way, frame);
-const HOST_RSP: usize = GS_WAY + offset_of!(Way, host_rsp);
-const RSP: usize = GS_WAY + offset_of!(Way, rsp);
-const FROM: usize = GS_WAY + offset_of!(Way, from);
-const NUMBER: usize = GS_WAY + offset_of!(Way, number);
-const BEHIND: usize = GS_WAY + offset_of!(Way, behind);
+const FRAME: isize = WAY_AT + offset_of!(Way, frame) as isize;
+const HOST_RSP: isize = WAY_AT + offset_of!(Way, host_rsp) as isize;
+const RSP: isize = WAY_AT + offset_of!(Way, rsp) as isize;
+const FROM: isize = WAY_AT + offset_of!(Way, from) as isize;
 
-const LEAVE: usize = GS_WAY + offset_of!(Way, leave);
-const WIDE: usize = GS_WAY + offset_of!(Way, wide);
-const LEAVE_ERET: usize = GS_WAY + offset_of!(Way, leave_eret);
-const LEAVE_TABLES: usize = GS_WAY + offset_of!(Way, leave_tables);
-const LEAVE_QUICK: usize = GS_WAY + offset_of!(Way, leave_quick);
-const SVC: usize = GS_WAY + offset_of!(Way, svc);
-const LAND: usize = GS_WAY + offset_of!(Way, land);
-const TO: usize = GS_WAY + offset_of!(Way, to);
-const TO_RSP: usize = GS_WAY + offset_of!(Way, to_rsp);
-const TO_RBP: usize = GS_WAY + offset_of!(Way, to_rbp);
-const TO_OPEN: usize = GS_WAY + offset_of!(Way, to_open);
-const VCPU: usize = GS_WAY + offset_of!(Way, vcpu);
-const LANDING_AT: usize = GS_WAY + offset_of!(Way, landing);
+/// From [`STATE`] in EL1: what its stubs note, and [`Private::goes_to`], by these kinds. They are too far from the monitor's text for a direct jump.
+const BEHIND: usize = offset_of!(Vcpu, private) + offset_of!(Private, stub_behind) - BIAS;
+const NUMBER: usize = offset_of!(Vcpu, private) + offset_of!(Private, stub) - BIAS;
+const GOES_TO: usize = offset_of!(Vcpu, private) + offset_of!(Private, goes_to) - BIAS;
+const LEAVE: usize = 0;
+const ERET: usize = 1;
+const TABLES: usize = 2;
+const QUICK: usize = 3;
+const WIDE: isize = WAY_AT + offset_of!(Way, wide) as isize;
+const SVC: isize = WAY_AT + offset_of!(Way, svc) as isize;
+const LAND: isize = WAY_AT + offset_of!(Way, land) as isize;
+const TO: isize = WAY_AT + offset_of!(Way, to) as isize;
+const TO_RSP: isize = WAY_AT + offset_of!(Way, to_rsp) as isize;
+const TO_RBP: isize = WAY_AT + offset_of!(Way, to_rbp) as isize;
+const TO_OPEN: isize = WAY_AT + offset_of!(Way, to_open) as isize;
+const VCPU: isize = WAY_AT + offset_of!(Way, vcpu) as isize;
+const LANDING_AT: isize = WAY_AT + offset_of!(Way, landing) as isize;
 
 /// What EL0's stubs save at the end of the `Cpu` page, from its start: `rcx`, `r11`, and the address
 /// after the call.
@@ -120,6 +112,19 @@ const INTERRUPTS: u64 = 1 << 9;
 const DIRECTION: u64 = 1 << 10;
 const NESTED: u64 = 1 << 14;
 const ACCESS: u64 = Frame::OPEN;
+
+/// Has EL1's stubs of vCPU `number`, which is this one, go to the short ways where there are some, or all to the long one.
+pub(crate) fn lead(number: u32, short: bool) {
+    let mut goes_to = [leave_el1 as *const () as u64; 4];
+    if short {
+        goes_to[ERET] = short_eret as *const () as u64;
+        goes_to[TABLES] = short_tables as *const () as u64;
+        goes_to[QUICK] = short_quick as *const () as u64;
+    }
+    let vcpu = vcpus::vcpu(number, El::El1);
+    // SAFETY: this vCPU's own, which no unit of its runs now, and which nobody else reads.
+    unsafe { (*vcpu).private.goes_to = goes_to };
+}
 
 impl Way {
     /// Code of this level runs next, or the vCPU comes out first.
@@ -143,10 +148,6 @@ impl Way {
         self.inside.set(None);
         self.left.set(None);
         self.wide.set(u64::from(wide));
-        self.leave.set(leave_el1 as *const () as u64);
-        self.leave_eret.set(leave_el1 as *const () as u64);
-        self.leave_tables.set(leave_el1 as *const () as u64);
-        self.leave_quick.set(leave_el1 as *const () as u64);
         // `syscall` loads the kernel's selectors; `sysret` this one plus 8 and 16, for ring 3's.
         const { assert!(USER_DATA == (KERNEL_DATA + 8) | 3 && USER_CODE == (KERNEL_DATA + 16) | 3) };
         // AMD's takes the ring from there as well, and Intel's is always 3.
@@ -198,25 +199,10 @@ impl Way {
     /// Whether `SVC` and `ERET` take the short way. That is for an ARM system with a kernel, whose
     /// exceptions go to its vectors.
     pub(crate) fn take_short(&self, on: bool) {
-        let long = leave_el1 as *const ();
-        let (svc, eret, tables, quick) = if on {
-            let stub = code::get().stub(Stub::Svc, Ctx(0));
-            let behind = el0_stub(true).len as u64;
-            let svc = stub.map_or(0, |at| at + behind);
-            let [eret, tables, quick] = [short_eret, short_tables, short_quick];
-            (
-                svc,
-                eret as *const (),
-                tables as *const (),
-                quick as *const (),
-            )
-        } else {
-            (0, long, long, long)
-        };
-        self.svc.set(svc);
-        self.leave_eret.set(eret as u64);
-        self.leave_tables.set(tables as u64);
-        self.leave_quick.set(quick as u64);
+        let stub = code::get().stub(Stub::Svc, Ctx(0)).filter(|_| on);
+        let behind = el0_stub(true).len as u64;
+        self.svc.set(stub.map_or(0, |at| at + behind));
+        lead(percpu::me().number, on);
     }
 
     /// Whom the short ways ask, from now on until the next [`enter`] is over: it is its caller's caller.
@@ -306,18 +292,18 @@ const LAND_ALL: usize = 12;
 pub(crate) fn stub_el1(number: u32, called: bool) -> [u8; 32] {
     let mut code = Bytes::new();
     if called {
-        code.put(&[0x65, 0x8f, 0x04, 0x25]).word(BEHIND as u32); // pop gs:[at]
+        code.put(&[0x8f, 0x85]).word(BEHIND as u32); // pop [rbp + at]
     }
-    // mov qword gs:[at], number
-    code.put(&[0x65, 0x48, 0xc7, 0x04, 0x25]);
+    // mov qword [rbp + at], number
+    code.put(&[0x48, 0xc7, 0x85]);
     code.word(NUMBER as u32).word(number);
-    let leave = match code::stub(number) {
-        Some(Stub::Eret) => LEAVE_ERET,
-        Some(Stub::Tables) => LEAVE_TABLES,
-        Some(Stub::Quick) => LEAVE_QUICK,
+    let kind = match code::stub(number) {
+        Some(Stub::Eret) => ERET,
+        Some(Stub::Tables) => TABLES,
+        Some(Stub::Quick) => QUICK,
         _ => LEAVE,
     };
-    code.put(&[0x65, 0xff, 0x24, 0x25]).word(leave as u32); // jmp gs:[at]
+    code.put(&[0xff, 0xa5]).word((GOES_TO + 8 * kind) as u32); // jmp [rbp + at]
     code.bytes
 }
 
@@ -534,8 +520,8 @@ pub(crate) unsafe fn enter(vcpu: &mut Vcpu, frame: &mut Frame, open: bool) -> Le
                 stub
             }
             El::El1 => {
-                frame.rip = way.behind.get();
-                code::stub(way.number.get() as u32)
+                frame.rip = vcpu.private.stub_behind;
+                code::stub(vcpu.private.stub as u32)
             }
         };
         let Some(stub) = stub else {
@@ -578,19 +564,20 @@ unsafe extern "sysv64" fn go(frame: *mut Frame, interrupted: &[u64; 5], vcpu: *m
         "push r13",
         "push r14",
         "push r15",
-        "mov gs:[{FRAME}], rdi",
-        "mov gs:[{HOST_RSP}], rsp",
+        "mov [rip + {IMAGE} + {FRAME}], rdi",
+        "mov [rip + {IMAGE} + {HOST_RSP}], rsp",
         "ldmxcsr [rdi + {MXCSR}]",
         ".irp n, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15",
         "vmovaps xmm\\n, [rdi + {V} + \\n * 16]",
         ".endr",
-        "cmp qword ptr gs:[{WIDE}], 0",
+        "cmp qword ptr [rip + {IMAGE} + {WIDE}], 0",
         "je 2f",
         ".irp n, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31",
         "vmovdqa64 xmm\\n, [rdi + {V} + \\n * 16]",
         ".endr",
         "2:",
         "jmp {go_general}",
+        IMAGE = sym start::IMAGE,
         FRAME = const FRAME,
         HOST_RSP = const HOST_RSP,
         WIDE = const WIDE,
@@ -625,7 +612,7 @@ unsafe extern "sysv64" fn go_general(frame: *mut Frame, interrupted: &[u64; 5], 
         "mov [rdx + {LANDING} + 8], rcx",
         "mov rcx, [rsi]",
         "mov [rdx + {LANDING} + 16], rcx",
-        "mov rcx, gs:[{LAND}]",
+        "mov rcx, [rip + {IMAGE} + {LAND}]",
         "add rcx, {LAND_ALL}",
         "mov r11, [rsi + 16]",
         "mov rsp, [rsi + 24]",
@@ -650,9 +637,9 @@ unsafe extern "sysv64" fn go_general(frame: *mut Frame, interrupted: &[u64; 5], 
         // To EL1.
         "4:",
         "mov rcx, [rsi]",
-        "mov gs:[{TO}], rcx",
+        "mov [rip + {IMAGE} + {TO}], rcx",
         "mov rcx, [rsi + 24]",
-        "mov gs:[{TO_RSP}], rcx",
+        "mov [rip + {IMAGE} + {TO_RSP}], rcx",
         "mov rcx, [rsi + 16]",
         "btr rcx, {INTERRUPTS_BIT}",
         "push rcx",
@@ -662,9 +649,10 @@ unsafe extern "sysv64" fn go_general(frame: *mut Frame, interrupted: &[u64; 5], 
         "mov r11, [rdi + {GPR} + 88]",
         "mov rdi, [rdi + {GPR} + 56]",
         "popfq",
-        "mov rsp, gs:[{TO_RSP}]",
+        "mov rsp, [rip + {IMAGE} + {TO_RSP}]",
         "sti",
-        "jmp gs:[{TO}]",
+        "jmp qword ptr [rip + {IMAGE} + {TO}]",
+        IMAGE = sym start::IMAGE,
         GPR = const offset_of!(Frame, gpr),
         TRAP = const TRAP,
         INTERRUPTS_BIT = const INTERRUPTS.trailing_zeros(),
@@ -681,18 +669,14 @@ unsafe extern "sysv64" fn go_general(frame: *mut Frame, interrupted: &[u64; 5], 
 #[unsafe(naked)]
 unsafe extern "sysv64" fn leave_el0() {
     naked_asm!(
-        // `gs` has the base that ring 3 wanted, which may be any. This vCPU's data is at an address of its own too.
-        "mov [rip + {IMAGE} - {ALIAS} + {RSP}], rsp",
-        "mov rsp, [rip + {IMAGE} - {ALIAS}]",
-        "wrgsbase rsp",
-        "mov gs:[{FROM}], rcx",
-        "mov rsp, gs:[{HOST_RSP}]",
-        "cmp rcx, gs:[{SVC}]",
+        "mov [rip + {IMAGE} + {RSP}], rsp",
+        "mov [rip + {IMAGE} + {FROM}], rcx",
+        "mov rsp, [rip + {IMAGE} + {HOST_RSP}]",
+        "cmp rcx, [rip + {IMAGE} + {SVC}]",
         "je {short_svc}",
         "push r11",
         "jmp {save}",
         IMAGE = sym start::IMAGE,
-        ALIAS = const percpu::ALIAS,
         RSP = const RSP,
         FROM = const FROM,
         HOST_RSP = const HOST_RSP,
@@ -727,8 +711,8 @@ unsafe extern "sysv64" fn short_svc() {
 unsafe extern "sysv64" fn short_eret() {
     naked_asm!(
         "cli",
-        "mov gs:[{RSP}], rsp",
-        "mov rsp, gs:[{HOST_RSP}]",
+        "mov [rip + {IMAGE} + {RSP}], rsp",
+        "mov rsp, [rip + {IMAGE} + {HOST_RSP}]",
         "push rsi",
         "push rdi",
         "push r8",
@@ -741,6 +725,7 @@ unsafe extern "sysv64" fn short_eret() {
         "mov rdi, rsp",
         "call {eret}",
         "jmp {short}",
+        IMAGE = sym start::IMAGE,
         RSP = const RSP,
         HOST_RSP = const HOST_RSP,
         eret = sym eret,
@@ -753,8 +738,8 @@ unsafe extern "sysv64" fn short_eret() {
 unsafe extern "sysv64" fn short_tables() {
     naked_asm!(
         "cli",
-        "mov gs:[{RSP}], rsp",
-        "mov rsp, gs:[{HOST_RSP}]",
+        "mov [rip + {IMAGE} + {RSP}], rsp",
+        "mov rsp, [rip + {IMAGE} + {HOST_RSP}]",
         "push rsi",
         "push rdi",
         "push r8",
@@ -775,11 +760,12 @@ unsafe extern "sysv64" fn short_tables() {
         "pop r8",
         "pop rdi",
         "pop rsi",
-        "mov rsp, gs:[{RSP}]",
+        "mov rsp, [rip + {IMAGE} + {RSP}]",
         // By the return that the CPU expects. The word is where the call had it.
-        "push gs:[{BEHIND}]",
+        "push qword ptr [rbp + {BEHIND}]",
         "sti",
         "ret",
+        IMAGE = sym start::IMAGE,
         RSP = const RSP,
         HOST_RSP = const HOST_RSP,
         BEHIND = const BEHIND,
@@ -794,8 +780,8 @@ unsafe extern "sysv64" fn short_tables() {
 unsafe extern "sysv64" fn short_quick() {
     naked_asm!(
         "cli",
-        "mov gs:[{RSP}], rsp",
-        "mov rsp, gs:[{HOST_RSP}]",
+        "mov [rip + {IMAGE} + {RSP}], rsp",
+        "mov rsp, [rip + {IMAGE} + {HOST_RSP}]",
         "push rsi",
         "push rdi",
         "push r8",
@@ -819,11 +805,12 @@ unsafe extern "sysv64" fn short_quick() {
         "push rcx",
         "jz {save}",
         "popfq",
-        "mov rsp, gs:[{RSP}]",
+        "mov rsp, [rip + {IMAGE} + {RSP}]",
         // By the return that the CPU expects. The word is where the call had it.
-        "push gs:[{BEHIND}]",
+        "push qword ptr [rbp + {BEHIND}]",
         "sti",
         "ret",
+        IMAGE = sym start::IMAGE,
         RSP = const RSP,
         HOST_RSP = const HOST_RSP,
         BEHIND = const BEHIND,
@@ -875,31 +862,31 @@ unsafe extern "sysv64" fn short() {
         "je 3f",
         "ja 5f",
         // To EL0.
-        "mov rcx, gs:[{LAND}]",
-        "mov rdx, gs:[{TO}]",
-        "mov rbp, gs:[{TO_RBP}]",
-        "mov rsp, gs:[{TO_RSP}]",
+        "mov rcx, [rip + {IMAGE} + {LAND}]",
+        "mov rdx, [rip + {IMAGE} + {TO}]",
+        "mov rbp, [rip + {IMAGE} + {TO_RBP}]",
+        "mov rsp, [rip + {IMAGE} + {TO_RSP}]",
         "mov r11d, {FLAGS}",
         "sysretq",
         "int3",
         // To EL1. An interrupt can come behind the jump, not before.
         "1:",
-        "cmp qword ptr gs:[{TO_OPEN}], 0",
+        "cmp qword ptr [rip + {IMAGE} + {TO_OPEN}], 0",
         "je 2f",
         "stac",
         "2:",
-        "mov rbp, gs:[{TO_RBP}]",
-        "mov rsp, gs:[{TO_RSP}]",
+        "mov rbp, [rip + {IMAGE} + {TO_RBP}]",
+        "mov rsp, [rip + {IMAGE} + {TO_RSP}]",
         "sti",
-        "jmp gs:[{TO}]",
+        "jmp qword ptr [rip + {IMAGE} + {TO}]",
         "3:",
-        "mov rax, gs:[{TO}]",
+        "mov rax, [rip + {IMAGE} + {TO}]",
         "4:",
         "push rcx",
         "jmp {save}",
         // The registers of where units meet, and all that Rust may change.
         "5:",
-        "mov rax, gs:[{FRAME}]",
+        "mov rax, [rip + {IMAGE} + {FRAME}]",
         "mov [rax + {GPR} + 24], rbx",
         "mov [rax + {GPR} + 48], rsi",
         "mov [rax + {GPR} + 56], rdi",
@@ -922,7 +909,7 @@ unsafe extern "sysv64" fn short() {
         "test rax, rax",
         "jz 6f",
         "mov rsi, rax",
-        "mov rdx, gs:[{VCPU}]",
+        "mov rdx, [rip + {IMAGE} + {VCPU}]",
         "jmp {go_general}",
         // Not there after all: as where no unit is.
         "6:",
@@ -930,6 +917,7 @@ unsafe extern "sysv64" fn short() {
         "mov r11, [rdi + {GPR} + 88]",
         "mov rdi, [rdi + {GPR} + 56]",
         "jmp 3b",
+        IMAGE = sym start::IMAGE,
         FRAME = const FRAME,
         GPR = const offset_of!(Frame, gpr),
         VCPU = const VCPU,
@@ -1285,10 +1273,11 @@ fn saved(vcpu: &mut Vcpu) -> *const [u64; 3] {
 unsafe extern "sysv64" fn leave_el1() {
     naked_asm!(
         "cli",
-        "mov gs:[{RSP}], rsp",
-        "mov rsp, gs:[{HOST_RSP}]",
+        "mov [rip + {IMAGE} + {RSP}], rsp",
+        "mov rsp, [rip + {IMAGE} + {HOST_RSP}]",
         "pushfq",
         "jmp {save}",
+        IMAGE = sym start::IMAGE,
         RSP = const RSP,
         HOST_RSP = const HOST_RSP,
         save = sym save,
@@ -1302,11 +1291,11 @@ unsafe extern "sysv64" fn save() {
         "clac",
         "cld",
         "push rax",
-        "mov rax, gs:[{FRAME}]",
+        "mov rax, [rip + {IMAGE} + {FRAME}]",
         "pop qword ptr [rax + {GPR}]",
         "pop qword ptr [rax + {EFLAGS}]",
         "mov [rax + {GPR} + 8], rcx",
-        "mov rcx, gs:[{RSP}]",
+        "mov rcx, [rip + {IMAGE} + {RSP}]",
         "mov [rax + {GPR} + 32], rcx",
         "mov [rax + {GPR} + 16], rdx",
         "mov [rax + {GPR} + 24], rbx",
@@ -1322,6 +1311,7 @@ unsafe extern "sysv64" fn save() {
         "mov [rax + {GPR} + 112], r14",
         "mov [rax + {GPR} + 120], r15",
         "jmp {way_out}",
+        IMAGE = sym start::IMAGE,
         FRAME = const FRAME,
         RSP = const RSP,
         GPR = const offset_of!(Frame, gpr),
@@ -1335,12 +1325,12 @@ unsafe extern "sysv64" fn save() {
 #[unsafe(naked)]
 unsafe extern "sysv64" fn way_out() {
     naked_asm!(
-        "mov rax, gs:[{FRAME}]",
+        "mov rax, [rip + {IMAGE} + {FRAME}]",
         "stmxcsr [rax + {MXCSR}]",
         ".irp n, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15",
         "vmovaps [rax + {V} + \\n * 16], xmm\\n",
         ".endr",
-        "cmp qword ptr gs:[{WIDE}], 0",
+        "cmp qword ptr [rip + {IMAGE} + {WIDE}], 0",
         "je 2f",
         ".irp n, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31",
         "vmovdqa64 [rax + {V} + \\n * 16], xmm\\n",
@@ -1354,6 +1344,7 @@ unsafe extern "sysv64" fn way_out() {
         "pop rbp",
         "pop rcx",
         "jmp rcx",
+        IMAGE = sym start::IMAGE,
         FRAME = const FRAME,
         WIDE = const WIDE,
         MXCSR = const offset_of!(Frame, mxcsr),
@@ -1733,7 +1724,7 @@ pub(crate) unsafe extern "sysv64" fn back() {
         "test eax, eax",
         "jz 6f",
         // To EL0. `sysretq` leaves its own values in `rcx` and `r11`: `land` loads them.
-        "mov rax, gs:[{LANDING_AT}]",
+        "mov rax, [rip + {IMAGE} + {LANDING_AT}]",
         "mov rcx, [rsp + {RCX}]",
         "mov [rax], rcx",
         "mov rcx, [rsp + {R11}]",
@@ -1743,7 +1734,7 @@ pub(crate) unsafe extern "sysv64" fn back() {
         ".irp r, r15, r14, r13, r12, r11, r10, r9, r8, rdi, rsi, rbp, rbx, rdx, rcx, rax",
         "pop \\r",
         ".endr",
-        "mov rcx, gs:[{LAND}]",
+        "mov rcx, [rip + {IMAGE} + {LAND}]",
         "add rcx, {LAND_ALL}",
         "mov r11, [rsp + 32]",
         "mov rsp, [rsp + 40]",
@@ -1758,22 +1749,22 @@ pub(crate) unsafe extern "sysv64" fn back() {
         "popfq",
         "mov rsp, [rsp]",
         "sti",
-        "jmp gs:[{TO}]",
+        "jmp qword ptr [rip + {IMAGE} + {TO}]",
         "3:",
         "cmp eax, {OUT}",
         "je 5f",
         ".irp r, r15, r14, r13, r12, r11, r10, r9, r8, rdi, rsi, rbp, rbx, rdx, rcx, rax",
         "pop \\r",
         ".endr",
-        "cmp qword ptr gs:[{TO_OPEN}], 0",
+        "cmp qword ptr [rip + {IMAGE} + {TO_OPEN}], 0",
         "je 4f",
         "stac",
         "4:",
-        "mov rsp, gs:[{TO_RSP}]",
+        "mov rsp, [rip + {IMAGE} + {TO_RSP}]",
         "sti",
-        "jmp gs:[{TO}]",
+        "jmp qword ptr [rip + {IMAGE} + {TO}]",
         "5:",
-        "mov rsp, gs:[{HOST_RSP}]",
+        "mov rsp, [rip + {IMAGE} + {HOST_RSP}]",
         "jmp {way_out}",
         "6:",
         ".irp r, r15, r14, r13, r12, r11, r10, r9, r8, rdi, rsi, rbp, rbx, rdx, rcx, rax",
@@ -1781,6 +1772,7 @@ pub(crate) unsafe extern "sysv64" fn back() {
         ".endr",
         "add rsp, 16",
         "iretq",
+        IMAGE = sym start::IMAGE,
         EL1 = const Back::El1 as u32,
         OUT = const Back::Out as u32,
         LANDING_AT = const LANDING_AT,

@@ -13,7 +13,6 @@ pub(crate) const MSR_EFER: u32 = 0xc000_0080;
 pub(crate) const MSR_STAR: u32 = 0xc000_0081;
 pub(crate) const MSR_LSTAR: u32 = 0xc000_0082;
 pub(crate) const MSR_FMASK: u32 = 0xc000_0084;
-pub(crate) const MSR_GS_BASE: u32 = 0xc000_0101;
 
 /// `syscall` is on.
 pub(crate) const EFER_SCE: u64 = 1 << 0;

@@ -4,7 +4,7 @@
 //! vector may push there, and each runs on a stack of the monitor's: exceptions on the main one,
 //! interrupts on theirs. While either is at work, exceptions go to the crash stack, for then the
 //! fault is the monitor's own.
-use crate::percpu::{self, GS_CRASH_TOP, GS_IST_MAIN, KERNEL_CODE, Pointer, USER_CODE};
+use crate::percpu::{self, CRASH_TOP_AT, IST_MAIN_AT, KERNEL_CODE, Pointer, USER_CODE};
 use crate::start::IMAGE;
 use crate::vcpus::El;
 use crate::way::{self, Back};
@@ -131,14 +131,11 @@ global_asm!(
     "push r13",
     "push r14",
     "push r15",
-    // Whoever was interrupted, ring 3 or what it has just left, `gs` may have any base. No branch decides that, which could be guessed wrong.
-    "mov rax, [rip + {image} - {alias}]",
-    "wrgsbase rax",
-    "mov rax, gs:[{ist}]",
+    "mov rax, [rip + {image} + {ist}]",
     "push rax",
     "push rax",
-    "mov rax, gs:[{crash}]",
-    "mov gs:[{ist}], rax",
+    "mov rax, [rip + {image} + {crash}]",
+    "mov [rip + {image} + {ist}], rax",
     "cld",
     "clac",
     "xor ebp, ebp",
@@ -146,14 +143,13 @@ global_asm!(
     "call {trap}",
     "pop rcx",
     "pop rcx",
-    "mov gs:[{ist}], rcx",
+    "mov [rip + {image} + {ist}], rcx",
     "jmp {back}",
-    ist = const GS_IST_MAIN,
-    crash = const GS_CRASH_TOP,
+    ist = const IST_MAIN_AT,
+    crash = const CRASH_TOP_AT,
     trap = sym trap,
     back = sym way::back,
     image = sym IMAGE,
-    alias = const percpu::ALIAS,
 );
 
 unsafe extern "C" {

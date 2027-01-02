@@ -163,8 +163,8 @@
     | The return stack | Ring 3 alone goes by it. The monitor sets where it begins, and never reads what is on it |
 
     Nothing of it is an address, a length or a level for ring 0. `Shown`, the marks, the lookup tables and the code are to be read alone, and `Private` isn't there.
-    **Ring 3 may run any code of x86's.** A program that writes to its own return stack can return to any byte that ring 3 may run. So each way into ring 0 takes nothing of what was there for granted: it loads its stack and the base of `gs` by itself, without a branch that
-    asks whence it came; the flags that matter are cleared; and a debug exception, an NMI, a double fault and a machine check have stacks of their own, as they may come before the first instruction of another way in is done. Nothing goes to ring 3 by `iretq` at an address outside of EL0's code. A program
+    **Ring 3 may run any code of x86's.** A program that writes to its own return stack can return to any byte that ring 3 may run. So each way into ring 0 takes nothing of what was there for granted: it loads its stack by the address of its own code, and uses no `gs`, whose
+    base ring 3 can change; the flags that matter are cleared; and a debug exception, an NMI, a double fault and a machine check have stacks of their own, as they may come before the first instruction of another way in is done. Nothing goes to ring 3 by `iretq` at an address outside of EL0's code. A program
     that is where no code of ours leads, or that does what no unit does, has ended in `Left::Astray`, and gets the exception of an undefined instruction. So a wild store of a program is that program's misfortune, and nobody else's.
 12. **The monitor's memory that ring 3 must reach** (the `Cpu`, the return stack, lookup tables, translated code) sits at an address chosen at random at each start, between unmapped pages.
     An ARM program can still hit its own part of it with a wild high address, which real ARM would refuse, and hurts itself alone by that (rule 11). On a wide machine none can, as each access asks ([section 8](wide-machines.md)).

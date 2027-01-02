@@ -13,7 +13,7 @@ use super::units::{Bytes, LOAD, MOV_EAX_7, NOP, STORE, cache, find, make_cache, 
 use super::{end, meet};
 use crate::layout::PAGE;
 use crate::paging::{USER_DATA, map};
-use crate::percpu::{features, me, taken};
+use crate::percpu::{elsewhere, features, me, taken};
 use crate::vcpus::{self, El};
 use crate::{apic, code, guest, heap, layout, log, start, way, x86};
 
@@ -911,6 +911,7 @@ fn out_of_bounds(b: &mut Bench) {
         (code::range(El::El1).start, false),
         (start::image(), false),
         (me() as *const _ as u64, true),
+        (elsewhere(), true),
     ] {
         let bytes = if write { &STORE } else { &LOAD };
         let mut frame = b.frame(Bytes::of(bytes));
@@ -945,13 +946,14 @@ fn out_of_bounds(b: &mut Bench) {
     assert_eq!(next.gpr[0], 1);
 }
 
-/// What nobody asks for and nothing holds back, an NMI above all, may come where ring 3 has just been left: with its `gs`, and its stack.
+/// What nobody asks for and nothing holds back, an NMI above all, may come where ring 3 has just been left: with its `gs`, and its stack. The monitor
+/// goes by neither, and leaves the base of `gs` as it is.
 fn beside_gs() {
     static CAME: AtomicU64 = AtomicU64::new(0);
     macro_rules! comes {
         ($how:literal, $bad:ident) => {{
             let before = CAME.load(SeqCst);
-            let (old, after): (u64, u64);
+            let after: u64;
             // SAFETY: the vector's stack is its own, its hook returns, and then all is as it was.
             unsafe {
                 asm!(
@@ -982,12 +984,12 @@ fn beside_gs() {
                     inout("rcx") 0x830_u64 => _,
                     out("rsi") _,
                     out("rdi") _,
-                    out("r8") old,
+                    out("r8") _,
                     out("r9") after,
                 )
             };
             assert_eq!(CAME.load(SeqCst), before + 1, $how);
-            assert_eq!(after, old, $how);
+            assert_eq!(after, $bad, $how);
         }};
     }
     if me().number != 0 {
@@ -1116,6 +1118,7 @@ fn spoiled(b: &mut Bench) {
         u64::MAX - 7,
         start::image(),
         me() as *const _ as u64,
+        elsewhere(),
     ] {
         let bytes = || Bytes::of(&[0x48, 0x89, 0xfc]);
         let mut jump = b.frame(bytes().jump(Stub::Lookup));

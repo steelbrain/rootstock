@@ -11,6 +11,7 @@ QEMU, must have the same one.
 ### Changed
 
 - Several programs that compile at the same time are done sooner: four loops of gcc in a Linux with four virtual processors by some 4 %.
+- A system call, an interrupt and a fault each take some 65 cycles less on x86-64 hosts, as before 0.1.0-beta.11, whose mend had made a small system call some 17 % slower.
 
 ### Fixed
 

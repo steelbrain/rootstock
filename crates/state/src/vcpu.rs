@@ -71,7 +71,7 @@ const _: () = {
     assert!(ROUNDS == Vcpu::SAME + offset_of!(Cpu, v) + 16 * 16);
     let shown = [offset_of!(Shown, lookup), offset_of!(Shown, unfinished)];
     assert!(shown[0] == USED && shown[1] < Vcpu::SAME);
-    let private = [offset_of!(Private, ctx), offset_of!(Private, switched)];
+    let private = [offset_of!(Private, ctx), offset_of!(Private, stub)];
     assert!(private[0] == USED && private[1] < Vcpu::SAME);
 };
 
@@ -186,7 +186,10 @@ pub struct Private {
     pub switched: u64,
     /// For EL0 and EL1: whether code of that level can be entered without the runtime.
     pub ready: [Ready; 2],
-    pub behind: Apart<{ (REGS - USED - 104) / 8 }>,
+    /// What a stub of EL1 notes as it leaves: the address behind its call, and its number.
+    pub stub_behind: u64,
+    pub stub: u64,
+    pub behind: Apart<{ (REGS - USED - 120) / 8 }>,
     /// The host's own, numbered as it likes. Those of a host with 48 meet nothing but the places of V8 to V31, see [`Vcpu::SAME`].
     pub regs: [u64; HOST_REGS],
     /// In a wide machine: whose the 512 parts of 512 GiB are, for the tests of a stretch with `LDTR` and `STTR`. The byte of a part of the
@@ -197,6 +200,9 @@ pub struct Private {
     pub parts_change: u64,
     /// In a wide machine: [`moved`](crate::wide::Layout::moved), for units of EL1.
     pub moved: u64,
+    /// Where the host has stubs of EL1 go, by kinds of its own. Ring 0 finds all that it needs by the state register and by its own code's address, and none by
+    /// `gs`, whose base ring 3 can change: to set it anew at each way in costs a Zen 4 some 65 cycles.
+    pub goes_to: [u64; 4],
 }
 
 /// What a host needs to go to code of a level by itself: its lookup table is current, and this is its return
@@ -264,10 +270,13 @@ impl Vcpu {
             may_switch: 0,
             switched: 0,
             ready: [Ready::NOT; 2],
+            stub_behind: 0,
+            stub: 0,
             regs: [0; HOST_REGS],
             parts: [Private::NOT_USERS | Private::NOT_KERNELS; 512],
             parts_change: 0,
             moved: 0,
+            goes_to: [0; 4],
         },
     };
 }

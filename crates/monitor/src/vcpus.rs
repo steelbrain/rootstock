@@ -31,7 +31,7 @@ use crate::heap::{reach, zeroed};
 use crate::layout::{self, Layout, PAGE};
 use crate::lock::Once;
 use crate::paging::{CONSTANTS, DATA, Error, USER_CONSTANTS, USER_DATA, map, map_own};
-use crate::{code, log, percpu};
+use crate::{code, log, percpu, way};
 
 /// Between one vCPU's place and the next.
 pub(crate) const STRIDE: u64 = 0x40000;
@@ -247,6 +247,7 @@ fn place(number: u32, el: El) -> u64 {
 pub(crate) unsafe fn reset(number: u32) {
     // SAFETY: mapped by `make`, and the caller's.
     unsafe { vcpu(number, El::El1).write(Vcpu::RESET) };
+    way::lead(number, false);
 }
 
 /// vCPU `number`, which is this one, has taken an interrupt: the VMM can see that it hasn't hung.
