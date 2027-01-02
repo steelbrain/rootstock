@@ -721,6 +721,18 @@ impl Emitter<'_> {
         [a, b, c, d]
     }
 
+    /// `to` = the lower half of `a` and the upper half of `b`. The blend, which more parts of a CPU can do, has no form for registers 16 to 31.
+    fn halves(&mut self, to: Xmm, a: Xmm, b: impl Into<Vm>) {
+        let b = b.into();
+        let is_high = matches!(b, Vm::Reg(b) if b.0 >= 16);
+        let (op, which) = if to.0 | a.0 < 16 && !is_high {
+            (VPBLENDD, 0b1100)
+        } else {
+            (VSHUFPD, 0b10)
+        };
+        self.asm.vector_imm(op, to, a, b, which);
+    }
+
     /// The same by x86's instruction for two rounds, which does what both of ARM's do together. Each gives it
     /// its own half of the state and zeros for the other, and takes away what these add.
     fn sha512_at_once(&mut self, first: bool, [d, n, m]: [V; 3]) {
@@ -735,12 +747,12 @@ impl Emitter<'_> {
             // word, as it is H in the second round.
             let x = self.vector_read(n, t1);
             self.vector_set(t2, 0);
-            self.asm.vector_imm(VPBLENDD, t2, t2, x, 0b1100);
+            self.halves(t2, t2, x);
             self.asm.vector(VPSUBQ, t0, t0, t2);
             self.vector1(VMOVQ, t1, y);
             self.asm.vector_imm(VINSERTI128, t2, t2, t1, 1);
             let x = self.vector_read(n, t1);
-            self.asm.vector_imm(VPBLENDD, t1, x, y, 0b1100);
+            self.halves(t1, x, y);
         } else {
             // E to H are 0, and D takes the first word away, so that the new E is 0 too.
             self.vector_set(t2, 0);
@@ -771,12 +783,12 @@ impl Emitter<'_> {
         let ([d, n, m, ..], (to, more)) = (pair.from, pair.sum);
         let [words, fg, de, c, ab] = pair.from.map(|v| self.vector_operand(v));
         self.vector_set(t2, 0);
-        self.asm.vector_imm(VPBLENDD, t2, t2, fg, 0b1100);
+        self.halves(t2, t2, fg);
         let old = self.vector_read(m, t1);
         self.asm.vector(VPUNPCKLQDQ, t1, old, c);
         self.asm.vector_imm(VINSERTI128, t2, t2, t1, 1);
         let old = self.vector_read(n, t1);
-        self.asm.vector_imm(VPBLENDD, t1, old, de, 0b1100);
+        self.halves(t1, old, de);
         self.vector1_imm(VPSHUFD, t0, ab, SWAPPED);
         self.asm.vector_imm(VINSERTI128, t1, t1, t0, 1);
         self.vector1_imm(VPSHUFD, t0, words, SWAPPED);

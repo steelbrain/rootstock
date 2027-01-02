@@ -30,9 +30,9 @@ impl Features {
     pub const AVX512: Features = Features(1 << 0);
     pub const SHA: Features = Features(1 << 1);
     pub const GFNI: Features = Features(1 << 2);
-    /// AVX-VNNI-INT8: sums of products of bytes, signed or not, each side as it likes.
+    /// AVX-VNNI-INT8: sums of products of bytes, signed or not, each side as it likes, on the first 16 registers.
     pub const DOT: Features = Features(1 << 3);
-    /// SHA-512's instructions, on 256 bits.
+    /// SHA-512's instructions, on 256 bits of the first 16 registers.
     pub const SHA512: Features = Features(1 << 4);
     /// AVX-VNNI: AVX-512's sums of products of unsigned bytes and signed ones, on the first 16 registers.
     pub const VNNI: Features = Features(1 << 5);

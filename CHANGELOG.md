@@ -8,6 +8,11 @@ QEMU, must have the same one.
 
 ## Unreleased
 
+### Fixed
+
+- On a CPU with AVX-512 and also AVX-VNNI-INT8 or the instructions for SHA-512, a guest would have ended at its first `SDOT`, `UDOT`, `USDOT` or `SUDOT`, or `SHA512H`. We have no such CPU:
+  this was found, and the mend tried, by translating every instruction for each set of features that a CPU can report.
+
 ## 0.1.0-beta.11 - 2027-01-02
 
 Monitor ABI 8, as in 0.1.0-beta.10. **On x86-64 hosts, update if programs run in your guest that you don't trust**: every earlier version has the flaw below. A machine that was suspended under beta.3 or a later one can go

@@ -312,11 +312,21 @@ impl Emitter<'_> {
                 V3Op::Sudot => (VPDPBSUD, a, b),
                 _ => (VPDPBSUD, b, a),
             };
-            let first = if let Vm::Reg(first) = first {
-                first
-            } else {
-                self.vector1(VMOVDQA, t1, first);
-                t1
+            // They have no form for registers 16 to 31. One of the factors may be in the third scratch register, and then the other alone needs another.
+            let first = match first {
+                Vm::Reg(first) if first.0 < 16 => first,
+                first => {
+                    self.vector1(VMOVDQA, t1, first);
+                    t1
+                }
+            };
+            let second = match second {
+                Vm::Reg(second) if second.0 >= 16 => {
+                    let low = if first == t1 { t2 } else { t1 };
+                    self.asm.vector_copy(low, second);
+                    low.into()
+                }
+                second => second,
             };
             // The sum could be added to at once, but the next one to it would wait five times as long.
             self.vector_set(t0, 0);
