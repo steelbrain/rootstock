@@ -8,6 +8,15 @@ QEMU, must have the same one.
 
 ## Unreleased
 
+## 0.1.0-beta.8 - 2027-01-01
+
+Monitor ABI 8, as in 0.1.0-beta.7. A machine that was suspended under beta.3 or a later one can go on with this one, as the form in which it is saved is still read. But
+reims-vgpu's `reims-ctl` resumes it with the monitor that saved it. There what is new below begins once macOS has been shut down and started again. The first start after the
+update translates everything anew.
+
+**Don't use the nightly and the weekly build of 30 December 2026** (`nightly-2026-12-30.40973d9` and `2026-12-30.40973d9`): with them a guest can stand still for good. In a test of ours a Linux guest that
+built programs did. The change that caused it is in neither 0.1.0-beta.7 nor this version.
+
 ### Fixed
 
 - On arm64 hosts a program that maps new code near other code of its own, where the monitor had put replacing code before, could go on at a wrong address when it first ran the
@@ -19,10 +28,17 @@ QEMU, must have the same one.
   Linux, not yet in macOS.
 - In `run-vm` a virtual processor that reads the translation file no longer waits while another thread of the process maps or unmaps memory, on Linux 6.5 and later. It asked the kernel with
   `mincore` what of the file is in memory, which stands in line for that. In QEMU, whose accelerator asked in the same way on file systems such as bcachefs, all of them stood for up to
-  0.38 s at a time after a suspended macOS went on. The accelerator needs the same change of its own.
+  0.38 s at a time after a suspended macOS went on. The accelerator has the same change in its source, but
+  reims-vgpu's nightly build of 1 January 2027 doesn't have it yet.
 - Since 0.1.0-beta.7 a program could take the wrong side of a condition such as `a < b && !(c < d)`. It had to have set its thread to take the smallest numbers, denormal ones, for zero, as
   code for sound often does and programs that GCC links with `-ffast-math`; the same place had to have met NaNs or such numbers about a hundred times; and then it compared a NaN with such a number there. We
   know of no program that met this.
+
+### New
+
+- On Windows, reims-vgpu's nightly builds use Rootstock on CPUs of AMD's too, from that of 1 January 2027 on. The monitor could do without the timer that Windows lacks there since
+  0.1.0-beta.6; QEMU tells it now what it needs for that. Made by
+  [tungdo8842](https://github.com/tungdo8842), who had macOS 27.3.1 on a Ryzen 5 7600 with it, in [qemu-reims-vgpu#38](https://github.com/steelbrain/qemu-reims-vgpu/pull/38).
 
 ### Faster
 
@@ -32,18 +48,22 @@ QEMU, must have the same one.
   kept the loop's numbers in memory. On a Ryzen 7 8745H in a Linux guest the benchmark spectral-norm takes 218 ms where it took 426 (LuaJIT on the CPU itself: 158), and scimark's sparse matrix 1,633 ms where it took 1,742. On a Core i9-13900H spectral-norm gains less, 8 %.
 - Where the monitor's memory is full, as on a PC with 8 GB, the translated code of pages in use no longer goes for places of 64 bytes that belong to it and lie in the way of other code. In a start of macOS with
   4 GiB and 8 virtual processors 151 MiB of code that had gone came again in 20 minutes, where it was 944 MiB, one start each.
-- What is kept beside translated code takes less memory: 7 % less for the programs that we counted, which leaves room for as much more code where the monitor's memory is full.
-  The first start after the update translates everything anew, as after each.
+- What is kept beside translated code takes a little less memory, as more of its entries are in a short form. Where the monitor's memory is full, that leaves room for more code.
 
 ### Changed
 
 - In the log's line of each minute on waits for the monitor's own locks, the place in the source is the one that waited longest. It was the one that had the lock.
 
-### New
+### Known limits
 
-- On Windows, reims-vgpu's nightly builds use Rootstock on CPUs of AMD's too, from that of 1 January 2027 on. The monitor could do without the timer that Windows lacks there since
-  0.1.0-beta.6; QEMU tells it now what it needs for that. Made by
-  [tungdo8842](https://github.com/tungdo8842), who had macOS 27.3.1 on a Ryzen 5 7600 with it, in [qemu-reims-vgpu#38](https://github.com/steelbrain/qemu-reims-vgpu/pull/38).
+- macOS can stand still for moments, as single virtual processors wait for the translation file. The longest that we saw: 1.8 s, soon after a machine went on that had been suspended
+  under 0.1.0-beta.5, on a busy host whose disk is reached over the network.
+- In a virtual machine that is itself a guest, as at cloud providers, the system may stall for moments and could, rarely, run wrong: on one such host, interrupts that go to several virtual processors at once seemed to arrive late or not at all.
+- Pairs of LDXR and STXR that take the first node off a list still stop the other virtual processors, for some microseconds each.
+- Watchpoints, and breakpoints that the CPU's registers hold, were tried in Linux guests, not in macOS. A program is slow while it uses memory near a watched address.
+- On arm64 hosts a debugger in a guest can't step through a program, and has no watchpoints.
+
+[README.md](README.md#known-limits) has the whole list.
 
 ## 0.1.0-beta.7 - 2026-12-30
 
