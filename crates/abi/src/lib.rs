@@ -75,6 +75,9 @@ pub const CPUS_IN_A_ROW: u32 = 1;
 
 /// In [`ImageHeader::own_cpus`]: the monitor can do without the CPU's TSC deadline timer, by [`Boot::apic_hz`]. One without this can't.
 pub const COUNTS: u32 = 1 << 13;
+/// In [`ImageHeader::own_cpus`]: the monitor knows [`Boot::clocks_apart`]. One without this would let time run backwards, so a VMM that would
+/// set the field refuses the host instead.
+pub const CLOCKS_APART: u32 = 1 << 14;
 /// In [`ImageHeader::own_cpus`], from this bit on: how many MiB before the end of [`Boot::cache`] the kernel's translated code begins, rounded
 /// down to 2 MiB, if the cache is eight times as long. So a VMM can have this code, which runs more than any other, in its host's large pages.
 /// 0 in a monitor from before that.
@@ -149,7 +152,7 @@ pub struct ImageHeader {
     pub magic: u64,
     pub version: u32,
     /// In the lowest byte how many vCPUs of its own it asks for: none, and 1 in some monitors from before. Then [`FINDS_KVM`],
-    /// [`LOOKS`], [`NUMBERS_CPUS`], [`COUNTS`], [`NAMES_CPU`], and a number from bit [`KERNELS_CODE`] on.
+    /// [`LOOKS`], [`NUMBERS_CPUS`], [`COUNTS`], [`NAMES_CPU`], [`CLOCKS_APART`], and a number from bit [`KERNELS_CODE`] on.
     pub own_cpus: u32,
     /// Bytes of memory the image takes, its zeroed data included: a multiple of 4096.
     pub memory: u64,
@@ -274,6 +277,12 @@ pub struct Boot {
     /// The rate at which the timer of the vCPUs' APICs counts, undivided. The monitor goes by it where its CPU has no TSC deadline timer, and
     /// doesn't read it elsewhere. 0 from a VMM that says nothing of it: then the CPU has to have that timer.
     pub apic_hz: u64,
+    /// Not 0: the vCPUs' time-stamp counters are not one clock. They have the rate `tsc_hz`, and may differ by some milliseconds at any moment. So it is
+    /// where the host's Linux has found the CPUs' counters apart and keeps time by something else: KVM then sets a vCPU's anew each time its thread gets to a
+    /// CPU. The monitor sees to it that the ARM system's counter never runs backwards, from one vCPU to another either.
+    ///
+    /// 0 from a VMM that says nothing of it, which has to refuse such a host. A VMM sets it only for a monitor that has [`CLOCKS_APART`].
+    pub clocks_apart: u32,
 }
 
 impl Boot {
@@ -515,7 +524,7 @@ pub enum Call {
 
 const _: () = {
     assert!(
-        size_of::<Boot>() == 408 && size_of::<Shared>() == 16384 && size_of::<ImageHeader>() == 32
+        size_of::<Boot>() == 416 && size_of::<Shared>() == 16384 && size_of::<ImageHeader>() == 32
     );
     assert!(
         offset_of!(Boot, image) == 16
@@ -545,6 +554,8 @@ const _: () = {
     assert!(offset_of!(Boot, state) == 368 && offset_of!(Boot, own_cpus) == 384);
     assert!(offset_of!(Boot, mwait_leaves) == 388 && offset_of!(Boot, wide) == 392);
     assert!(offset_of!(Boot, midr) == 396 && offset_of!(Boot, apic_hz) == 400);
+    // All behind this is newer than some VMMs that are in use, and they leave zeros there.
+    assert!(offset_of!(Boot, clocks_apart) == 408);
     assert!(size_of::<EngineKey>() == 40 && offset_of!(EngineKey, key) == 8);
     assert!(
         offset_of!(Shared, raised) == 128

@@ -22,6 +22,12 @@
 - **`Boot.midr` is what `MIDR_EL1` reads**, so whose CPU the ARM system takes this for. 0, as every VMM from before leaves it, is the monitor's own number, whose maker is nobody: Linux chooses workarounds for faults of particular chips by it, and there are none
   to work around. A VMM names to macOS what Apple's own virtual machines have, `0x610f0000`: Apple as the maker, and no model. It is a name and changes nothing else: what the CPU can do stays in the feature registers. A machine that goes on from a saved state reads the
   number that it was shown, until the ARM system resets it. A monitor without `NAMES_CPU` in `ImageHeader.own_cpus` shows its own number, which harms nobody.
+- <a id="clocks-apart"></a>**`Boot.clocks_apart` says that the vCPUs' time-stamp counters are not one clock.** The VMM sets it where the host's Linux keeps time by `hpet` or `acpi_pm`, as it does once it has found the CPUs' counters apart.
+  KVM then sets a vCPU's counter anew, by the kernel's clock, each time its thread gets to a CPU. So the vCPUs never differ by as much as the CPUs do, which may be seconds, but by microseconds and up to some milliseconds, in both directions and by another number each
+  time. The rate is right. The monitor then gives no reading of `CNTVCT_EL0` or `CNTPCT_EL0` that is below one that any vCPU was given before.
+  `ImageHeader.own_cpus` has the bit `CLOCKS_APART` if the monitor knows the field, and the version stays the same. So of the four pairs of old and new: a VMM from before refuses such a host itself, whatever the monitor; on any other host it leaves the field zero, as all memory
+  behind its own, shorter `Boot` is, and zero is what every monitor from before takes for granted. A VMM that knows the field refuses such a host if the monitor lacks the bit. A machine's saved state says nothing of it: it has the count alone, so it goes on from one kind of host on the other.
+  **No monitor has the bit yet**, so every VMM still refuses.
 - **The AES engine of a machine for macOS is in the monitor too** (`aes`), where `Boot.engine` names one and its keys. The monitor clears the
   keys there before the first ARM instruction, and says none in its log. It moves the engine's line in `level` and `raised` itself, by atomic
   changes of that one bit, as the VMM has to do with all others. At the first thing that `aes` doesn't know it lowers the line, writes to the VMM's engine what that has to know

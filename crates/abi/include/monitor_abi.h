@@ -36,6 +36,8 @@
 #define MONITOR_CPUS_IN_A_ROW 1
 /* There as well: it needs no TSC deadline timer, if the boot has apic_hz. */
 #define MONITOR_COUNTS 0x2000
+/* There as well: it knows clocks_apart of the boot's. With one without this a host that needs it is refused. */
+#define MONITOR_CLOCKS_APART 0x4000
 /*
  * There as well, from this bit on: how many MiB before the end of the boot's cache the kernel's translated code begins, rounded down to
  * 2 MiB, if the cache is eight times as long. 0 in a monitor from before that.
@@ -73,7 +75,7 @@ typedef struct MonitorImageHeader {
     uint64_t magic;
     uint32_t version;
     /* In the lowest byte how many vCPUs of its own it asks for: none. And MONITOR_FINDS_KVM, MONITOR_LOOKS, MONITOR_NUMBERS_CPUS,
-     * MONITOR_COUNTS and MONITOR_NAMES_CPU, and a number from bit MONITOR_KERNELS_CODE on. */
+     * MONITOR_COUNTS, MONITOR_NAMES_CPU and MONITOR_CLOCKS_APART, and a number from bit MONITOR_KERNELS_CODE on. */
     uint32_t own_cpus;
     uint64_t memory;
 } MonitorImageHeader;
@@ -132,6 +134,8 @@ typedef struct MonitorBoot {
     uint32_t midr;
     /* The rate at which the timer of the vCPUs' APICs counts, undivided: for a CPU without a TSC deadline timer. 0: not told. */
     uint64_t apic_hz;
+    /* Not 0: the vCPUs' time-stamp counters may differ by milliseconds, as where the host's Linux keeps time by something else. */
+    uint32_t clocks_apart;
 } MonitorBoot;
 
 #define MONITOR_LOG_LEN (16384 - 496)
@@ -222,7 +226,7 @@ enum MonitorCall {
 };
 
 static_assert(sizeof(MonitorImageHeader) == 32, "MonitorImageHeader");
-static_assert(sizeof(MonitorBoot) == 408, "MonitorBoot");
+static_assert(sizeof(MonitorBoot) == 416, "MonitorBoot");
 static_assert(offsetof(MonitorBoot, image) == 16, "image");
 static_assert(offsetof(MonitorBoot, shared) == 64, "shared");
 static_assert(offsetof(MonitorBoot, low_base) == 96, "low_base");
@@ -237,6 +241,7 @@ static_assert(offsetof(MonitorBoot, mwait_leaves) == 388, "mwait_leaves");
 static_assert(offsetof(MonitorBoot, wide) == 392, "wide");
 static_assert(offsetof(MonitorBoot, apic_hz) == 400, "apic_hz");
 static_assert(offsetof(MonitorBoot, midr) == 396, "midr");
+static_assert(offsetof(MonitorBoot, clocks_apart) == 408, "clocks_apart");
 static_assert(sizeof(MonitorEngineKey) == 40, "MonitorEngineKey");
 static_assert(offsetof(MonitorEngine, key) == 16, "key");
 static_assert(sizeof(MonitorShared) == 16384, "MonitorShared");
