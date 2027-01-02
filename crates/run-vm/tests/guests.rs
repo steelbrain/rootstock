@@ -2241,9 +2241,10 @@ mod tests {
         ];
         let bytes: Vec<u8> = program.iter().flat_map(|word| word.to_le_bytes()).collect();
         let monitor = flat(&file("ROOTSTOCK_MONITOR")).unwrap();
-        for seconds in [180, -180] {
+        for (seconds, clocks_apart) in [(180, false), (-180, false), (180, true), (-180, true)] {
             let mut machine = Machine::new(monitor.clone());
             machine.cpus = 2;
+            machine.clocks_apart = clocks_apart;
             machine.arm_entry = machine.ram.at + 0x8000;
             machine.load.push((machine.arm_entry, bytes.clone()));
             machine.host_sleeps = Some((Duration::from_millis(400), seconds));

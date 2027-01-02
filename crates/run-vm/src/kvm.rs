@@ -278,6 +278,7 @@ const _: () = {
 const COUNTERS: u32 = 0xc001_0200;
 /// When the local APIC's timer is due, by the vCPU's time-stamp counter. 0: it is off.
 const TSC_DEADLINE: u32 = 0x6e0;
+const TSC: u32 = 0x10;
 
 /// One of KVM's three kinds of file: the system, a machine, a vCPU.
 pub(crate) struct Fd(OwnedFd);
@@ -577,6 +578,13 @@ impl Fd {
         let set = self.set_msrs(&[(TSC_DEADLINE, at)]);
         set.then_some(())
             .ok_or_else(|| failed("KVM_SET_MSRS of the timer's deadline"))
+    }
+
+    /// Has the vCPU's time-stamp counter go on from there.
+    pub(crate) fn set_tsc(&self, value: u64) -> Result<(), Error> {
+        let set = self.set_msrs(&[(TSC, value)]);
+        set.then_some(())
+            .ok_or_else(|| failed("KVM_SET_MSRS of the time-stamp counter"))
     }
 
     /// What the first `many` of them say.

@@ -4,7 +4,7 @@ use crate::exits::Counts;
 use crate::kvm::{self, CpuidEntry, Fd, MemoryRegion, Regs, Run, Segment};
 use crate::places::{SERIAL, SERIAL_LEN, SERIAL_SPI};
 use crate::serial::Serial;
-use crate::sleep::Stop;
+use crate::sleep::{Kept, Stop};
 use crate::start::{self, BOOT, IMAGE, LOW_BASE, MIB, PAGE, SHARED, TABLES};
 use crate::stored::Stored;
 use crate::{Error, Linux, clock, qemu};
@@ -209,7 +209,7 @@ pub struct Machine<'a> {
     pub keeps_out: Option<(u32, Duration)>,
     /// Each vCPU's time-stamp counter is so many ticks behind that of the vCPU before, as on a host whose CPUs' counters stand apart.
     pub behind: u64,
-    /// The monitor is told that they may stand apart.
+    /// The monitor is told that they may stand apart, as it always is on a host that keeps time by another clock for that reason.
     pub clocks_apart: bool,
     /// The host has small pages for the ARM memory, as one whose free memory is in pieces.
     pub small_pages: bool,
@@ -1010,7 +1010,8 @@ impl<'a> Machine<'a> {
         if let Some(program) = std::env::var_os("ROOTSTOCK_QEMU") {
             return qemu::run(self, program.as_ref());
         }
-        clock::check()?;
+        let apart = clock::apart()?;
+        self.clocks_apart |= apart.is_some();
         let (mut all, mut wider) = self.run_once()?;
         while wider {
             let Some(next) = self.wide.next() else {
@@ -1032,6 +1033,7 @@ impl<'a> Machine<'a> {
                 ..last
             };
         }
+        all.log.insert_str(0, apart.as_deref().unwrap_or_default());
         Ok(all)
     }
 
@@ -1080,7 +1082,8 @@ impl<'a> Machine<'a> {
                 "KVM gives no rate of the time-stamp counter ({e})"
             ))
         })?;
-        let tsc_hz = khz as u64 * 1000;
+        let khz = khz as u64;
+        let tsc_hz = khz * 1000;
 
         let store = self.store.as_deref().filter(|_| !self.looks_only);
         let store = store.map(|path| open(path, self.store_len)).transpose()?;
@@ -1165,6 +1168,9 @@ impl<'a> Machine<'a> {
             start_state(vcpu, n)?;
             counted &= vcpu.count(&self.count);
         }
+        let kept = (self.clocks_apart)
+            .then(|| Kept::begin(&vcpus, khz))
+            .transpose()?;
         if self.behind != 0 {
             let offset = first.tsc_offset()?;
             for (n, vcpu) in (0..).zip(&vcpus) {
@@ -1230,7 +1236,7 @@ impl<'a> Machine<'a> {
             self.limit,
             self.look.as_mut(),
             (self.suspend, self.is_there.as_mut()),
-            &mut sleep,
+            (&mut sleep, kept.as_ref()),
             (self.forgets, typed),
         );
         self.host_sleeps = self.host_sleeps.filter(|_| sleep.is_some());
@@ -1497,7 +1503,7 @@ fn run_all(
     limit: Duration,
     mut look: Option<&mut (Duration, Look)>,
     (mut suspend, mut is_there): (Option<Duration>, Option<&mut IsThere>),
-    sleep: &mut Option<(Duration, u64)>,
+    (sleep, kept): (&mut Option<(Duration, u64)>, Option<&Kept>),
     (forgets, typed): (Option<Duration>, Option<&mut Receiver<Vec<u8>>>),
 ) -> (End, bool) {
     extern "C" fn nothing(_: libc::c_int) {}
@@ -1582,7 +1588,7 @@ fn run_all(
                 |(after, _): &mut _| common.ready.get().is_some_and(|at| at.elapsed() >= *after);
             if let Some((_, by)) = sleep.take_if(is_due) {
                 let is_over = || lock(&common.end).is_some();
-                if let Err(e) = common.stands.sleep(vcpus, by, interrupt_all, is_over) {
+                if let Err(e) = common.stands.sleep(vcpus, by, kept, interrupt_all, is_over) {
                     common.end(End::Broken(e.to_string()));
                 }
             }
