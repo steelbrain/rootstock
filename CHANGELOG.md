@@ -8,17 +8,35 @@ QEMU, must have the same one.
 
 ## Unreleased
 
+## 0.1.0-beta.11 - 2027-01-02
+
+Monitor ABI 8, as in 0.1.0-beta.10. **On x86-64 hosts, update if programs run in your guest that you don't trust**: every earlier version has the flaw below. A machine that was suspended under beta.3 or a later one can go
+on with this one, as the forms in which it was saved are still read. But reims-vgpu's `reims-ctl` resumes it with the monitor that saved it, so there the flaw is gone only once the guest has been shut down and started again.
+The monitor's log names its version at each start. The first start after the update translates everything anew.
+
 ### Security
 
-- **A program in the guest could take over the guest's kernel, and the monitor beside it.** On x86-64 hosts a program that was written for it could change the registers of what ran on another virtual processor, and have code of its own choice run that
-  the monitor trusted too far. Now each virtual processor sees its own registers alone, and the monitor takes nothing for granted that a program can change: a program that tries has an exception, and nobody else notices. The host was never in reach by this, as its border
-  is that of the virtual machine, which KVM and the CPU keep. All earlier versions have the flaw. Update if programs run in your guest that you don't trust.
+- **A program in the guest could take over the guest's kernel, and the monitor beside it.** On x86-64 hosts, a program written for that could change the registers of what ran on another virtual processor, and go on from there.
+  Now a program reaches the registers of its own virtual processor alone, and the monitor no longer relies on what such a program could change. What a program does to its own harms itself alone. The flaw gave no way
+  to the host: the hypervisor, KVM or that of Windows, and the CPU keep that apart from everything in the virtual machine. arm64 hosts don't have the flaw. We found it ourselves, and know of nobody who has used it.
 
 ### Changed
 
 - While the machine rested, Rootstock looked which ways the branches of programs go, and translated the same code once more by that, for the next start. It no longer does, which saves 40 to
   70 seconds of processor time in a new machine's first hour. What was translated so took a fifth more room, and no program that we timed was steadily faster by it.
-  The first start after the update translates everything anew.
+
+### Known limits
+
+- On a guest kernel with 48 bits of address, as most distributions' have, about one start in 128 of a program built with Go 1.26 or later is hundreds of times slower and may seem to hang. It has been so since these kernels start, in 0.1.0-beta.6, and
+  [README.md](README.md#known-limits) says why. macOS isn't affected.
+- macOS can stand still for moments, as single virtual processors wait for the translation file. The longest that we saw: 1.8 s, soon after a machine went on that had been suspended
+  under 0.1.0-beta.5, on a busy host whose disk is reached over the network.
+- In a virtual machine that is itself a guest, as at cloud providers, the system may stall for moments and could, rarely, run wrong: on one such host, interrupts that go to several virtual processors at once seemed to arrive late or not at all.
+- Pairs of LDXR and STXR that take the first node off a list still stop the other virtual processors, for some microseconds each.
+- With a watchpoint set, a program is slow while it uses memory near the watched address.
+- On arm64 hosts a debugger in a guest can't step through a program, and has no watchpoints.
+
+[README.md](README.md#known-limits) has the whole list.
 
 ## 0.1.0-beta.10 - 2027-01-02
 
