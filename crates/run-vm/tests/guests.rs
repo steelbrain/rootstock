@@ -118,7 +118,8 @@ mod tests {
     struct Translated {
         /// So many bytes of the batches were read.
         read: usize,
-        /// The words that a page's units are entered at, by the page's digest and its context.
+        /// The words that a page's units are entered at, by the translator that made them, the page's digest and its context. With
+        /// `ROOTSTOCK_BEFORE` there are two of these, and neither can take what the other one left.
         words: BTreeMap<Vec<u8>, BTreeSet<u32>>,
     }
 
@@ -147,6 +148,7 @@ mod tests {
                     let four = of[at..at + 4].try_into().unwrap();
                     u32::from_le_bytes(four) as usize
                 };
+                let translator = &head[8..24];
                 let rows = batch + 80;
                 let mut end = rows + 40 * number(head, 64);
                 let rows = bytes.get(rows..end);
@@ -162,7 +164,7 @@ mod tests {
                     let record = Arc::new(bytes.get(from..end).ok_or_else(odd)?.to_vec());
                     let there = self
                         .words
-                        .entry([&row[..8], &row[16..20]].concat())
+                        .entry([translator, &row[..8], &row[16..20]].concat())
                         .or_default();
                     let mut taken = 0;
                     for unit in Image::all_of(&record, 0) {
