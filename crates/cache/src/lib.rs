@@ -465,8 +465,9 @@ struct Inner {
     places: Places,
     /// Units that have gone, by [`Why`].
     gone: [u64; 6],
-    /// As [`RoomLeft::back`].
+    /// As [`RoomLeft::back`] and [`RoomLeft::forgotten`].
     back: u64,
+    forgotten: u64,
     /// For [`RoomLeft::soon`].
     watch: soon::Watch,
     slept: u64,
@@ -532,8 +533,9 @@ struct Gone {
     digest: Option<PageDigest>,
     /// Its [`Page::used`], or 0 once it has come back.
     used: u64,
-    /// Its [`Page::owed`], or 0 once it has come back.
+    /// The [`Page::owed`] of its page at this address, or 0 once that has come back.
     owed: u32,
+    va_page: u64,
 }
 
 struct Changed {
@@ -573,8 +575,12 @@ pub struct RoomLeft {
     pub notes: u64,
     /// How many units ever went to make room for notes, and for code.
     pub gone: [u64; 2],
-    /// How many were placed in a page that had lost as many so. Too few if more pages went than are remembered.
+    /// How many were placed in a page that had lost as many so: in the same frame, at the same address. One that is made for another frame or address
+    /// isn't among them, as it would be made with any room.
     pub back: u64,
+    /// How many of those that went can't be told any more if they come back, as more pages went than are remembered, or the same frame's page at
+    /// another address. So `back` is too low by this many at most.
+    pub forgotten: u64,
     /// Of the units that went so, one of a thousand: how many of them came again within some 10 s. Those that nobody had used for longest, those that lay
     /// in the way of another, and those of which only a block lay there.
     pub soon: Soon,
@@ -1150,6 +1156,7 @@ impl Cache {
                     old_bytes: 0,
                     gone: [0; 6],
                     back: 0,
+                    forgotten: 0,
                     watch: soon::Watch::new(),
                     slept: 0,
                     taken_over: 0,
@@ -1882,7 +1889,7 @@ impl Cache {
             let (now, most) = (inner.tagged.len(), inner.most_remembered());
             regret::filled(regret::Bound::Tagged, now as u64, most as u64);
             if now >= most
-                && let Some(gone) = inner.tagged.remove_next()
+                && let Some((gone, _)) = inner.tagged.remove_next()
             {
                 regret::thrown(regret::Bound::Tagged, regret::hash(&[gone]));
             }
@@ -2378,6 +2385,7 @@ impl Cache {
             notes: percent(Why::Notes, 0),
             gone: [Why::Notes, Why::Code].map(|why| inner.gone[why as usize]),
             back: inner.back,
+            forgotten: inner.forgotten,
             soon: inner.watch.soon,
         }
     }
@@ -3326,8 +3334,13 @@ impl Inner {
             let asleep = self.runs.is_some();
             let gone = self.made_room.get_mut(key.frame);
             let (used, owed) = gone.map_or((0, 0), |gone| {
-                let Gone { used, owed, .. } = gone;
-                (core::mem::take(used), core::mem::take(owed))
+                let its = gone.va_page == key.va_page;
+                let owed = if its {
+                    core::mem::take(&mut gone.owed)
+                } else {
+                    0
+                };
+                (core::mem::take(&mut gone.used), owed)
             });
             if used != 0 {
                 let next = self.unused_longest(level..level + 1, LOOKS, |_| false);
@@ -3842,14 +3855,16 @@ impl Inner {
         let (now, most) = (self.made_room.len(), self.most_remembered());
         regret::filled(regret::Bound::Digests, now as u64, most as u64);
         if now >= most
-            && let Some(gone) = self.made_room.remove_next()
+            && let Some((frame, gone)) = self.made_room.remove_next()
         {
-            regret::thrown(regret::Bound::Digests, regret::hash(&[gone]));
+            self.forgotten += u64::from(gone.owed);
+            regret::thrown(regret::Bound::Digests, regret::hash(&[frame]));
         }
         let gone = Gone {
             digest,
             used: 0,
             owed: 0,
+            va_page: key.va_page,
         };
         let gone = self.made_room.get_or_insert_with(key.frame, || gone);
         // The words are the same as long as this is here.
@@ -3862,6 +3877,10 @@ impl Inner {
         if let Some(page) = self.pages.get_mut(key) {
             page.owed += units;
         } else if let Some(gone) = self.made_room.get_mut(key.frame) {
+            if gone.va_page != key.va_page {
+                self.forgotten += u64::from(core::mem::take(&mut gone.owed));
+                gone.va_page = key.va_page;
+            }
             gone.owed += units + before;
         }
     }

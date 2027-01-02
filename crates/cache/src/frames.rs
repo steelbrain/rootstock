@@ -95,13 +95,14 @@ impl<V> Frames<V> {
         }
     }
 
-    /// Removes the frame behind the one that this removed last, so that each has its turn.
-    pub(crate) fn remove_next(&mut self) -> Option<u64> {
+    /// Removes the frame behind the one that this removed last, so that each has its turn, and gives what was noted for it.
+    pub(crate) fn remove_next(&mut self) -> Option<(u64, V)> {
         let next = self.of.range(self.next..).next();
         let (&frame, _) = next.or_else(|| self.of.first_key_value())?;
-        self.remove(frame);
         self.next = frame + 1;
-        Some(frame)
+        let value = self.of.remove(&frame)?;
+        self.counts.set(frame, |count| count - 1);
+        Some((frame, value))
     }
 
     pub(crate) fn clear(&mut self) {
@@ -154,7 +155,7 @@ mod tests {
         }
         let absent = frames.absent();
         for (gone, comes) in [(1, 1), (2, 7), (3, 2), (4, 0), (7, 9), (9, 3), (0, 5)] {
-            assert_eq!(frames.remove_next(), Some(gone * PAGE));
+            assert_eq!(frames.remove_next(), Some((gone * PAGE, ())));
             assert!(absent.has(gone * PAGE));
             frames.get_or_insert_with(comes * PAGE, || ());
         }

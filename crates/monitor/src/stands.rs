@@ -301,6 +301,7 @@ mod on {
     fn tell_of_room(cache: &Cache, us: impl Fn(u64) -> u64, now: Option<(u64, u64)>) {
         static GONE: AtomicU64 = AtomicU64::new(0);
         static BACK: AtomicU64 = AtomicU64::new(0);
+        static FORGOTTEN: AtomicU64 = AtomicU64::new(0);
         let room = cache.room();
         host::note_ends(&room);
         let RoomLeft {
@@ -308,14 +309,16 @@ mod on {
             notes,
             gone,
             back,
+            forgotten,
             soon,
         } = room;
         let gone = gone[0] + gone[1];
         let went = gone - GONE.swap(gone, Relaxed);
         let back = back - BACK.swap(back, Relaxed);
+        let forgotten = forgotten - FORGOTTEN.swap(forgotten, Relaxed);
         let [(code, at), (room, until)] = [Took::Code, Took::Room].map(|what| cache.longest(what));
         log::log!(
-            "monitor: in the same time: {went} units went to make room; the room for programs' code is {programs} % full, that for the kernel's {kernel} % and that for notes {notes} %; {back} units came back that had gone so; the longest that a vCPU heard nothing as it got new code was {} us, until {}, and as it made room for some {} us, until {}",
+            "monitor: in the same time: {went} units went to make room; the room for programs' code is {programs} % full, that for the kernel's {kernel} % and that for notes {notes} %; {back} units came back that had gone so, and {forgotten} are forgotten, so nobody will see it if they do; the longest that a vCPU heard nothing as it got new code was {} us, until {}, and as it made room for some {} us, until {}",
             us(code),
             When { at, now },
             us(room),

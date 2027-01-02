@@ -224,6 +224,55 @@ fn units_that_come_back_after_they_went_for_room_are_counted() {
     assert_eq!(back, 4 * gone.len() as u64);
 }
 
+/// Otherwise a program that begins elsewhere looks like one that the room is too small for: its code is made for the new address in any case.
+#[test]
+fn a_page_that_comes_at_another_address_has_not_come_back() {
+    let full = Full::new();
+    let cache = &full.b.cache;
+    let first = full.pages.load(Ordering::Relaxed);
+    let place = |key: Key| (0..4).for_each(|word| _ = full.place(0, key, piece(word, 0), 64));
+    (0..4_000).for_each(|n| place(page(first + n)));
+    let is_there = |n: &u64| cache.inner.lock().pages.contains_key(&page(first + n));
+    let gone: Vec<u64> = (0..100).filter(|n| !is_there(n)).collect();
+    let before = cache.room().back;
+    for &n in &gone {
+        let key = page(first + n);
+        place(Key {
+            va_page: key.va_page ^ 1 << 20,
+            ..key
+        });
+    }
+    assert!(gone.len() > 50, "{} went", gone.len());
+    assert_eq!(cache.room().back, before);
+}
+
+/// Who reads the log is to know how far the count of those that came back may be off.
+#[test]
+fn what_went_and_is_forgotten_is_counted() {
+    let full = Full::new();
+    let cache = &full.b.cache;
+    let first = full.pages.load(Ordering::Relaxed);
+    // The second time each page is one at another address, whose debt takes the place of the first one's.
+    for (n, moved) in (0..4_000).flat_map(|n| [(n, 0), (n, 1 << 20)]) {
+        let key = page(first + n);
+        let key = Key {
+            va_page: key.va_page ^ moved,
+            ..key
+        };
+        (0..4).for_each(|word| _ = full.place(0, key, piece(word, 0), 64));
+    }
+    let now = cache.room();
+    let inner = cache.inner.lock();
+    let owed = |owed: u32| u64::from(owed);
+    let known: u64 = inner.made_room.values().map(|gone| owed(gone.owed)).sum();
+    let lacking: u64 = inner.pages.values().map(|page| owed(page.owed)).sum();
+    let went: u64 = now.gone.iter().sum();
+    assert_eq!(went, now.back + now.forgotten + known + lacking);
+    let (forgotten, most) = (now.forgotten, inner.most_remembered());
+    std::println!("{forgotten} of {went} are forgotten, with {most} pages at most");
+    assert!(forgotten > 1_000, "{forgotten} are forgotten");
+}
+
 // Only there is a clock.
 #[cfg(target_arch = "x86_64")]
 #[test]
