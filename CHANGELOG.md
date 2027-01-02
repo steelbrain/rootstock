@@ -8,6 +8,12 @@ QEMU, must have the same one.
 
 ## Unreleased
 
+### Security
+
+- **A program in the guest could take over the guest's kernel, and the monitor beside it.** On x86-64 hosts a program that was written for it could change the registers of what ran on another virtual processor, and have code of its own choice run that
+  the monitor trusted too far. Now each virtual processor sees its own registers alone, and the monitor takes nothing for granted that a program can change: a program that tries has an exception, and nobody else notices. The host was never in reach by this, as its border
+  is that of the virtual machine, which KVM and the CPU keep. All earlier versions have the flaw. Update if programs run in your guest that you don't trust.
+
 ### Changed
 
 - While the machine rested, Rootstock looked which ways the branches of programs go, and translated the same code once more by that, for the next start. It no longer does, which saves 40 to

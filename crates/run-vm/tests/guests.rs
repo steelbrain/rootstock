@@ -1045,9 +1045,33 @@ mod tests {
         }
     }
 
-    fn all_parts(wide: Wide) -> String {
-        let number = CASES.iter().position(|of| of.name == "parts").unwrap();
+    /// Each vCPU's registers are where its own programs can write them, and may be the kernel's at any moment. So no other vCPU's program may come there.
+    #[test]
+    #[ignore = "needs /dev/kvm, the monitor and the ARM programs: cargo xtask vm; not in QEMU: it has no wide machine"]
+    fn a_program_has_no_way_to_another_vcpus_registers() {
+        let both = [
+            console_and_log("window").0,
+            wide_case("window", Wide::Always).console,
+        ];
+        for console in both {
+            assert!(console.contains(": 0 of 14 accesses"), "{console}");
+        }
+    }
+
+    /// And what it does to its own return stack is its own misfortune.
+    #[test]
+    #[ignore = "needs /dev/kvm, the monitor and the ARM programs: cargo xtask vm; in QEMU too"]
+    fn a_program_that_wrecks_its_return_stack_has_an_exception_and_others_go_on() {
+        let (console, log) = console_and_log("window");
+        assert!(console.contains(": 10 of 10 were"), "{console}\n{log}");
+        assert_eq!(log.matches(judge::ASTRAY).count(), 1, "{log}");
+    }
+
+    /// Runs one of the cases with a kernel that has 48 bits of address.
+    fn wide_case(case: &str, wide: Wide) -> Outcome {
+        let number = CASES.iter().position(|of| of.name == case).unwrap();
         let mut machine = Machine::new(flat(&file("ROOTSTOCK_MONITOR")).unwrap());
+        machine.cpus = CASES[number].cpus;
         machine.wide = wide;
         machine.heap = HEAP;
         machine.ram = Span {
@@ -1057,7 +1081,11 @@ mod tests {
         machine.load.push((LOAD, file("ROOTSTOCK_BARE_WIDE")));
         machine.arm_entry = LOAD;
         machine.arm_x0 = (PROGRAMS.len() + number) as u64;
-        let outcome = machine.run().unwrap();
+        machine.run().unwrap()
+    }
+
+    fn all_parts(wide: Wide) -> String {
+        let outcome = wide_case("parts", wide);
         println!("{}{:?}", outcome.console, outcome.took);
         let told = outcome
             .console
@@ -1139,6 +1167,9 @@ mod tests {
     /// what a test that passes has said is shown nowhere but with `--success-output=immediate`: then this says how much was compared.
     fn is_right(outcome: &Outcome) -> bool {
         judge::note_forgotten(&outcome.log);
+        if outcome.log.contains(judge::ASTRAY) {
+            return false;
+        }
         // Four from `lay` on are parts of units that nobody could compare. What an earlier start made them by, nobody may know any more. A fault
         // that moves instructions isn't seen in these.
         const WHAT: [&str; 11] = [
@@ -2297,7 +2328,9 @@ mod tests {
 
     /// Runs one of the cases, and gives what it says.
     fn goes_through(case: &str) -> String {
-        console_and_log(case).0
+        let (console, log) = console_and_log(case);
+        assert!(!log.contains(judge::ASTRAY), "{console}\n{log}");
+        console
     }
 
     /// The same, and what the monitor's log says.

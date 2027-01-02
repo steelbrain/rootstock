@@ -5,6 +5,9 @@
 //! `Private` would be. Ring 0's has all three parts, and the return stack of EL1. PAN forbids ring 0
 //! the pages of ring 3, so the monitor uses its own window, or the address among all of its memory.
 //!
+//! Ring 0's window has all vCPUs. Ring 3's has the vCPU alone that it is on: each has [tables of its own](make_own) for the monitor's
+//! slot, so a program can write to no other vCPU's registers, which may be the kernel's at that moment.
+//!
 //! | From a vCPU's place in a window | What |
 //! |---|---|
 //! | 0x1000 | [`Vcpu`] |
@@ -21,17 +24,17 @@ use core::sync::atomic::{
 use abi::Registers;
 use cache::MarkSet;
 use el1::Place;
-use state::{Cpu, Private, Shown, Vcpu};
+use state::{Cpu, Shown, Vcpu};
 use unit::Ctx;
 
 use crate::heap::{reach, zeroed};
 use crate::layout::{self, Layout, PAGE};
 use crate::lock::Once;
-use crate::paging::{CONSTANTS, DATA, Error, USER_CONSTANTS, USER_DATA, map};
-use crate::{code, log};
+use crate::paging::{CONSTANTS, DATA, Error, USER_CONSTANTS, USER_DATA, map, map_own};
+use crate::{code, log, percpu};
 
 /// Between one vCPU's place and the next.
-const STRIDE: u64 = 0x40000;
+pub(crate) const STRIDE: u64 = 0x40000;
 pub(crate) const VCPU: u64 = 0x1000;
 const RETURNS: u64 = 0x8000;
 const RETURNS_LEN: u64 = 0x10000;
@@ -67,7 +70,7 @@ struct Memory {
 
 static MEMORY: Once<Memory> = Once::new();
 
-/// Makes both windows under the table `root`.
+/// Makes the memory, and ring 0's window under the table `root`.
 pub(crate) fn make(root: u64, l: &Layout, cpus: u32) -> Result<(), Error> {
     let cpus = u64::from(cpus);
     let block = |bytes: u64| {
@@ -82,26 +85,12 @@ pub(crate) fn make(root: u64, l: &Layout, cpus: u32) -> Result<(), Error> {
         shown: block((cpus + 1) * size_of::<Registers>() as u64)?,
         alive: block((cpus + 1) * abi::ALIVE_STEP)?,
     };
-    let (cpu, shown, private) = (
-        size_of::<Cpu>() as u64,
-        size_of::<Shown>() as u64,
-        size_of::<Private>() as u64,
-    );
     for n in 0..cpus {
         let at = memory.vcpus + n * size_of::<Vcpu>() as u64;
-        let [user, kernel] = l.windows.map(|window| window + n * STRIDE);
+        let kernel = l.windows[El::El1 as usize] + n * STRIDE;
         let returns = memory.returns + n * 2 * RETURNS_LEN;
         for (va, pa, len, flags) in [
-            (user + VCPU, at, cpu, USER_DATA),
-            (user + VCPU + cpu, at + cpu, shown, USER_CONSTANTS),
-            (user + RETURNS, returns, RETURNS_LEN, USER_DATA),
-            (
-                user + MARKS,
-                memory.marks + n * MARKS_LEN,
-                MARKS_LEN,
-                USER_CONSTANTS,
-            ),
-            (kernel + VCPU, at, cpu + shown + private, DATA),
+            (kernel + VCPU, at, size_of::<Vcpu>() as u64, DATA),
             (kernel + RETURNS, returns + RETURNS_LEN, RETURNS_LEN, DATA),
             (
                 kernel + MARKS,
@@ -110,7 +99,7 @@ pub(crate) fn make(root: u64, l: &Layout, cpus: u32) -> Result<(), Error> {
                 CONSTANTS,
             ),
         ] {
-            // SAFETY: the tables are new, and what ring 3 gets is its own vCPU's part.
+            // SAFETY: the tables are new, and ring 0's alone.
             unsafe { map(root, va, pa, len, flags)? };
         }
     }
@@ -122,6 +111,43 @@ pub(crate) fn make(root: u64, l: &Layout, cpus: u32) -> Result<(), Error> {
     );
     MEMORY.set(memory);
     Ok(())
+}
+
+/// Makes each vCPU a top-level table, one behind the other: all that the monitor's slot has under `root`, ring 3's window of that vCPU, and [its
+/// own data](percpu::alias). Gives where the first is.
+///
+/// Most tables below are everybody's, so this comes behind all that makes some under `root`.
+pub(crate) fn make_own(root: u64, l: &Layout, cpus: u32) -> Result<u64, Error> {
+    let memory = MEMORY.get();
+    let (cpu, shown) = (size_of::<Cpu>() as u64, size_of::<Shown>() as u64);
+    let frames = (cpus as usize).next_power_of_two();
+    let tops = zeroed(frames.ilog2() as usize).ok_or(Error::Memory)?;
+    for n in 0..u64::from(cpus) {
+        let top = tops + n * PAGE;
+        let user = l.windows[El::El0 as usize] + n * STRIDE;
+        percpu::alias((root, top), l, n as u32)?;
+        let at = memory.vcpus + n * size_of::<Vcpu>() as u64;
+        for (va, pa, len, flags) in [
+            (user + VCPU, at, cpu, USER_DATA),
+            (user + VCPU + cpu, at + cpu, shown, USER_CONSTANTS),
+            (
+                user + RETURNS,
+                memory.returns + n * 2 * RETURNS_LEN,
+                RETURNS_LEN,
+                USER_DATA,
+            ),
+            (
+                user + MARKS,
+                memory.marks + n * MARKS_LEN,
+                MARKS_LEN,
+                USER_CONSTANTS,
+            ),
+        ] {
+            // SAFETY: the tables are this vCPU's, and so is what ring 3 gets.
+            unsafe { map_own((root, top), va, pa, len, flags)? };
+        }
+    }
+    Ok(tops)
 }
 
 /// vCPU `number`'s registers, where code of `el` has them.

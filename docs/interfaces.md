@@ -383,7 +383,7 @@ pub enum Next { Resume, Goto(u64), Leave }   // Resume: after the instruction, o
 pub enum AfterFault { Next(Next), ByHand }   // ByHand: the runtime has the instruction done through `read` and `write`, and goes on behind it
 /// The CPU's registers, raw, as a host's assembly saves and loads them. What they mean is the runtime's to say.
 #[repr(C, align(64))] pub struct Frame { pub v: [[u64; 2]; 32], pub gpr: [u64; 16], pub rip: u64, pub eflags: u64, pub mxcsr: u64 }
-pub enum Left { Stub(Stub), Back, Fault(Option<Access>), Float, Interrupted }                // why translated code stopped; None: the CPU told no address
+pub enum Left { Stub(Stub), Back, Fault(Option<Access>), Float, Astray, Interrupted }        // why translated code stopped; None: the CPU told no address
 pub struct Access { pub va: u64, pub write: bool }                                      // the first address that failed
 /// All that an instruction done by hand needs: `xlate::access` takes it, on an arm64 host too.
 pub trait Memory {
@@ -413,6 +413,7 @@ pub trait Host: Memory {
     fn exception(&mut self, vcpu: &mut Vcpu, e: Exception) -> Next;                     // svc, hvc, brk, undefined, eret, no code at pc, unaligned access, the end of a step, a breakpoint
     fn to_step(&mut self, vcpu: &mut Vcpu) -> Option<bool>;                             // PSTATE.SS of a vCPU whose context has `single_step`. None: steps are off where it is now, and the bit is gone
     fn has_stepped(&mut self, vcpu: &mut Vcpu);                                         // clears it
+    fn may_stray(&mut self, at: u64) -> bool;                                           // for Left::Astray and any address that no unit has: the program gets an undefined instruction. false: run ends, as for a mistake of ours
     fn breakpoints(&mut self, vcpu: &Vcpu) -> [Option<u64>; 6];                         // of a vCPU whose context has `points`, each time that it comes from the host. The host sees to its watchpoints as well
     fn data_fault(&mut self, vcpu: &mut Vcpu, word: u32, va: u64, write: bool) -> AfterFault;   // of the instruction `word`, at `pc`
     fn sys_read(&mut self, vcpu: &mut Vcpu, r: SysReg) -> Option<u64>;                  // None: undefined
@@ -1222,11 +1223,26 @@ CPU thread runs an x86 vCPU instead. It owns the KVM (later Hyper-V) calls, the 
 
 11. **PAN forbids ring 0 the pages of ring 3**, the `Cpu` and the lookup tables among them. So those have two addresses, one for each ring, and `rbp` and
     `lookup` change with the level. Translated code does not notice.
-    **Coming from ring 3, the monitor takes from `Cpu` only what an ARM program could set itself** (X, V, SP, PC, flags, FPCR, FPSR, TPIDR_EL0, the exclusive monitor), and never a pointer.
-    **A wild store of an ARM program reaches nothing that another program or the kernel uses later**: ring 3 can write its own `Cpu` part and its own return stack, and
-    only read `Shown`, the lookup tables and translated code. The monitor writes those through ring 0's addresses.
+    **Each vCPU sees its own `Cpu` and return stacks alone.** Every vCPU has top tables of its own, and the monitor's half of them has for ring 3 only the pages of this vCPU, the lookup tables and the code. So no program reaches
+    another vCPU's registers, and no TLB entry for them can be left from anywhere, as no CPU runs on tables that have them. It costs 4 to 9 pages for each vCPU at the start, and nothing at a change of address space.
+    **What ring 3 can write, the monitor believes no further than this.** It is the `Cpu` of this vCPU, EL0's return stack, and three words behind the `Cpu` for the way out:
+
+    | What | What is made of it |
+    |---|---|
+    | `x`, `v`, `sp`, `tpidr_el0`, `flags`, `fpcr`, `fpsr`, `qc`, `excl_addr`, `excl_val` | Registers of the program's, which it can set by its own instructions. Of `flags` only N, Z, C and V are taken, and of `fpcr` the rounding and the modes, each by its own bits |
+    | `dit` | The one bit, for SPSR |
+    | `pc` | Written anew by the runtime before it is used, but where a program is astray (below): then it is the address in its exception |
+    | `scratch`, `rounds`, `work` | Nothing. A unit writes what it reads there, in the same instruction of ARM's |
+    | `seconds` | How soon a jump leaves for the runtime |
+    | `rcx`, `r11` and the address behind a stub's call, and the same three for [`land`](../crates/monitor/src/way.rs) | Registers of the program's frame. The address is good only if it is in EL0's code, and the exit or the site that it names only if the cache has one there: then the unit's own record says where it leads |
+    | The return stack | Ring 3 alone goes by it. The monitor sets where it begins, and never reads what is on it |
+
+    Nothing of it is an address, a length or a level for ring 0. `Shown`, the marks, the lookup tables and the code are to be read alone, and `Private` isn't there.
+    **Ring 3 may run any code of x86's.** A program that writes to its own return stack can return to any byte that ring 3 may run. So each way into ring 0 takes nothing of what was there for granted: it loads its stack and the base of `gs` by itself, without a branch that
+    asks whence it came; the flags that matter are cleared; and a debug exception, an NMI, a double fault and a machine check have stacks of their own, as they may come before the first instruction of another way in is done. Nothing goes to ring 3 by `iretq` at an address outside of EL0's code. A program
+    that is where no code of ours leads, or that does what no unit does, has ended in `Left::Astray`, and gets the exception of an undefined instruction. So a wild store of a program is that program's misfortune, and nobody else's.
 12. **The monitor's memory that ring 3 must reach** (the `Cpu`, the return stack, lookup tables, translated code) sits at an address chosen at random at each start, between unmapped pages.
-    An ARM program could still hit it with a wild high address, which real ARM would refuse. That is a known weakness inside the guest; the VM's border does not depend on it. On a wide machine none can, as each access asks (section 8).
+    An ARM program can still hit its own part of it with a wild high address, which real ARM would refuse, and hurts itself alone by that (rule 11). On a wide machine none can, as each access asks (section 8).
     **A wild store of the ARM kernel (ring 0) can hit any of the monitor's memory.** What limits it: the monitor's text and tables of constants are read-only with CR0.WP set, its data and
     stacks lie between unmapped pages in the random slot, and a fault with an address in the slot stops the VM with a message. Test builds also check a sum of the monitor's text and a mark
     at both ends of each data block at every exit.

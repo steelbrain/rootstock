@@ -113,7 +113,7 @@ global_asm!(
 
 unsafe extern "C" {
     #[link_name = "__image"]
-    static IMAGE: u8;
+    pub(crate) static IMAGE: u8;
     #[link_name = "__ro"]
     static CONSTANTS_START: u8;
     #[link_name = "__rw"]
@@ -147,8 +147,10 @@ pub(crate) fn first_stack() -> (u64, u64) {
 static TABLES: AtomicU64 = AtomicU64::new(0);
 static AREAS: AtomicU64 = AtomicU64::new(0);
 static ENTRY: AtomicU64 = AtomicU64::new(0);
-/// Tables that hold the monitor's slot and nothing else, for good.
+/// Tables that hold the monitor's slot and nothing else, for good: without any vCPU's window for ring 3, and one behind the other each
+/// vCPU's own, with its window alone.
 static BARE: AtomicU64 = AtomicU64::new(0);
+static OWN: AtomicU64 = AtomicU64::new(0);
 static BOOT: AtomicU64 = AtomicU64::new(0);
 /// Where the memory for code begins, if that was for us to say, else 0.
 static BORDER: AtomicU64 = AtomicU64::new(0);
@@ -172,9 +174,15 @@ pub(crate) fn text() -> &'static [u8] {
     unsafe { core::slice::from_raw_parts(&raw const IMAGE, len as usize) }
 }
 
-/// The top-level table with nothing but the monitor's slot, by its physical address.
+/// The top-level table with nothing but the monitor's slot, by its physical address. Ring 3 can reach no vCPU's registers by it.
 pub(crate) fn bare() -> u64 {
     BARE.load(Relaxed)
+}
+
+/// The same for vCPU `number`, whose ring 3 reaches its own registers by it.
+pub(crate) fn own(number: u32) -> u64 {
+    assert!(number < boot().cpus, "no vCPU of the guest's");
+    OWN.load(Relaxed) + u64::from(number) * PAGE
 }
 
 /// How many bytes the heap got and how many the code, if that was for us to say.
@@ -369,6 +377,18 @@ fn tables(b: &Boot, boot: u64, l: &Layout) -> Result<u64, paging::Error> {
     guest::make(b, l, bare)?;
     apart::make(l, bare)?;
     BARE.store(bare, Relaxed);
+    // What the tests map is for all vCPUs, so the tables for it are.
+    #[cfg(feature = "selftest")]
+    for gib in crate::selftest::GIBS {
+        // SAFETY: as above.
+        unsafe { paging::lead_to(bare, (l.slot as u64 * 512 + gib) * GIB)? };
+    }
+    // Behind all else, as each is a copy of what is there.
+    OWN.store(vcpus::make_own(bare, l, b.cpus)?, Relaxed);
+    for number in b.cpus..b.cpus + b.own_cpus {
+        percpu::alias((bare, bare), l, number)?;
+    }
+    paging::is_copied(bare);
     let slot = l.slot as u64 * 8;
     // SAFETY: both tables are ours, and the VMM's own is where CR3 says.
     unsafe {
@@ -428,8 +448,13 @@ unsafe extern "C" fn main(area: u64, number: u64) -> ! {
     while ONLINE.load(Acquire) == 0 {
         core::hint::spin_loop();
     }
+    let tables = if number < u64::from(boot().cpus) {
+        own(number as u32)
+    } else {
+        bare()
+    };
     // SAFETY: these tables hold all that `main` and its callees use.
-    unsafe { x86::write_cr3(bare()) };
+    unsafe { x86::write_cr3(tables) };
     // SAFETY: the area is this vCPU's by its number.
     unsafe { percpu::load(area) };
     apart::come();

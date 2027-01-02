@@ -477,6 +477,7 @@ pub(crate) enum Said {
     Vector(u64),
     /// The instruction that a vCPU doesn't get beyond.
     Stands(u64),
+    Strayed,
 }
 
 /// Writes a line to the log the first time there is something to say about `what`.

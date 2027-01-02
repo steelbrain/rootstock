@@ -251,7 +251,7 @@ pub(super) fn wake(number: u32) -> ! {
 
 /// Where the case has its pages: far from all that is the monitor's.
 fn place(page: u64) -> u64 {
-    (start::image() >> 39 << 39) + (505 << 30) + page * PAGE
+    (start::image() >> 39 << 39) + (super::GIBS[1] << 30) + page * PAGE
 }
 /// Ring 3's code, a page of data, and one that isn't there.
 const CODE: u64 = 0;
@@ -828,6 +828,14 @@ pub(super) fn relay(number: u32) -> ! {
         // SAFETY: the register takes any address in this half, and nobody else uses it any more.
         unsafe { x86::wrmsr(x86::MSR_LSTAR, &raw const case_over as u64) };
         let roots = ROOTS.each_ref().map(|root| root.load(SeqCst));
+        // The first vCPU is done with them, and each has an entry of its own for the monitor.
+        let slot = (start::image() >> 39 & 511) * 8;
+        // SAFETY: the table that this vCPU is on.
+        let its = unsafe { heap::reach((own & ADDRESS) + slot).cast::<u64>().read() };
+        for root in roots {
+            // SAFETY: a table of ours that nobody is on.
+            unsafe { heap::reach(root + slot).cast::<u64>().write(its) };
+        }
         let (few, many) = roots.split_at(PROGRAMS);
         first(
             "the first turn on another vCPU, of 2560 calls",

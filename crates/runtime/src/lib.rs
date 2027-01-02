@@ -442,11 +442,32 @@ impl<'a> Runtime<'a> {
         if self.steps {
             self.begin_step(vcpu, host);
         }
-        let way = self.inside(vcpu, host, translator);
+        let way = match self.inside(vcpu, host, translator) {
+            Way::Stop(Stopped::Lost(at)) => self.strayed(vcpu, host, at),
+            way => way,
+        };
         if self.steps {
             self.end_step(vcpu, host, &way);
         }
         way
+    }
+
+    /// The vCPU is at a host address that no unit leads to. A program can have brought that about by itself, as its return stack is where it can
+    /// write: then it has an exception for it, as where it had gone to no code. Any other time it is a mistake of ours.
+    #[cold]
+    #[inline(never)]
+    fn strayed(&mut self, vcpu: &mut Vcpu, host: &mut impl Host, at: u64) -> Way {
+        if vcpu.private.ctx.has(Ctx::EL1) || !host.may_stray(at) {
+            return Way::Stop(Stopped::Lost(at));
+        }
+        self.store_between(vcpu);
+        // What was there last. The program could have written another one.
+        let pc = vcpu.cpu.pc & !3;
+        vcpu.cpu.pc = pc;
+        after(
+            host.exception(vcpu, Exception::Undefined(0)),
+            pc.wrapping_add(4),
+        )
     }
 
     /// What a debugger wants of a vCPU before it goes on: the exception that it is to have, if one comes first.
@@ -1027,6 +1048,7 @@ impl<'a> Runtime<'a> {
             vcpu.private.ready[level].returns = self.frame.gpr[usize::from(RETURNS)];
             let rip = self.frame.rip;
             let way = match left {
+                Left::Astray => return Way::Stop(Stopped::Lost(rip)),
                 Left::Stub(Stub::Site) => {
                     let (pc, site) = (self.frame.gpr[0], SiteId(rip));
                     // One with a tag, or that isn't aligned, goes another way each time.

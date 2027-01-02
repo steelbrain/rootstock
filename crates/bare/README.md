@@ -190,6 +190,7 @@ for it, and for how long how many were at work at once; and then all that the mo
 | `sparse` | 24 programs of 200 pages are each opened for the first time, and want 1, 2 or 8 functions of each page. With `--file` they were translated in a start before, and the host reads each piece of that from a disk that takes 0.1 ms: what it costs to go there |
 | `tiny` | Two rows of numbers made into one, by a weight for each, with FPCR.FZ: ordinary numbers, denormal ones, the least normal ones, and NaNs |
 | `stops` | The timer's interrupt somewhere in a long run of the kernel's, at another place each time, with warm and with cold caches. Then a loop over numbers, alone and with a tick each millisecond: what comes after the tick is to be as quick as what was before |
+| `window` | On two vCPUs: a program goes to where the monitor has the other vCPU's registers, which the monitor for tests tells it. Each access is a fault, as on ARM |
 | `inside` | Three calls, one in the other, and in the last one something that the monitor does: a register read or written, TTBR0 written, a `TLBI` |
 
 The x86-64 kernel is in the monitor's self-tests, `src/selftest/cases.rs` of [`monitor`](../monitor), and has the parts of

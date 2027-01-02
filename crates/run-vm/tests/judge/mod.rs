@@ -134,6 +134,9 @@ fn without_ends(text: &str) -> String {
         .collect()
 }
 
+/// What the monitor's log says of a program that has gone out of its translated code. One that leaves its own return stack alone never does.
+pub(crate) const ASTRAY: &str = "went out of its translated code";
+
 /// Adds a line to the file that `ROOTSTOCK_BLIND` names if the monitor looked: which test it was, and how often it forgot which `ic`s there
 /// were. `cargo xtask vm --checks` adds them up, as nobody reads what a test that passes has said.
 pub(crate) fn note_forgotten(log: &str) {
@@ -176,6 +179,9 @@ pub(crate) fn judge(program: &Program, outcome: &Outcome, is_wide: bool) -> Opti
     }
     // From a monitor that looks: `cargo xtask vm --checks`.
     note_forgotten(&outcome.log);
+    for line in outcome.log.lines().filter(|line| line.contains(ASTRAY)) {
+        writeln!(text, "{line}").unwrap();
+    }
     for line in outcome.log.lines().filter(|line| line.contains("checks: ")) {
         println!("{line}");
         if line.contains("WRONG") {

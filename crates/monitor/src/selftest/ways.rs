@@ -11,6 +11,7 @@ use unit::{Ctx, Home, SpaceId, Stub};
 
 use super::units::{Bytes, LOAD, MOV_EAX_7, NOP, STORE, cache, find, make_cache, place};
 use super::{end, meet};
+use crate::layout::PAGE;
 use crate::paging::{USER_DATA, map};
 use crate::percpu::{features, me, taken};
 use crate::vcpus::{self, El};
@@ -136,10 +137,12 @@ impl Bench {
     }
 }
 
-/// Page tables that have the RAM as pages of ring 3, for all vCPUs, and nothing else but the monitor.
+/// Page tables that have the RAM as pages of ring 3, for all vCPUs, and nothing else but the monitor: a top-level one for each vCPU, one behind
+/// the other.
 fn make_tables() {
     let (boot, slot) = (start::boot(), layout::get().slot as u64 * 8);
-    let Some(root) = heap::zeroed(0) else {
+    let order = boot.cpus.next_power_of_two().ilog2() as usize;
+    let Some(root) = heap::zeroed(order) else {
         log::crash(format_args!("no memory"))
     };
     for (at, len) in guest::parts(boot) {
@@ -147,18 +150,23 @@ fn make_tables() {
         let done = unsafe { map(root, at, boot.guest_physical(at), len, USER_DATA) };
         assert!(done.is_ok(), "{done:?}");
     }
-    // SAFETY: the table that this vCPU is on.
-    let ours = unsafe { heap::reach(start::bare() + slot).cast::<u64>().read() };
-    // SAFETY: the new table's own entry.
-    unsafe { heap::reach(root + slot).cast::<u64>().write(ours) };
+    for number in (0..boot.cpus).rev() {
+        let own = root + u64::from(number) * PAGE;
+        // SAFETY: the first one has all but the slot by now, and is done last itself.
+        unsafe { heap::reach(own).copy_from(heap::reach(root), PAGE as usize) };
+        // SAFETY: the table that the vCPU came on.
+        let its = unsafe { heap::reach(start::own(number) + slot).cast::<u64>().read() };
+        // SAFETY: the new table's own entry.
+        unsafe { heap::reach(own + slot).cast::<u64>().write(its) };
+    }
     ROOT.store(root, Release);
 }
 
 static ROOT: AtomicU64 = AtomicU64::new(0);
 
-fn use_tables() {
-    // SAFETY: the monitor's slot is the same in all tables.
-    unsafe { x86::write_cr3(ROOT.load(Acquire)) };
+fn use_tables(number: u32) {
+    // SAFETY: the monitor's slot is the same in all tables of a vCPU.
+    unsafe { x86::write_cr3(ROOT.load(Acquire) + u64::from(number) * PAGE) };
 }
 
 pub(super) fn run(number: u32) -> ! {
@@ -167,7 +175,7 @@ pub(super) fn run(number: u32) -> ! {
         make_tables();
     }
     meet();
-    use_tables();
+    use_tables(number);
     // SAFETY: this vCPU's own, and the only reference to it.
     let vcpu = unsafe { &mut *vcpus::vcpu(number, El::El1) };
     let mut b = Bench {
@@ -210,6 +218,7 @@ pub(super) fn run(number: u32) -> ! {
     b.el = El::El0;
     b.vcpu.private.ctx = Ctx(0);
     out_of_bounds(&mut b);
+    spoiled(&mut b);
     end(number)
 }
 
@@ -906,6 +915,18 @@ fn out_of_bounds(b: &mut Bench) {
         frame.gpr[7] = at;
         assert_eq!(b.enter(&mut frame), fault(at, write));
     }
+    // What another vCPU's programs may reach, and may write for the most part.
+    for other in (0..start::boot().cpus).filter(|&other| other != number) {
+        let its = vcpus::vcpu(other, El::El0) as u64;
+        let stack = vcpus::returns(other, El::El0);
+        for at in [its, its + 4096, stack.start, stack.end - 16] {
+            for (bytes, write) in [(&LOAD[..], false), (&STORE[..], true)] {
+                let mut frame = b.frame(Bytes::of(bytes));
+                frame.gpr[7] = at;
+                assert_eq!(b.enter(&mut frame), fault(at, write));
+            }
+        }
+    }
     // jmp rdi, to where nothing is, to its own data, to EL1's code
     for at in [NOWHERE, user, b.ram(), code::range(El::El1).start] {
         let mut frame = b.frame(Bytes::of(&[0xff, 0xe7]));
@@ -922,12 +943,266 @@ fn out_of_bounds(b: &mut Bench) {
     assert_eq!(next.gpr[0], 1);
 }
 
+/// What nobody asks for and nothing holds back, an NMI above all, may come where ring 3 has just been left: with its `gs`, and its stack.
+fn beside_gs() {
+    static CAME: AtomicU64 = AtomicU64::new(0);
+    macro_rules! comes {
+        ($how:literal, $bad:ident) => {{
+            let before = CAME.load(SeqCst);
+            let (old, after): (u64, u64);
+            // SAFETY: the vector's stack is its own, its hook returns, and then all is as it was.
+            unsafe {
+                asm!(
+                    "pushfq",
+                    "cli",
+                    "mov rsi, rsp",
+                    "rdgsbase r8",
+                    "wrgsbase {bad}",
+                    "mov rsp, {bad}",
+                    $how,
+                    "mov edi, 1000000",
+                    "2:",
+                    "pause",
+                    "sub edi, 1",
+                    "jz 3f",
+                    "cmp [{came}], {before}",
+                    "je 2b",
+                    "3:",
+                    "rdgsbase r9",
+                    "mov rsp, rsi",
+                    "wrgsbase r8",
+                    "popfq",
+                    bad = in(reg) $bad,
+                    came = in(reg) CAME.as_ptr(),
+                    before = in(reg) before,
+                    inout("rax") 1_u64 << 14 | 4 << 8 => _,
+                    inout("rdx") u64::from(me().number) => _,
+                    inout("rcx") 0x830_u64 => _,
+                    out("rsi") _,
+                    out("rdi") _,
+                    out("r8") old,
+                    out("r9") after,
+                )
+            };
+            assert_eq!(CAME.load(SeqCst), before + 1, $how);
+            assert_eq!(after, old, $how);
+        }};
+    }
+    if me().number != 0 {
+        return;
+    }
+    me().hook.set(Some(|f| {
+        let is_it = [1, 2, 18].contains(&f.vector);
+        if is_it {
+            CAME.fetch_add(1, SeqCst);
+        }
+        is_it
+    }));
+    for bad in [0_u64, 1 << 46, u64::MAX >> 20, u64::MAX << 47, u64::MAX] {
+        comes!("int 1", bad);
+        comes!("int 2", bad);
+        comes!("int 18", bad);
+        comes!("wrmsr", bad);
+    }
+    me().hook.set(None);
+}
+
+/// A program that has written to its own return stack can have the CPU run any code in ring 3. Whatever that leaves in the CPU, each way out of it ends
+/// in the monitor as ever, and the next program has the CPU as it should be.
+fn spoiled(b: &mut Bench) {
+    beside_gs();
+
+    /// `xor eax, eax; not rax; shr rax, 20; wrgsbase rax`
+    const HIGHEST: &[u8] = &[
+        0x31, 0xc0, 0x48, 0xf7, 0xd0, 0x48, 0xc1, 0xe8, 20, 0xf3, 0x48, 0x0f, 0xae, 0xd8,
+    ];
+    /// `xor eax, eax; wrgsbase rax`
+    const LOWEST: &[u8] = &[0x31, 0xc0, 0xf3, 0x48, 0x0f, 0xae, 0xd8];
+    /// `xor eax, eax; mov gs, eax`, and the same with the selector of its data: `mov eax, 0x1b; mov gs, eax`
+    const NO_SEGMENT: &[u8] = &[0x31, 0xc0, 0x8e, 0xe8];
+    const SEGMENT: &[u8] = &[0xb8, 0x1b, 0, 0, 0, 0x8e, 0xe8];
+    /// `wrgsbase rbp`: where its own registers are, which it can write.
+    const OWN: &[u8] = &[0xf3, 0x48, 0x0f, 0xae, 0xdd];
+    /// `mov ds, eax; mov es, eax; mov fs, eax`, all of them none.
+    const OTHERS: &[u8] = &[0x31, 0xc0, 0x8e, 0xd8, 0x8e, 0xc0, 0x8e, 0xe0];
+    /// `std`; and `pushfq; or qword ptr [rsp], ..; popfq` with DF, NT, AC and ID.
+    const BACKWARDS: &[u8] = &[0xfd];
+    const ALL_FLAGS: &[u8] = &[0x9c, 0x48, 0x81, 0x0c, 0x24, 0x00, 0x44, 0x24, 0x00, 0x9d];
+    const SPOILS: [&[u8]; 8] = [
+        HIGHEST, LOWEST, NO_SEGMENT, SEGMENT, OWN, OTHERS, BACKWARDS, ALL_FLAGS,
+    ];
+    /// `pushfq; or qword ptr [rsp], 0x100; popfq`: a step behind each instruction from the next one on.
+    const STEPS: &[u8] = &[0x9c, 0x48, 0x81, 0x0c, 0x24, 0x00, 0x01, 0x00, 0x00, 0x9d];
+    /// `mov eax, ss; mov ss, eax`: nothing is told of before the instruction behind it is done.
+    const HELD_BACK: &[u8] = &[0x8c, 0xd0, 0x8e, 0xd0];
+    const SYSCALL: &[u8] = &[0x0f, 0x05];
+    /// `mov eax, 1`: an address that the bench's table, which is all zeros, has no entry for.
+    const ELSEWHERE: &[u8] = &[0xb8, 1, 0, 0, 0];
+    const ASTRAY: Left = Left::Astray;
+    // With the checks the vector of `int3` asks the cache of the whole system, as they put some into units, and here is none.
+    let may_break =
+        |way: &[u8]| !cfg!(feature = "checks") || ![&[0xcc][..], &[0xcd, 3]].contains(&way);
+
+    let as_ever = |b: &mut Bench| {
+        let mut next = b.frame(Bytes::default().call(Stub::Brk));
+        let before = next.clone();
+        assert_eq!(b.enter(&mut next), Left::Stub(Stub::Brk));
+        next.rip = before.rip;
+        same(&next, &before);
+    };
+    for spoils in SPOILS {
+        let mut leaves = |bytes: Bytes, left: Left| {
+            let mut frame = b.frame(bytes);
+            frame.gpr[7] = NOWHERE;
+            assert_eq!(b.enter(&mut frame), left, "{spoils:x?}");
+            as_ever(b);
+        };
+        leaves(Bytes::of(spoils).call(Stub::Svc), Left::Stub(Stub::Svc));
+        leaves(
+            Bytes::of(spoils).then(ELSEWHERE).jump(Stub::Lookup),
+            Left::Stub(Stub::Lookup),
+        );
+        let ways: [(&[u8], Left); 8] = [
+            (&LOAD, fault(NOWHERE, false)),
+            // ud2
+            (&[0x0f, 0x0b], ASTRAY),
+            // int3; int1; int 0x80
+            (&[0xcc], ASTRAY),
+            (&[0xf1], ASTRAY),
+            (&[0xcd, 0x80], Left::Fault(None)),
+            // xor ecx, ecx; div ecx
+            (&[0x31, 0xc9, 0xf7, 0xf1], ASTRAY),
+            // hlt
+            (&[0xf4], Left::Fault(None)),
+            (SYSCALL, ASTRAY),
+        ];
+        for (way, left) in ways.into_iter().filter(|(way, _)| may_break(way)) {
+            leaves(Bytes::of(spoils).then(way), left);
+        }
+    }
+    // Steps of its own, which may be told of in ring 0.
+    let ways: [(&[u8], &[u8]); 6] = [
+        (HELD_BACK, &[0xcc]),
+        (HELD_BACK, &[0xcd, 3]),
+        (HELD_BACK, &[0x0f, 0x0b]),
+        (HELD_BACK, SYSCALL),
+        (&[], SYSCALL),
+        (&[], &[NOP]),
+    ];
+    for spoils in [&[NOP][..], LOWEST] {
+        for (held_back, way) in ways.into_iter().filter(|(_, way)| may_break(way)) {
+            let steps = Bytes::of(spoils).then(STEPS).then(held_back).then(way);
+            let mut frame = b.frame(steps);
+            let left = b.enter(&mut frame);
+            assert!(matches!(left, ASTRAY | Left::Fault(None)), "{left:?}");
+            as_ever(b);
+        }
+    }
+    // The stub takes what it was called with from its stack: an address that is in no code of a program's.
+    for behind in [0, 1 << 47, u64::MAX, code::range(El::El1).start + 64] {
+        // push rdi, and the stub
+        let mut frame = b.frame(Bytes::of(&[0x57]).jump(Stub::Eret));
+        frame.gpr[7] = behind;
+        assert_eq!(b.enter(&mut frame), ASTRAY, "{behind:#x}");
+        as_ever(b);
+    }
+    // No stack at all: mov rsp, rdi
+    for stack in [
+        0,
+        8,
+        1 << 47,
+        u64::MAX - 7,
+        start::image(),
+        me() as *const _ as u64,
+    ] {
+        let bytes = || Bytes::of(&[0x48, 0x89, 0xfc]);
+        let mut jump = b.frame(bytes().jump(Stub::Lookup));
+        let mut call = b.frame(bytes().call(Stub::Svc));
+        for frame in [&mut jump, &mut call] {
+            frame.gpr[7] = stack;
+        }
+        assert_eq!(b.enter(&mut jump), Left::Stub(Stub::Lookup));
+        let left = b.enter(&mut call);
+        assert!(matches!(left, ASTRAY | Left::Fault(_)), "{left:?}");
+        as_ever(b);
+    }
+    // Where it goes on by one instruction, and by what it has made of its own stack and of the words that `land` takes.
+    for stack in [0, 1 << 47, u64::MAX - 7] {
+        let mut frame = b.frame(Bytes::of(&[NOP, NOP]));
+        (frame.gpr[4], frame.eflags) = (stack, frame.eflags | Frame::TRAP);
+        assert_eq!(b.enter(&mut frame), Left::Interrupted);
+        as_ever(b);
+    }
+    for to in [0, 1 << 47, u64::MAX, code::range(El::El1).start] {
+        for trap in [0, Frame::TRAP] {
+            let mut frame = b.frame(Bytes::of(&[NOP]));
+            (frame.rip, frame.eflags) = (to, frame.eflags | trap);
+            assert_eq!(b.enter(&mut frame), ASTRAY);
+            as_ever(b);
+        }
+        assert_eq!(way::lands_astray(b.vcpu, to), Left::Interrupted);
+    }
+    // Its return leads to where no address can be, done alone and not, and with an interrupt at any moment.
+    for to in [0, 1 << 47, 1 << 63] {
+        // push rdi; ret
+        let mut frame = b.frame(Bytes::of(&[0x57, 0xc3]));
+        frame.gpr[7] = to;
+        let start = frame.clone();
+        frame.eflags |= Frame::TRAP;
+        assert_eq!(b.enter(&mut frame), Left::Interrupted);
+        frame.eflags |= Frame::TRAP;
+        let left = b.enter(&mut frame);
+        assert!(matches!(left, ASTRAY | Left::Fault(_)), "{left:?}");
+        as_ever(b);
+        for turn in 0..2_000 {
+            let mut frame = start.clone();
+            let since = taken(apic::TIMER);
+            apic::deadline(x86::rdtsc() + 2 * turn);
+            let left = loop {
+                match b.enter(&mut frame) {
+                    Left::Interrupted => (),
+                    left => break left,
+                }
+            };
+            assert!(matches!(left, ASTRAY | Left::Fault(_)), "{left:?}");
+            while taken(apic::TIMER) == since {
+                x86::interrupts_for_a_moment();
+            }
+        }
+        as_ever(b);
+    }
+    // Interrupts, at any moment of it: a base for `gs`, and again, for some time.
+    // 2: wrgsbase rax; wrgsbase rbp; sub edi, 1; jne 2b
+    const AGAIN: &[u8] = &[
+        0xf3, 0x48, 0x0f, 0xae, 0xd8, 0xf3, 0x48, 0x0f, 0xae, 0xdd, 0x83, 0xef, 1, 0x75, 0xf1,
+    ];
+    let mut frame = b.frame(Bytes::of(AGAIN).call(Stub::Svc));
+    let start = frame.rip;
+    let mut told = 0;
+    for _ in 0..200 {
+        (frame.gpr[0], frame.gpr[7], frame.rip) = (0, 20_000, start);
+        let since = taken(apic::TIMER);
+        apic::deadline(x86::rdtsc() + 100_000);
+        loop {
+            match b.enter(&mut frame) {
+                Left::Interrupted => told += 1,
+                left => break assert_eq!(left, Left::Stub(Stub::Svc)),
+            }
+        }
+        while taken(apic::TIMER) == since {
+            x86::interrupts_for_a_moment();
+        }
+    }
+    assert!(told > 0, "no interrupt came while it ran");
+    as_ever(b);
+}
+
 /// The ARM kernel goes to the monitor's memory: the machine ends with a message.
 pub(super) fn wild_kernel(number: u32) -> ! {
     if number == 0 {
         make_cache();
         make_tables();
-        use_tables();
+        use_tables(number);
         // SAFETY: this vCPU's own, and the only reference to it.
         let vcpu = unsafe { &mut *vcpus::vcpu(number, El::El1) };
         vcpu.private.ctx = Ctx::EL1;

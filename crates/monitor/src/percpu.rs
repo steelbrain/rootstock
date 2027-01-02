@@ -4,7 +4,7 @@
     clippy::multiple_unsafe_ops_per_block,
     reason = "loading descriptor tables is one step made of several instructions"
 )]
-use crate::layout::PAGE;
+use crate::layout::{LARGE, PAGE};
 use crate::paging::{self, DATA};
 use crate::way::Way;
 use crate::x86::*;
@@ -17,7 +17,7 @@ use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use state::Features;
 
 /// Between one vCPU's area and the next.
-pub(crate) const STRIDE: u64 = 0x40000;
+pub(crate) const STRIDE: u64 = 0x44000;
 const DATA_AT: (u64, u64) = (0x1000, 0x4000);
 /// Where the vCPU's start and its waiting run; ARM code runs on none of these.
 const RUN: (u64, u64) = (0x6000, 0x10000);
@@ -29,7 +29,12 @@ const CRASH: (u64, u64) = (0x31000, 0x4000);
 const NMI: (u64, u64) = (0x36000, 0x2000);
 const DOUBLE: (u64, u64) = (0x39000, 0x2000);
 const MACHINE: (u64, u64) = (0x3c000, 0x2000);
-const PARTS: [(u64, u64); 8] = [DATA_AT, RUN, MAIN, INTERRUPT, CRASH, NMI, DOUBLE, MACHINE];
+/// Ring 3 can have a step held back until the first instruction of another way into ring 0, with `mov ss`. Where that is a vector, its frame is at
+/// the top of [`MAIN`] then, so this one is not to begin there too.
+const DEBUG: (u64, u64) = (0x3f000, 0x2000);
+const PARTS: [(u64, u64); 9] = [
+    DATA_AT, RUN, MAIN, INTERRUPT, CRASH, NMI, DOUBLE, MACHINE, DEBUG,
+];
 
 /// What the stacks are full of at the start in a build with the self-tests, so that [`stacks`] sees how much was used.
 pub(crate) const UNUSED: u64 = if cfg!(feature = "selftest") {
@@ -39,7 +44,7 @@ pub(crate) const UNUSED: u64 = if cfg!(feature = "selftest") {
 };
 
 /// One page that shows whatever the vCPU last asked [`window`] for.
-const WINDOW: u64 = 0x3f000;
+const WINDOW: u64 = 0x42000;
 
 /// The gates' numbers for the stacks; 0 would mean none of its own.
 pub(crate) const IST_MAIN: u8 = 1;
@@ -47,6 +52,7 @@ pub(crate) const IST_INTERRUPT: u8 = 2;
 pub(crate) const IST_NMI: u8 = 3;
 pub(crate) const IST_DOUBLE: u8 = 4;
 pub(crate) const IST_MACHINE: u8 = 5;
+pub(crate) const IST_DEBUG: u8 = 6;
 
 pub(crate) const KERNEL_CODE: u16 = 0x08;
 pub(crate) const KERNEL_DATA: u16 = 0x10;
@@ -217,6 +223,33 @@ pub(crate) fn make(root: u64, area: u64, number: u32) -> Result<(), paging::Erro
     unsafe { paging::map(root, area + WINDOW, 0, PAGE, 0) }
 }
 
+/// So far below the image each vCPU has its own [`PerCpu`] a second time, in its own tables. What comes from ring 3 finds it there by the address
+/// of its code: `gs` has what the program wanted until then, as ring 3 may change its base.
+pub(crate) const ALIAS: u64 = LARGE;
+
+/// Maps that for vCPU `number`, under the top-level table `own` alone, which has all else of `shared`. Or under that, for the one that uses it.
+pub(crate) fn alias(
+    (shared, own): (u64, u64),
+    l: &layout::Layout,
+    number: u32,
+) -> Result<(), paging::Error> {
+    let data = l.percpu + u64::from(number) * STRIDE + DATA_AT.0;
+    for at in (0..DATA_AT.1).step_by(PAGE as usize) {
+        // SAFETY: only the start changes these tables, before anybody is on them.
+        let frame = unsafe { paging::physical(shared, data + at) };
+        let frame = frame.ok_or(paging::Error::Memory)?;
+        let va = l.image - ALIAS + at;
+        if shared == own {
+            // SAFETY: as above, and the data is that vCPU's.
+            unsafe { paging::map(own, va, frame, PAGE, DATA)? };
+        } else {
+            // SAFETY: as above.
+            unsafe { paging::map_own((shared, own), va, frame, PAGE, DATA)? };
+        }
+    }
+    Ok(())
+}
+
 /// Where this vCPU has the byte at guest-physical `at`, until the next call.
 pub(crate) fn window(at: u64) -> *mut u8 {
     let me = me();
@@ -255,7 +288,7 @@ pub(crate) fn shows(cpu: u32, at: u64) {
 /// less than a quarter.
 #[cfg(feature = "selftest")]
 pub(crate) fn stacks() {
-    const NAMES: [&str; 7] = [
+    const NAMES: [&str; 8] = [
         "run",
         "main",
         "interrupt",
@@ -263,6 +296,7 @@ pub(crate) fn stacks() {
         "nmi",
         "double fault",
         "machine check",
+        "debug",
     ];
     let used = |at: u64, len: u64| {
         // SAFETY: a stack, mapped for good. Its owner may write to it meanwhile, a word at a time.
@@ -337,7 +371,7 @@ pub(crate) unsafe fn load(area: u64) {
             top(NMI),
             top(DOUBLE),
             top(MACHINE),
-            0,
+            top(DEBUG),
             0,
         ]);
         (&raw mut (*data).task.io_map).write_unaligned(size_of::<Task>() as u16);

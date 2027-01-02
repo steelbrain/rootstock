@@ -4,9 +4,11 @@
 //! vector may push there, and each runs on a stack of the monitor's: exceptions on the main one,
 //! interrupts on theirs. While either is at work, exceptions go to the crash stack, for then the
 //! fault is the monitor's own.
-use crate::percpu::{self, GS_CRASH_TOP, GS_IST_MAIN, KERNEL_CODE, Pointer};
+use crate::percpu::{self, GS_CRASH_TOP, GS_IST_MAIN, KERNEL_CODE, Pointer, USER_CODE};
+use crate::start::IMAGE;
+use crate::vcpus::El;
 use crate::way::{self, Back};
-use crate::{apic, hearing, log, vcpus, waits, x86};
+use crate::{apic, code, hearing, log, vcpus, waits, x86};
 use core::arch::{asm, global_asm};
 use core::cell::UnsafeCell;
 use core::mem::offset_of;
@@ -44,6 +46,10 @@ pub(crate) struct Frame {
 }
 
 impl Frame {
+    pub(crate) fn is_ring_3(&self) -> bool {
+        self.cs == u64::from(USER_CODE)
+    }
+
     /// A general register by its number in instructions.
     pub(crate) fn general(&mut self, number: u8) -> &mut u64 {
         // A table, as a jump by one would be a guess.
@@ -125,6 +131,9 @@ global_asm!(
     "push r13",
     "push r14",
     "push r15",
+    // Whoever was interrupted, ring 3 or what it has just left, `gs` may have any base. No branch decides that, which could be guessed wrong.
+    "mov rax, [rip + {image} - {alias}]",
+    "wrgsbase rax",
     "mov rax, gs:[{ist}]",
     "push rax",
     "push rax",
@@ -143,6 +152,8 @@ global_asm!(
     crash = const GS_CRASH_TOP,
     trap = sym trap,
     back = sym way::back,
+    image = sym IMAGE,
+    alias = const percpu::ALIAS,
 );
 
 unsafe extern "C" {
@@ -166,6 +177,7 @@ pub(crate) unsafe fn init() {
     for (n, gate) in gates.iter_mut().enumerate() {
         let at = vectors + n as u64 * 16;
         let stack = match n {
+            1 => percpu::IST_DEBUG,
             2 => percpu::IST_NMI,
             8 => percpu::IST_DOUBLE,
             18 => percpu::IST_MACHINE,
@@ -185,6 +197,12 @@ pub(crate) unsafe fn init() {
     unsafe { GATES.0.get().write(gates) };
 }
 
+/// Whether code there is the very first of a vector, before anything of its handler is done.
+pub(crate) fn begins(at: u64) -> bool {
+    let vectors = &raw const VECTORS as u64;
+    at.wrapping_sub(vectors) < 256 * 16 && (at - vectors).is_multiple_of(16)
+}
+
 /// Makes this vCPU use the gates.
 pub(crate) fn load() {
     let table = Pointer {
@@ -197,6 +215,16 @@ pub(crate) fn load() {
 
 /// What the vectors' code calls.
 extern "C" fn trap(f: &mut Frame) -> Back {
+    let back = answer(f);
+    // A program can have jumped by its own return stack to an address that `iretq` refuses, and ring 0 would have the exception. An AMD CPU is
+    // there already as something else comes.
+    if back == Back::Any && f.is_ring_3() && !code::range(El::El0).contains(&f.rip) {
+        return way::strays(f);
+    }
+    back
+}
+
+fn answer(f: &mut Frame) -> Back {
     #[cfg(feature = "counts")]
     if f.vector == 2 && crate::samples::taken(f) {
         return Back::Any;
@@ -206,7 +234,7 @@ extern "C" fn trap(f: &mut Frame) -> Back {
         broken(f, "while handling another");
     }
     // The frame of the first is gone. If its handler went on, the ARM CPU would get the monitor's registers for its own.
-    if f.vector >= 32 && me.handles_interrupt(f.rsp) {
+    if f.vector >= 32 && !f.is_ring_3() && me.handles_interrupt(f.rsp) {
         broken(f, "in the handler of an interrupt");
     }
     match f.vector as u8 {

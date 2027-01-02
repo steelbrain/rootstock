@@ -1,5 +1,7 @@
 //! x86 page tables: the format, and the mapping of the monitor's own memory. All of it stays as it
 //! is after the start, but for the pages of [`joined`](crate::joined), whose tables are there from the start.
+use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
 use crate::heap::{reach, zeroed};
 use crate::layout::{LARGE, PAGE};
 
@@ -38,6 +40,14 @@ pub(crate) enum Error {
     Taken(u64),
 }
 
+/// The top-level table whose lower ones all vCPUs have by copies of those at the top: what is added to these from then on, others don't see.
+static COPIED: AtomicU64 = AtomicU64::new(0);
+
+/// Nothing may be added under `root` from now on, but below tables that are there.
+pub(crate) fn is_copied(root: u64) {
+    COPIED.store(root, Relaxed);
+}
+
 /// Hangs an empty table for the 2 MiB from `va` on under the top-level table `root`.
 ///
 /// # Safety
@@ -66,6 +76,10 @@ pub(crate) unsafe fn lead_to(root: u64, va: u64) -> Result<*mut u64, Error> {
         // SAFETY: `above` is one of our tables.
         let mut value = unsafe { e.read() };
         if value == 0 {
+            assert!(
+                root != COPIED.load(Relaxed),
+                "a table for {va:#x} that not all vCPUs have"
+            );
             value = zeroed(0).ok_or(Error::Memory)? | PRESENT | WRITE;
             // SAFETY: as above.
             unsafe { e.write(value) };
@@ -75,14 +89,87 @@ pub(crate) unsafe fn lead_to(root: u64, va: u64) -> Result<*mut u64, Error> {
     Ok(entry(above, va, 2))
 }
 
+/// Maps `len` bytes from `va` to `pa` under the top-level table `own` alone, whose vCPU has all else that `shared` has in the 512 GiB around
+/// them: of each table on the way there `own` gets a copy, which leads to the same ones below it.
+///
+/// # Safety
+/// As for [`map`]. Nothing may be added to those of `shared`'s tables from here on.
+pub(crate) unsafe fn map_own(
+    (shared, own): (u64, u64),
+    va: u64,
+    pa: u64,
+    len: u64,
+    flags: u64,
+) -> Result<(), Error> {
+    assert!((va | pa | len).is_multiple_of(PAGE));
+    for at in (0..len).step_by(PAGE as usize) {
+        let (va, pa) = (va + at, pa + at);
+        let (mut everybodys, mut table) = (Some(shared), own);
+        for level in [4, 3, 2] {
+            // SAFETY: an entry of one of our tables.
+            let its = everybodys.map_or(0, |table| unsafe { entry(table, va, level).read() });
+            let e = entry(table, va, level);
+            // SAFETY: as above.
+            let mut value = unsafe { e.read() };
+            if (value | its) & LEAF != 0 {
+                return Err(Error::Taken(va));
+            }
+            if value == 0 || value & ADDRESS == its & ADDRESS {
+                let new = zeroed(0).ok_or(Error::Memory)?;
+                if its != 0 {
+                    // SAFETY: a table of ours each, and the new one is nobody else's.
+                    unsafe {
+                        reach(new).copy_from_nonoverlapping(reach(its & ADDRESS), PAGE as usize);
+                    }
+                }
+                value = new | its & !ADDRESS | PRESENT | WRITE;
+            }
+            value |= flags & USER;
+            // SAFETY: as above.
+            unsafe { e.write(value) };
+            everybodys = (its != 0).then_some(its & ADDRESS);
+            table = value & ADDRESS;
+        }
+        let e = entry(table, va, 1);
+        // SAFETY: as above.
+        if unsafe { e.read() } != 0 {
+            return Err(Error::Taken(va));
+        }
+        // SAFETY: as above.
+        unsafe { e.write(pa | flags) };
+    }
+    Ok(())
+}
+
+/// Where the page at `va` is under the top-level table `root`, which has it as one of 4 KiB.
+///
+/// # Safety
+/// The tables under `root` are ours and no vCPU changes them now.
+pub(crate) unsafe fn physical(root: u64, va: u64) -> Option<u64> {
+    let mut table = root;
+    for level in [4, 3, 2, 1] {
+        // SAFETY: `table` is one of our tables.
+        let value = unsafe { entry(table, va, level).read() };
+        if value & PRESENT == 0 || level > 1 && value & LEAF != 0 {
+            return None;
+        }
+        table = value & ADDRESS;
+    }
+    Some(table)
+}
+
 /// Maps `len` bytes from `va` to `pa` under the top-level table `root`, with 2 MiB pages where both
-/// addresses allow it.
+/// addresses allow it. Once the vCPUs have [copies](is_copied) of `root`'s upper tables it is not for `root` any more.
 ///
 /// # Safety
 /// The tables under `root` are ours and no vCPU changes them now. What the new mapping gives access
 /// to is the caller's to answer for.
 pub(crate) unsafe fn map(root: u64, va: u64, pa: u64, len: u64, flags: u64) -> Result<(), Error> {
     assert!((va | pa | len).is_multiple_of(PAGE));
+    assert!(
+        root != COPIED.load(Relaxed),
+        "a mapping of {va:#x} that not all vCPUs have"
+    );
     let mut at = 0;
     while at < len {
         let (va, pa) = (va + at, pa + at);

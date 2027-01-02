@@ -700,7 +700,8 @@ mod on {
             Left::Stub(Stub::Link | Stub::Site) => What::Link,
             Left::Stub(Stub::Walk) => What::Shut,
             Left::Stub(Stub::Mem(_)) => What::Memory,
-            Left::Stub(_) => What::Operate,
+            // The last of these is an undefined instruction for the program.
+            Left::Stub(_) | Left::Astray => What::Operate,
             Left::Fault(_) => What::Filled,
             Left::Float => What::FloatFault,
             Left::Interrupted => What::Interrupted,

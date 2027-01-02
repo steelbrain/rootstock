@@ -304,7 +304,7 @@ impl Bench {
     }
 
     /// The exit whose stub the unit's jump goes to.
-    fn asked(&self, found: Found) -> ExitId {
+    pub(crate) fn asked(&self, found: Found) -> ExitId {
         let stub = jump(found.host + 3);
         assert_eq!(read::<1>(stub), [CALL]);
         let distance = i32::from_le_bytes(read(stub + 1));

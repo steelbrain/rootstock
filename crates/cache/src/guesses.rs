@@ -592,6 +592,68 @@ mod tests {
         assert_eq!((inner.sites.all.len(), inner.unfreed), (1, [0; 2]));
     }
 
+    /// Where a way out was called from is what the program's own stack says, and so what it likes.
+    #[test]
+    fn what_a_program_makes_up_as_a_way_out_changes_no_code() {
+        let b = bench();
+        b.cache.quiet(0);
+        let [one, two] = targets(&b);
+        let from = place(&b, &branch());
+        assert!(b.takes(from, one) && b.takes(from, one));
+        let (Goes::Asks(site), _) = goes(&b, from, two.pc) else {
+            panic!("it doesn't ask");
+        };
+        // Another program's, whose way out goes where this one has something else.
+        let other = key(7, A);
+        let others = b.place(other, &piece(0, (B - A) as i64)).unwrap();
+        let gone = b
+            .place(key(8, 9 * A), &piece(0, B as i64 - 9 * A as i64))
+            .unwrap();
+        let goes_out = b.asked(gone);
+        b.change(8);
+
+        let start = b.cache.codes[0].run(0);
+        let len = [from, one, two, others, gone].map(|unit| unit.host - start);
+        let len = len.into_iter().max().unwrap() as usize + 0x1000;
+        // SAFETY: as for `read`.
+        let code = || unsafe { core::slice::from_raw_parts(start as *const u8, len) }.to_vec();
+        let real: Vec<u64> = {
+            let inner = b.cache.inner.lock();
+            let slots = [from, one, two, others].map(|unit| unit.unit.slot);
+            let all = slots.into_iter().flat_map(|slot| inner.exits_of(slot));
+            all.map(|exit| b.cache.codes[0].run(exit)).collect()
+        };
+        assert!(real.contains(&b.asked(others).0) && !real.contains(&goes_out.0));
+        let before = code();
+        for at in (start..start + len as u64).filter(|at| !real.contains(at)) {
+            for to in [one, two, others] {
+                assert!(!b.cache.link(ExitId(at), to), "{at:#x}");
+                if at != site.0 {
+                    assert_eq!(b.cache.guess(SiteId(at), to.pc, &b), None, "{at:#x}");
+                }
+            }
+            let _ = b.follow(ExitId(at));
+        }
+        for at in [
+            0,
+            start - 1,
+            b.cache.codes[0].run(b.cache.codes[0].len()),
+            u64::MAX,
+        ] {
+            assert_eq!(b.follow(ExitId(at)), None);
+            assert_eq!(b.cache.guess(SiteId(at), one.pc, &b), None);
+            assert!(!b.cache.link(ExitId(at), one));
+        }
+        assert!(code() == before, "something was written");
+        // And one that is there goes where its own record says, and nowhere else.
+        for exit in real {
+            let pc = b.follow(ExitId(exit)).unwrap().0;
+            for to in [one, two].into_iter().filter(|to| to.pc != pc) {
+                assert!(!b.cache.link(ExitId(exit), to));
+            }
+        }
+    }
+
     /// Its vCPU has been sent to ask, and the code changes before it does.
     #[test]
     fn a_unit_that_was_dropped_gets_no_guess() {

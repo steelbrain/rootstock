@@ -458,12 +458,12 @@ pub(crate) unsafe fn enter(vcpu: &mut Vcpu, frame: &mut Frame, open: bool) -> Le
         El::El1 if open => ACCESS,
         El::El1 => frame.eflags & ACCESS,
     };
-    // Ring 3 can go nowhere that matters, but ring 0 could.
-    assert!(
-        el == El::El0 || code::range(El::El1).contains(&frame.rip),
-        "EL1 has no code at {:#x}",
-        frame.rip
-    );
+    // Ring 3 can go nowhere that matters, but ring 0 could. And where a program has brought itself by what it can write, `iretq` may refuse to go.
+    if !code::range(el).contains(&frame.rip) {
+        cold_path();
+        assert!(el == El::El0, "EL1 has no code at {:#x}", frame.rip);
+        return Left::Astray;
+    }
     let trap_flag = if trap { TRAP } else { 0 };
     let eflags = frame.eflags & FLAGS | ALWAYS | INTERRUPTS | access | trap_flag;
     if start::boot().is_wide() {
@@ -507,7 +507,19 @@ pub(crate) unsafe fn enter(vcpu: &mut Vcpu, frame: &mut Frame, open: bool) -> Le
                 // SAFETY: the stub has just written them.
                 let [rcx, r11, behind] = unsafe { saved(vcpu).read() };
                 (frame.gpr[1], frame.gpr[11], frame.rip) = (rcx, r11, behind);
-                code::stub_at(way.from.get())
+                let from = way.from.get();
+                let stub = code::stub_at(from);
+                // Ring 3 can write these words too, and can come from anywhere.
+                let is_right = match stub {
+                    Some(Stub::Lookup | Stub::Walk) => true,
+                    Some(_) => code::range(El::El0).contains(&behind),
+                    None => false,
+                };
+                if !is_right {
+                    frame.rip = from;
+                    return Left::Astray;
+                }
+                stub
             }
             El::El1 => {
                 frame.rip = way.behind.get();
@@ -652,17 +664,23 @@ unsafe extern "sysv64" fn go_general(frame: *mut Frame, interrupted: &[u64; 5], 
     )
 }
 
-/// Where `syscall` goes: `rcx` is the address behind it, `r11` the flags. Interrupts are off.
+/// Where `syscall` goes: `rcx` is the address behind it, `r11` the flags. Interrupts are off. All else is what ring 3 left, and that may be
+/// anything: a program that writes to its own return stack can have the CPU run what it likes there.
 #[unsafe(naked)]
 unsafe extern "sysv64" fn leave_el0() {
     naked_asm!(
-        "mov gs:[{RSP}], rsp",
+        // `gs` has the base that ring 3 wanted, which may be any. This vCPU's data is at an address of its own too.
+        "mov [rip + {IMAGE} - {ALIAS} + {RSP}], rsp",
+        "mov rsp, [rip + {IMAGE} - {ALIAS}]",
+        "wrgsbase rsp",
         "mov gs:[{FROM}], rcx",
         "mov rsp, gs:[{HOST_RSP}]",
         "cmp rcx, gs:[{SVC}]",
         "je {short_svc}",
         "push r11",
         "jmp {save}",
+        IMAGE = sym start::IMAGE,
+        ALIAS = const percpu::ALIAS,
         RSP = const RSP,
         FROM = const FROM,
         HOST_RSP = const HOST_RSP,
@@ -1368,6 +1386,26 @@ fn landed(way: &Way, f: &mut traps::Frame) {
     }
 }
 
+/// Has an interrupt come in the second part of [`land`], where a program has gone by itself, with `to` for where that goes. How that one leaves.
+#[cfg(feature = "selftest")]
+pub(crate) fn lands_astray(vcpu: &mut Vcpu, to: u64) -> Left {
+    let way = &percpu::me().way;
+    let mut frame = Frame::RESET;
+    way.frame.set(&mut frame);
+    way.vcpu.set(vcpu);
+    way.inside.set(Some(El::El0));
+    // SAFETY: the vCPU's own words, and no code runs that needs them.
+    unsafe { (way.landing.get() as *mut [u64; 3]).write([1, 2, to]) };
+    let mut f = traps::Frame::EMPTY;
+    (f.cs, f.rip) = (u64::from(USER_CODE), way.land.get() + LAND_ALL as u64 + 7);
+    let back = interrupted(&mut f);
+    way.inside.set(None);
+    way.frame.set(core::ptr::null_mut());
+    way.noted.set(false);
+    assert!(back == Back::Out && frame.rip == to, "{:#x}", frame.rip);
+    way.left.take().unwrap_or(Left::Astray)
+}
+
 /// Goes on in code of `el` where it was interrupted, or where the frame says now.
 fn resume(way: &Way, f: &mut traps::Frame, el: El) -> Back {
     if way.noted.get() {
@@ -1402,7 +1440,7 @@ pub(crate) fn exception(f: &mut traps::Frame) -> Option<Back> {
     Some(match (f.vector, inside) {
         (DEBUG, Some(_)) if way.alone.get() => leave(way, f, Left::Interrupted),
         // The one instruction went to a stub, whose way out needs no more of it.
-        (DEBUG, None) if way.alone.get() && f.flags & TRAP != 0 => {
+        (DEBUG, None) if way.alone.get() && !f.is_ring_3() && f.flags & TRAP != 0 => {
             f.flags &= !TRAP;
             Back::Any
         }
@@ -1411,7 +1449,7 @@ pub(crate) fn exception(f: &mut traps::Frame) -> Option<Back> {
             let at = f.rip - 1;
             // SAFETY: the vCPU was in the unit, and has let go of nothing since.
             if !unsafe { host::cache().pass_jump(at) } {
-                return None;
+                return f.is_ring_3().then(|| leave(way, f, Left::Astray));
             }
             f.rip = at;
             leave(way, f, Left::Interrupted)
@@ -1423,9 +1461,17 @@ pub(crate) fn exception(f: &mut traps::Frame) -> Option<Back> {
         }
         (PAGE_FAULT, Some(el)) => page_fault(me.number, way, f, el),
         // A program broke its own return stack, and went to where nothing is.
-        (PAGE_FAULT, None) if f.cs == u64::from(USER_CODE) => {
+        (PAGE_FAULT, None) if f.is_ring_3() => {
             let (va, write) = (f.rip, false);
             leave(way, f, Left::Fault(Some(Access { va, write })))
+        }
+        // No code of ours does any of this in ring 3. An NMI, a double fault and a machine check are nobody's doing there.
+        (0..32, _) if f.is_ring_3() && ![2, 8, 18].contains(&f.vector) => {
+            leave(way, f, Left::Astray)
+        }
+        // A step that ring 3 has asked for itself may be told of on its way out, in front of our first instruction. The flag is clear by now.
+        (DEBUG, None) if f.rip == leave_el0 as *const () as u64 || traps::begins(f.rip) => {
+            Back::Any
         }
         _ => return None,
     })
@@ -1656,6 +1702,12 @@ fn leave(way: &Way, f: &traps::Frame, left: Left) -> Back {
     (frame.rip, frame.eflags) = (f.rip, f.flags);
     way.left.set(Some(left));
     Back::Out
+}
+
+/// Leaves code of EL0 where a program has gone out of it.
+#[cold]
+pub(crate) fn strays(f: &traps::Frame) -> Back {
+    leave(&percpu::me().way, f, Left::Astray)
 }
 
 /// What a vector does last, with a [`Back`] in `eax` and the stack as [`traps::Frame`] has it from `r15` on. Interrupts are

@@ -1,6 +1,7 @@
 //! The memory behind each vCPU's shadow page tables, and what `mmu` needs of the CPU to use them.
 //!
-//! Every table has the monitor's slot, whose entries are the same for all and never change.
+//! Every table has the monitor's slot, whose entry is the same in all tables of a vCPU and never changes. Each vCPU has another one there, as its
+//! ring 3 is to reach its own registers alone ([`vcpus::make_own`](crate::vcpus::make_own)).
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering::*};
 
@@ -109,7 +110,7 @@ pub(crate) fn make(cpus: usize) {
 /// Tables of vCPU `number`, which holds none yet.
 pub(crate) fn shadow(number: usize) -> Shadow {
     let slot = layout::get().slot;
-    let at = start::bare() + slot as u64 * WORD;
+    let at = start::own(number as u32) + slot as u64 * WORD;
     // SAFETY: the monitor's own table, which nobody changes any more.
     let ours = unsafe { reach(at).cast::<u64>().read() };
     let here = Here { number };

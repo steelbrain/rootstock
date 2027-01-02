@@ -538,12 +538,14 @@ fn spares(number: u32) {
     drop(pieces);
 }
 
+/// The parts of the slot, in GiB from its start, that the tests have: behind all that `layout` puts there, wherever it begins.
+pub(crate) const GIBS: [u64; 2] = [504, 505];
+
 /// One page of memory in the vCPU's own corner of the slot, between unmapped ones, which ARM code's
 /// return stack would lie in. Gives its start.
 fn return_stack(number: u32) -> u64 {
     let slot = start::image() >> 39 << 39;
-    // Behind all that `layout` puts there, wherever it begins.
-    let at = slot + (504 << 30) + u64::from(number) * 0x10000;
+    let at = slot + (GIBS[0] << 30) + u64::from(number) * 0x10000;
     let Some(frame) = heap::zeroed(0) else {
         log::crash(format_args!("no memory"))
     };
@@ -1042,6 +1044,13 @@ fn windows(number: u32) -> ! {
     assert_eq!(refused(user, Write, true), FINE);
     assert_eq!(refused(user + shown as u64, Write, true), READ_ONLY);
     assert_eq!(refused(user + private as u64, Read, true), ABSENT);
+    // Ring 3 has no page of another vCPU's.
+    for other in (0..start::boot().cpus).filter(|&other| other != number) {
+        let its = vcpus::vcpu(other, El::El0) as u64 - vcpus::VCPU;
+        for at in (0..vcpus::STRIDE).step_by(PAGE as usize) {
+            assert_eq!(refused(its + at, Read, true), ABSENT);
+        }
+    }
     let marks = user - vcpus::VCPU + vcpus::MARKS;
     for at in [marks, marks + size_of_val(vcpus::marks(number)) as u64 - 1] {
         assert_eq!(refused(at, Read, true), FINE);

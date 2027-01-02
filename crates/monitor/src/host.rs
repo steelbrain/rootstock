@@ -2059,6 +2059,15 @@ impl Host for Monitor {
                 counts::about(What::Hvc);
                 return self.hvc(vcpu, immediate);
             }
+            #[cfg(feature = "selftest")]
+            Exception::Undefined(bare::ASK_WINDOW) => {
+                let of = vcpu.cpu.x[0] as u32;
+                if of < start::boot().cpus {
+                    let at = vcpus::vcpu(of, El::El0) as u64;
+                    vcpu.cpu.x[0] = self.arm_address(at, El::El0, false);
+                }
+                return Next::Resume;
+            }
             Exception::Undefined(word) if counts::asked(word) => return Next::Resume,
             Exception::Eret => {
                 counts::about(What::Eret);
@@ -2092,6 +2101,17 @@ impl Host for Monitor {
 
     fn to_step(&mut self, vcpu: &mut Vcpu) -> Option<bool> {
         el1::to_step(vcpu)
+    }
+
+    fn may_stray(&mut self, at: u64) -> bool {
+        // One is enough to know of it, and the address says little.
+        system::once(
+            Said::Strayed,
+            format_args!(
+                "a program went out of its translated code, to {at:#x}, and has an exception for it"
+            ),
+        );
+        true
     }
 
     fn has_stepped(&mut self, vcpu: &mut Vcpu) {

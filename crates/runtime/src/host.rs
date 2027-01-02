@@ -60,6 +60,9 @@ pub enum Left {
     /// The instruction at [`Frame::rip`] raised a floating-point exception that MXCSR does not mask
     /// (#XM), and did nothing but set MXCSR's flag for it. For that, the monitor sets CR4.OSXMMEXCPT.
     Float,
+    /// A program is where no code of ours leads, at [`Frame::rip`]: only what it has written to its own return stack itself can have brought it
+    /// there. Its registers are whatever it has.
+    Astray,
     /// An interrupt, a request of another vCPU, or [`Frame::TRAP`]: the instruction at
     /// [`Frame::rip`] is the next one. A request may come before anything ran, with the trap flag too.
     Interrupted,
@@ -405,6 +408,13 @@ pub trait Host: Memory {
     fn to_step(&mut self, vcpu: &mut Vcpu) -> Option<bool> {
         let _ = vcpu;
         None
+    }
+
+    /// Whether a program that is at the host address `at`, where nothing of ours leads, is to have an exception for it. Else
+    /// [`Runtime::run`](crate::Runtime::run) returns, as if it were our mistake.
+    fn may_stray(&mut self, at: u64) -> bool {
+        let _ = at;
+        false
     }
 
     /// Such a vCPU has done the instruction.

@@ -70,6 +70,7 @@ mod turned;
 mod visits;
 mod wake;
 mod ways;
+mod window;
 mod words;
 
 use core::sync::atomic::Ordering::SeqCst;
@@ -131,6 +132,7 @@ pub(crate) fn run(number: usize, name: &str) {
         "page" => page::run(),
         "pairs" => pairs::run(),
         "parts" => parts::run(),
+        "window" => window::run(),
         "products" => products::run(),
         "tiny" => tiny::run(),
         "prefetch" => ahead::run(),
