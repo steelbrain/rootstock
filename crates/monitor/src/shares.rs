@@ -36,10 +36,6 @@
 //!
 //! What vCPUs read of the translation file takes no more than half of `work`: one that finds less left makes its unit without the file.
 //!
-//! What is known of hot code and the work that makes its second versions take [`BETTER`] at most, out of `lost`, as no share is as large as it
-//! says all the time. Where `lost` is less, there are no second versions: they would take of `work`, and an ARM program that has the code
-//! cache ask for memory then would end the machine.
-//!
 //! They rest on the first start of macOS 26 with 2 GiB. Its notes filled 1 GB, 1.5 KB for each of 680,000 units, and 130,000
 //! had to go for others while 40 % of the heap were free. Of the units it wanted, 420,000 were at hand and 390,000 had to be
 //! made, with 250 MiB for the units at hand and the file.
@@ -178,11 +174,6 @@ pub(crate) const fn is_enough(rest: u64, cpus: u64) -> bool {
     rest >= cpus * OWN + 2 * UNIT
 }
 
-/// Whether second versions of hot code are made with so much behind the page tables: in 192 MiB or more.
-pub(crate) const fn has_better(rest: u64) -> bool {
-    lost(rest) >= BETTER
-}
-
 /// What the allocator can't use of so much, or more.
 const fn lost(rest: u64) -> u64 {
     rest / 8
@@ -199,9 +190,6 @@ const LARGE: u64 = 2 * MIB;
 pub(crate) const KERNELS: u64 = 96 * MIB;
 /// `xlate::MOST_BYTES`, or more.
 const UNIT: u64 = 5 << 19;
-/// Second versions, with all that is known for them.
-const BETTER: u64 = 24 * MIB;
-
 impl Shares {
     /// Of what the page tables have left.
     pub(crate) fn of(rest: u64, cpus: u64) -> Shares {
@@ -222,19 +210,6 @@ impl Shares {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn there_is_better_code_on_the_smallest_machines_that_macos_gets() {
-        // 1 GiB of memory for the monitor, and eight vCPUs with their page tables.
-        for part in [LEAST_PART, PART, MOST_PART] {
-            let heap = divide(0, 1024 * MIB, 8, 0, part);
-            assert!(has_better(heap - 8 * 32 * MIB));
-        }
-        // The tests of whole machines have so much, and no more room for these.
-        assert!(!has_better(64 * MIB));
-        let heap = divide(0, 576 * MIB, 4, 0, PART);
-        assert!(has_better(heap - 4 * 32 * MIB));
-    }
 
     #[test]
     fn all_vcpus_can_make_the_largest_unit_at_once_while_a_page_goes() {

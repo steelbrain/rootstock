@@ -6,7 +6,7 @@
 use core::arch::naked_asm;
 use core::cell::{Cell, UnsafeCell};
 use core::sync::atomic::{
-    AtomicBool, AtomicU32, AtomicU64,
+    AtomicBool, AtomicU32,
     Ordering::{Acquire, Relaxed, Release},
 };
 
@@ -17,7 +17,7 @@ use unit::{Ctx, Unit};
 use crate::counts::{self, What};
 #[cfg(feature = "selftest")]
 use crate::selftest::beside;
-use crate::{better, follow, hot, noted, own, patience, percpu, x86};
+use crate::{noted, patience, percpu, x86};
 
 /// Without self-tests there is none of their work.
 #[cfg(not(feature = "selftest"))]
@@ -29,7 +29,7 @@ mod beside {
     pub(super) fn work() {}
 }
 
-/// The optimizer uses a quarter of it at most.
+/// A page's units are made anew on it, and the translator asks for most of that.
 const WORDS: usize = 32768;
 /// What [`switch`] leaves on a stack: six registers, and where it goes on.
 const LEFT: usize = 7;
@@ -42,12 +42,8 @@ struct Idle {
     /// Where the stack ends of the work while no vCPU does it, and of the vCPU that does; 0 before the first time.
     work: Cell<u64>,
     vcpu: Cell<u64>,
-    /// When that vCPU goes on with its own.
-    until: Cell<u64>,
     /// Some vCPU does it.
     taken: AtomicBool,
-    /// The work is at something that it may [leave for good](give_up).
-    may_end: Cell<bool>,
 }
 // SAFETY: whoever has set `taken` has the rest to itself until it clears it.
 unsafe impl Sync for Idle {}
@@ -55,9 +51,7 @@ static IDLE: Idle = Idle {
     stack: UnsafeCell::new(Stack([0; WORDS])),
     work: Cell::new(0),
     vcpu: Cell::new(0),
-    until: Cell::new(0),
     taken: AtomicBool::new(false),
-    may_end: Cell::new(false),
 };
 
 /// How many vCPUs [make a unit](Hurried) now.
@@ -107,15 +101,6 @@ impl<T: Translate> Translate for Hurried<'_, T> {
     fn reach(&mut self, vcpu: &Vcpu, word: u32) -> Option<Reach> {
         self.0.reach(vcpu, word)
     }
-}
-
-/// How many bytes of the stack were ever used. For whoever works on it.
-pub(crate) fn deepest() -> usize {
-    // SAFETY: only the work writes there, which asks. Nothing below the stack's end is in use.
-    let words = unsafe { &(*IDLE.stack.get()).0 };
-    let unused = words.iter().take_while(|&&word| word == 0).count();
-    assert!(unused > 64, "the stack for what can wait ran over");
-    (WORDS - unused) * 8
 }
 
 /// Crashes if a step of the work takes more than ten seconds, and says which: it would wait for something that never comes.
@@ -189,64 +174,27 @@ mod watch {
     }
 }
 
-/// Whether nobody else has a better use for this CPU. The monitor's [own vCPU](own) shares its memory and its caches with none that makes a
-/// unit, or only by chance.
+/// Whether nobody else has a better use for this CPU.
 fn is_time() -> bool {
-    // The tests wait for this work, and are to run in second versions, on a full host as well.
+    // The tests wait for this work, on a full host as well.
     let is_test = cfg!(any(feature = "selftest", feature = "checks"));
-    (own::is_there() || HURRIED.load(Relaxed) == 0) && (is_test || !patience::is_crowded())
+    HURRIED.load(Relaxed) == 0 && (is_test || !patience::is_crowded())
 }
 
 /// The work was left in the middle of something.
 static MIDDLE: AtomicBool = AtomicBool::new(false);
-/// When there is some again without anybody's doing, or 0: never. Said as it is left with nothing to do, and without what [`noted`] waits
-/// for, which is there before any work is.
-static NEXT: AtomicU64 = AtomicU64::new(0);
-
 pub(crate) fn has_work() -> bool {
-    #[cfg(feature = "selftest")]
-    if test::is_asked() {
-        return true;
-    }
-    let next = next_work();
-    MIDDLE.load(Relaxed) || has_new() || next != 0 && x86::rdtsc() >= next
-}
-
-/// 0: at no time.
-pub(crate) fn next_work() -> u64 {
-    let next = NEXT.load(Relaxed);
-    noted::due().map_or(next, |due| if next == 0 { due } else { due.min(next) })
+    MIDDLE.load(Relaxed) || has_new()
 }
 
 /// The same for whoever is through with all that was there.
 fn has_new() -> bool {
-    hot::has_work() || noted::is_due() || beside::has_work()
+    noted::is_due() || beside::has_work()
 }
 
 /// Does what can wait until an interrupt has come, others need the CPU or nothing is left. Whether the vCPU has something to look at.
 /// For one without work, with interrupts off, as they are again behind it.
 pub(crate) fn go_on() -> bool {
-    go_on_for(u64::MAX)
-}
-
-/// The same for so many cycles, if there is any left that long.
-pub(crate) fn go_on_for(cycles: u64) -> bool {
-    if own::is_there() {
-        #[cfg(feature = "checks")]
-        if IDLE.taken.load(Relaxed) {
-            watch::look();
-        }
-        return false;
-    }
-    does(cycles) && percpu::me().way.is_noted()
-}
-
-/// The same for the monitor's own vCPU, which the others leave all of it to. Whether it could: not while the host has too few CPUs.
-pub(crate) fn go_on_own(cycles: u64) -> bool {
-    does(cycles)
-}
-
-fn does(cycles: u64) -> bool {
     if !has_work() || !is_time() {
         return false;
     }
@@ -264,15 +212,11 @@ fn does(cycles: u64) -> bool {
         words[WORDS - 2] = work as *const () as u64;
         IDLE.work.set((&raw const words[WORDS - 1 - LEFT]) as u64);
     }
-    let since = x86::rdtsc();
-    IDLE.until.set(since.saturating_add(cycles));
     // SAFETY: interrupts are off, and this vCPU alone has the stack, which is as `switch` left it or as if.
     let work = || unsafe { switch(IDLE.vcpu.as_ptr(), IDLE.work.get()) };
     counts::part(What::Spare, work);
-    let took = x86::rdtsc().wrapping_sub(since);
-    better::TOLD.idle.fetch_add(took, Relaxed);
     IDLE.taken.store(false, Release);
-    true
+    percpu::me().way.is_noted()
 }
 
 /// The work, on its own stack, for good.
@@ -280,9 +224,6 @@ extern "C" fn work() -> ! {
     MIDDLE.store(true, Relaxed);
     loop {
         x86::interrupts_on();
-        #[cfg(feature = "selftest")]
-        test::run();
-        hot::work();
         if noted::is_due() {
             noted::go_over();
         }
@@ -290,8 +231,6 @@ extern "C" fn work() -> ! {
         if has_new() {
             breathe();
         } else {
-            let next = [follow::due(), better::due()];
-            NEXT.store(next.into_iter().flatten().min().unwrap_or(0), Relaxed);
             MIDDLE.store(false, Relaxed);
             leave();
             MIDDLE.store(true, Relaxed);
@@ -305,84 +244,12 @@ extern "C" fn work() -> ! {
 pub(crate) fn breathe() {
     #[cfg(feature = "checks")]
     watch::step();
-    if percpu::me().way.is_noted() || !is_time() || x86::rdtsc() >= IDLE.until.get() {
+    if percpu::me().way.is_noted() || !is_time() {
         leave();
         x86::interrupts_on();
     }
     // One that comes from here on is seen at the next breath.
     counts::listens(What::Spare);
-}
-
-/// Runs a part of the work that nothing hangs on, which changes nothing that outlives it and holds no lock: if there is no memory for it, it
-/// ends there, and with it all second versions.
-///
-/// It asks for memory at some hundred places, in ways that can't be refused. How much it takes hangs on what programs do, and others take from the
-/// heap meanwhile. So whether there is enough can be asked before, but not be promised.
-#[cfg(feature = "selftest")]
-pub(crate) fn or_give_up<T>(run: impl FnOnce() -> T) -> T {
-    IDLE.may_end.set(true);
-    let result = run();
-    IDLE.may_end.set(false);
-    result
-}
-
-/// Whether whoever calls is such a part, which `or_give_up` runs.
-pub(crate) fn may_give_up() -> bool {
-    let here = 0u8;
-    let at = &raw const here as usize;
-    let stack = IDLE.stack.get() as usize;
-    (stack..stack + size_of::<Stack>()).contains(&at) && IDLE.may_end.get()
-}
-
-/// The heap had nothing for whoever asked just now. If that is such a part, which `or_give_up` runs, this does not come back: the vCPU goes on with its own,
-/// and the next one that has nothing to do begins the work anew. What the part had in memory stays taken, once and never again.
-pub(crate) fn give_up() {
-    if !may_give_up() {
-        return;
-    }
-    IDLE.may_end.set(false);
-    better::end();
-    let mut nowhere = 0;
-    x86::interrupts_off();
-    IDLE.work.set(0);
-    // SAFETY: as in `leave`. Nobody goes on with what is left here: what ran borrowed nothing that others use, by the word of `or_give_up`'s
-    // caller, and the stack begins anew.
-    unsafe { switch(&raw mut nowhere, IDLE.vcpu.get()) };
-}
-
-#[cfg(feature = "selftest")]
-pub(crate) mod test {
-    use alloc::vec::Vec;
-    use core::hint::black_box;
-
-    use super::{AtomicBool, IDLE, Relaxed, go_on, or_give_up};
-    use crate::percpu;
-
-    static ASKED: AtomicBool = AtomicBool::new(false);
-
-    pub(super) fn is_asked() -> bool {
-        ASKED.load(Relaxed)
-    }
-
-    pub(super) fn run() {
-        if ASKED.swap(false, Relaxed) {
-            // Unseen by the compiler, or it may leave the asking out, as nobody uses the memory, and say that there was enough.
-            let all = or_give_up(|| black_box(Vec::<u8>::with_capacity(1 << 40)));
-            assert!(all.capacity() == 0, "more memory than any CPU has");
-        }
-    }
-
-    /// Has the work ask for more memory than there is. Whether it has ended there, and begins anew.
-    pub(crate) fn asks_for_too_much() -> bool {
-        ASKED.store(true, Relaxed);
-        while is_asked() {
-            go_on();
-            percpu::me().way.take_noted();
-        }
-        let has_ended = IDLE.work.get() == 0 && !IDLE.may_end.get();
-        go_on();
-        has_ended
-    }
 }
 
 fn leave() {

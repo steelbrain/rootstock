@@ -87,12 +87,6 @@ pub(crate) fn is_due() -> bool {
     due != NEVER && x86::rdtsc() >= due
 }
 
-/// When they are, if ever.
-pub(crate) fn due() -> Option<u64> {
-    let due = DUE.load(Relaxed);
-    (due != NEVER).then_some(due)
-}
-
 /// Looks at the pages that have had stops for long enough, and then a few others get some. The work's alone.
 pub(crate) fn go_over() {
     // SAFETY: one vCPU at a time does the work, goes on with it only where it was, and calls this nowhere in it.
@@ -191,13 +185,6 @@ pub(crate) fn tell() {
             host::cache().stops_passed()
         );
     }
-}
-
-/// The same for one page, for the work alone: all that is known of its ways now. `None`: it has gone.
-pub(crate) fn look_at(key: &Key) -> Option<[Words; 2]> {
-    // SAFETY: as above.
-    let own = unsafe { &mut *OWN.0.get() };
-    own.look_at(key)
 }
 
 impl Own {

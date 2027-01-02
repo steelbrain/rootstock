@@ -65,7 +65,7 @@ Built, measured and left out:
 None of them is worth its rules by itself. Joined calls give 6 to 8 % on two programs and nothing on two others, as an upper bound, and macOS spends 3 % of its time in calls and returns. What Python and the C compiler gain in the fifth line is the runtime's work for fewer
 units, not better code. For comparison, a native compiler with a profile makes Lua 10 % faster and the C compiler not at all.
 
-Such a second version of hot code was built all the same ([interfaces.md](interfaces.md), section 7) and is off: on 28 December 2026 Lua, SQLite, Python and Go's compiler were slower with it in 12 of 12 pairs, on a Zen 4 and a 13th-generation Core, by 0.4 to 47 % of their CPU time.
+Such a second version of hot code was built all the same: of up to 8 pages, by a vCPU with nothing to do, from samples. On 28 December 2026 Lua, SQLite, Python and Go's compiler were slower with it in 12 of 12 pairs, on a Zen 4 and a 13th-generation Core, by 0.4 to 47 % of their CPU time. It was never on for users, and has been taken out.
 
 **Vector code:**
 

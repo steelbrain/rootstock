@@ -41,8 +41,8 @@ use crate::tables::{self, Here};
 use crate::tried::Tried;
 use crate::vcpus::{self, El};
 use crate::{
-    aes, alone, apart, apic, better, code, codes, counts, guest, heap, hearing, hot, idle, log,
-    minute, noted, own, patience, percpu, stands, start, store, way, x86,
+    aes, alone, apart, apic, code, codes, counts, guest, heap, hearing, idle, log, minute, noted,
+    patience, percpu, stands, start, store, way, x86,
 };
 
 /// What all vCPUs share.
@@ -96,10 +96,6 @@ static MADE: AtomicBool = AtomicBool::new(false);
 /// The VMM knows that the monitor is ready. A vCPU that goes on from a state may run ARM code before that.
 pub(crate) static TOLD: AtomicBool = AtomicBool::new(false);
 
-pub(crate) fn is_made() -> bool {
-    MADE.load(SeqCst)
-}
-
 /// Makes the shared part, and lets the vCPUs go on. The first one calls it once, on the monitor's own tables.
 // By itself, or its frame would be a part of `start::main`'s, which all that this vCPU ever does runs on.
 #[inline(never)]
@@ -138,7 +134,6 @@ pub(crate) fn make() {
             rest / (1 << 20)
         ));
     }
-    better::begin(rest);
     let shares = Shares::of(rest, cpus as u64);
     let second = shares::second_entries(user.tables.len().into());
     MACHINE.set(Machine {
@@ -221,7 +216,6 @@ pub(crate) fn run(host: &mut Monitor, vcpu: &mut Vcpu, translator: &mut impl Tra
     // A self-test on its own says itself which ways it takes.
     if !host.is_alone() {
         percpu::me().way.take_short(true);
-        hot::begin();
     }
     let mut runtime = Runtime::new(&machine.codes.cache, code::get(), &machine.plan, number);
     if !host.is_alone() {
@@ -1698,7 +1692,6 @@ impl Monitor {
         note_ends(&cache().room());
         store::finish(MACHINE.get().kept);
         noted::tell();
-        better::tell_all();
         hearing::tell_all();
         stands::tell();
         #[cfg(feature = "selftest")]
@@ -1943,25 +1936,11 @@ impl Host for Monitor {
         #[cfg(feature = "checks")]
         self.check(vcpu, frame);
         self.go_in();
-        let from = frame.rip;
         // SAFETY: the caller's word, and `run` was given this vCPU's own state.
         let left = unsafe { way::enter(vcpu, frame, open) };
-        #[cfg(feature = "checks")]
-        // SAFETY: the vCPU was in translated code just now, and has not been `quiet` since.
-        unsafe {
-            better::found(&left, frame.rip);
-        }
         // All loads and stores of ARM's are done.
         self.shadow.sleep(&self.here);
         cache().come_out(self.here.number);
-        if let Left::Interrupted = left
-            && !self.is_alone()
-        {
-            // An interrupt that finds the vCPU where it came in has waited since before that, and says nothing of this code.
-            let rip = Some(frame.rip).filter(|&rip| rip != from);
-            // SAFETY: the vCPU was in that code just now, and has not been `quiet` since.
-            unsafe { hot::interrupted(rip, frame.gpr[usize::from(state::host::RETURNS)]) };
-        }
         counts::left(El::of(vcpu.private.ctx) == El::El1, &left);
         counts::looked_up(vcpu, &left);
         self.catch_up(vcpu);
@@ -2235,17 +2214,6 @@ impl Host for Monitor {
             // What a vCPU says as it rests. This one may never do so.
             hearing::say();
             minute::look();
-        }
-        if !own::is_there() && hot::lends() && !el1::due(vcpu) {
-            // As for one that sleeps: nobody has to wait for it. What comes meanwhile is attended to behind it.
-            away(self.here.number, || {
-                percpu::me().way.take_noted();
-                patience::lend();
-            });
-            if percpu::me().marks.get() >> (apic::REQUEST - 0xe0) & 1 != 0 {
-                self.make_way();
-            }
-            self.system.attend(vcpu);
         }
         self.follow_devices();
         self.park_if_asked(vcpu);

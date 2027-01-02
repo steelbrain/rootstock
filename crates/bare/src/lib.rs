@@ -195,7 +195,6 @@ pub const CASES: &[Case] = cases! {
     "atomics" 4
     "back" 8 room 3840
     "branches" 1
-    "busy" 4
     "calls" 1
     "day" 2
     "device" 1
@@ -225,7 +224,7 @@ pub const CASES: &[Case] = cases! {
     "send" 1
     "switch" 1
     "range" 2
-    "relay" 2 x86 18
+    "relay" 2 x86 17
     "remainder" 1
     "words" 1
     "page" 4
@@ -243,7 +242,6 @@ pub const CASES: &[Case] = cases! {
     "aged" 4
     "imports" 1
     "sides" 1
-    "starved" 4
     "straight" 1
     "ways" 1
     "crowd" 8

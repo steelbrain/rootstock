@@ -181,11 +181,7 @@ impl Heap {
 // `sizes` says, or to a frame.
 unsafe impl GlobalAlloc for Heap {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
-        self.block(l).unwrap_or_else(|| {
-            // With no lock held, as it may not come back.
-            apart::has_none();
-            null_mut()
-        })
+        self.block(l).unwrap_or(null_mut())
     }
 
     unsafe fn dealloc(&self, block: *mut u8, l: Layout) {

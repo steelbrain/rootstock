@@ -1,8 +1,5 @@
 //! Which ARM instructions a unit is made of, and which of the flags each one's successors read.
 
-#[cfg(feature = "better")]
-mod some;
-
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::hint::select_unpredictable;

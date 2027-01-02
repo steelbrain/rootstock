@@ -76,14 +76,6 @@ impl Mem {
         Mem::at(RBP, offset as i32 - BIAS as i32)
     }
 
-    /// Which word of [`Cpu::scratch`] is there, if one is.
-    fn scratch_word(self) -> Option<u32> {
-        let first = Mem::state(offset_of!(Cpu, scratch)).disp;
-        let word = u32::try_from(self.disp.checked_sub(first)?).ok()? / 8;
-        let is_one = self.base == RBP && self.index.is_none();
-        (is_one && (word as usize) < Cpu::RESET.scratch.len()).then_some(word)
-    }
-
     /// Whether a store there changes nothing the ARM side can see: the return stack, whose pairs only
     /// say what a register says too, and the scratch words.
     fn is_private(self) -> bool {
@@ -376,10 +368,6 @@ pub(crate) struct Asm {
     halves_writes: u32,
     /// Where [`Asm::begin`] was last called.
     started: u32,
-    /// The general registers that were written since.
-    written: u32,
-    /// [`Asm::scratch_words`].
-    scratch_words: u8,
     /// What an address of the ARM system's has as its index: [`host::ADDED`], or in most machines nothing.
     pub(crate) added: Option<Gpr>,
     /// The general registers with an address that was asked about since [`Asm::begin`], and whether something was added to another
@@ -557,8 +545,6 @@ impl Asm {
             unkept: None,
             halves_writes: 0,
             started: 0,
-            written: 0,
-            scratch_words: 0,
             added: None,
             asked: 0,
             unasked: false,
@@ -583,7 +569,6 @@ impl Asm {
         (self.halves, self.unkept) = (0, None);
         (self.scratch, self.vector_free) = (SCRATCH, 0);
         self.started = self.position();
-        (self.written, self.scratch_words) = (0, 0);
         self.asked = 0;
         Mark {
             code: self.code.len(),
@@ -723,16 +708,6 @@ impl Asm {
         self.change();
     }
 
-    /// Whether a general register was written since [`Asm::begin`].
-    pub(crate) fn has_written(&self, register: Gpr) -> bool {
-        self.written >> register.0 & 1 != 0
-    }
-
-    /// The words of [`Cpu::scratch`] that were written since then, a bit for each: those of 16 bytes for any store that is no longer.
-    pub(crate) fn scratch_words(&self) -> u8 {
-        self.scratch_words
-    }
-
     /// The address in this register is none of the monitor's part, and none that a displacement leads there from.
     pub(crate) fn is_asked(&mut self, register: Gpr) {
         self.asked |= 1 << register.0;
@@ -749,7 +724,6 @@ impl Asm {
     }
 
     fn wrote(&mut self, register: Gpr) {
-        self.written |= 1 << register.0;
         self.asked &= !(1 << register.0);
         if self.scratch & 1 << register.0 == 0 {
             self.change();
@@ -772,14 +746,6 @@ impl Asm {
     }
 
     fn wrote_memory(&mut self, memory: Mem) {
-        self.wrote_words(memory, 0b11);
-    }
-
-    /// As many words of 8 bytes as these bits, the lowest of them there.
-    fn wrote_words(&mut self, memory: Mem, bits: u8) {
-        if let Some(word) = memory.scratch_word() {
-            self.scratch_words |= bits << word;
-        }
         if !memory.is_private() {
             #[cfg(debug_assertions)]
             let before = self.raises.changed;
@@ -1485,11 +1451,6 @@ impl Asm {
         self.near(&[ESCAPE, 0x80 | on as u8, 0, 0, 0, 0], Kind::Jump)
     }
 
-    /// Turns the condition of a jump round.
-    pub(crate) fn turn(&mut self, jump: Near) {
-        self.code[jump.0 - 5] ^= 1;
-    }
-
     pub(crate) fn jump(&mut self) -> Near {
         self.near(&[0xe9, 0, 0, 0, 0], Kind::Jump)
     }
@@ -1609,7 +1570,7 @@ impl Asm {
     pub(crate) fn vector_store(&mut self, op: Vop, to: Mem, from: Xmm) {
         self.beyond(op, None, [Some(from), None]);
         self.vex(op, from.0, 0, to.into(), 0);
-        self.wrote_words(to, if op.wide { 0b1111 } else { 0b11 });
+        self.wrote_memory(to);
     }
 
     /// The same for a store that says in an immediate which part.
@@ -1617,7 +1578,7 @@ impl Asm {
         self.beyond(op, None, [Some(from), None]);
         self.vex(op, from.0, 0, to.into(), 1);
         self.byte(value);
-        self.wrote_words(to, if op.wide { 0b1111 } else { 0b11 });
+        self.wrote_memory(to);
     }
 
     /// The same between registers, for an instruction whose destination is where others have a source.

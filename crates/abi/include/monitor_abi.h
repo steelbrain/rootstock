@@ -72,7 +72,7 @@ typedef struct MonitorImageHeader {
     uint8_t jump[8];
     uint64_t magic;
     uint32_t version;
-    /* How many vCPUs of its own it has work for, 0 or 1, and MONITOR_FINDS_KVM, MONITOR_LOOKS, MONITOR_NUMBERS_CPUS,
+    /* In the lowest byte how many vCPUs of its own it asks for: none. And MONITOR_FINDS_KVM, MONITOR_LOOKS, MONITOR_NUMBERS_CPUS,
      * MONITOR_COUNTS and MONITOR_NAMES_CPU, and a number from bit MONITOR_KERNELS_CODE on. */
     uint32_t own_cpus;
     uint64_t memory;
@@ -122,7 +122,7 @@ typedef struct MonitorBoot {
     MonitorSpan firmware;
     MonitorEngine engine;
     MonitorSpan state;
-    /* vCPUs of the monitor's own, by the numbers from `cpus` on: no more than the image's header says. */
+    /* 0, or 1 for a vCPU beside those of the guest, number `cpus`. The monitor does without. */
     uint32_t own_cpus;
     /* Not 0 where the CPU leaves the machine for mwait and mwaitx: KVM did not take KVM_X86_DISABLE_EXITS_MWAIT. */
     uint32_t mwait_leaves;
