@@ -1339,7 +1339,7 @@ fn round(world: &World, number: u64) -> (Did, [u64; 4]) {
         world.vcpus,
         world.entries,
         Waits {
-            name: || 1,
+            name: || Waits::ANYBODY,
             pause: |_| std::thread::yield_now(),
             ..Waits::SPINNING
         },

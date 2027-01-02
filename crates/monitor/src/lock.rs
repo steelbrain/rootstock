@@ -1,4 +1,5 @@
-//! A spin lock, and a value that is set once. Interrupts are off wherever the monitor holds one, so its holder is never the vCPU that waits.
+//! A spin lock, and a value that is set once. Interrupts are off wherever the monitor holds one, so its holder is never the vCPU
+//! that waits. If it is, by a fault of ours, the machine ends and says so.
 use core::cell::UnsafeCell;
 use core::mem::MaybeUninit;
 use core::ops::{Deref, DerefMut};
@@ -65,6 +66,7 @@ impl<T> Lock<T> {
                     pauses = MOST.min(pauses * 2);
                 }
                 Some(holder) => {
+                    holder.is_another_than(me);
                     wait.sees(&holder);
                     patience::pause_for_holder(holder.name);
                 }

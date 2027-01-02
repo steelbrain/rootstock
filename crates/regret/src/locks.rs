@@ -4,6 +4,7 @@
 //! What a wait [came to](Waited) is for whoever has the lock to make something of, in every build. With the feature `counts` the word has the
 //! place in the program that took the lock too, and all waits of one place for another are counted here. Without it the place that waits says
 //! which lock it was: a page that a program misses takes over a hundred, and a hundred instructions more if each has its place.
+use core::fmt;
 use core::panic::Location;
 use core::ptr::{from_ref, with_exposed_provenance};
 use core::sync::atomic::{AtomicU64, Ordering::*};
@@ -40,6 +41,15 @@ impl Place {
     }
 }
 
+impl fmt::Display for Place {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.location() {
+            Some(its) => its.fmt(f),
+            None => f.write_str("a place that this build doesn't know"),
+        }
+    }
+}
+
 /// The word of a lock: who has it, and with the feature `counts` where that one took it; or 0.
 pub struct Held(AtomicU64);
 
@@ -50,6 +60,26 @@ pub struct Holder {
     pub name: u32,
     /// Nowhere without the feature `counts`.
     pub place: Place,
+}
+
+/// The name of whoever has none of his own, as several may.
+pub const ANYBODY: u32 = u32::MAX;
+
+impl Holder {
+    /// Whoever waits by that name doesn't wait for himself. He would do so for ever, without a word, and everybody else who comes for the lock with him.
+    ///
+    /// # Panics
+    /// If he does, with both places.
+    #[track_caller]
+    #[inline]
+    pub fn is_another_than(&self, me: u32) {
+        assert!(
+            self.name != me || me == ANYBODY,
+            "{me} waits at {} for a lock that he has himself, and took at {}",
+            Location::caller(),
+            self.place
+        );
+    }
 }
 
 impl Held {
@@ -535,6 +565,32 @@ mod tests {
             place: Place::NOWHERE,
         });
         assert_eq!(line(wait.ends().holder), line!() - 5);
+    }
+
+    /// What is said of `held` as `name` waits for it.
+    fn said(held: &Held, name: u32) -> Option<std::string::String> {
+        let holder = held.holder().unwrap();
+        let said = std::panic::catch_unwind(|| holder.is_another_than(name)).err()?;
+        said.downcast_ref::<std::string::String>().cloned()
+    }
+
+    #[test]
+    fn whoever_waits_for_a_lock_that_he_has_is_told_where_he_took_it() {
+        let held = Held::new();
+        assert!(held.take(7));
+        let taken = line!() - 1;
+        assert_eq!(said(&held, 8), None);
+        let all = said(&held, 7).unwrap();
+        let file = file!();
+        assert!(
+            all.contains(&std::format!("took at {file}:{taken}:")),
+            "{all}"
+        );
+        assert!(all.contains(&std::format!("7 waits at {file}:")), "{all}");
+        held.give();
+        // Where nobody has a name yet, one that waits may well wait for another one.
+        assert!(held.take(ANYBODY));
+        assert_eq!(said(&held, ANYBODY), None);
     }
 
     #[test]

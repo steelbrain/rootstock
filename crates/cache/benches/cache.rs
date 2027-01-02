@@ -2087,7 +2087,7 @@ fn full_store() {
             CPUS,
             TABLE_ENTRIES,
             Waits {
-                name: || 1,
+                name: || Waits::ANYBODY,
                 pause: |_| std::thread::yield_now(),
                 ..Waits::SPINNING
             },

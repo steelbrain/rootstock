@@ -1415,7 +1415,7 @@ fn shared(memory: &mut [Vec<Line>; 4], units: usize, marks: &[Marks]) -> (Shared
     };
     let sets = marks.iter().map(|marks| marks.0).collect();
     let waits = cache::Waits {
-        name: || 1,
+        name: || cache::Waits::ANYBODY,
         pause: |_| wait(),
         ..cache::Waits::SPINNING
     };

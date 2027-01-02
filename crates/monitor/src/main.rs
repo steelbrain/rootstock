@@ -137,7 +137,7 @@ mod patience;
 #[cfg(all(test, not(target_os = "none")))]
 mod patience {
     pub(crate) fn name() -> u32 {
-        1
+        regret::locks::ANYBODY
     }
     pub(crate) fn pause_for_holder(_: u32) {
         crate::orders::wait();

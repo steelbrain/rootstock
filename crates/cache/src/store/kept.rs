@@ -4599,8 +4599,11 @@ mod tests {
     #[test]
     fn who_waits_for_the_store_waits_as_the_monitor_does() {
         static PAUSES: AtomicU64 = AtomicU64::new(0);
+        std::thread_local! {
+            static NAME: std::cell::Cell<u32> = const { std::cell::Cell::new(7) };
+        }
         const WAITS: Waits = Waits {
-            name: || 7,
+            name: || NAME.get(),
             pause: |holder| {
                 PAUSES.fetch_add(holder.into(), Ordering::Relaxed);
                 std::thread::yield_now();
@@ -4611,7 +4614,10 @@ mod tests {
         let kept = Kept::open_for(Begins::Anew, &disk, IDENTITY, ROOM, WAITS);
         std::thread::scope(|scope| {
             let held = kept.new.lock();
-            scope.spawn(|| kept.put(PageDigest(0), Ctx(0), 3, &full(0), &WORDS));
+            scope.spawn(|| {
+                NAME.set(8);
+                kept.put(PageDigest(0), Ctx(0), 3, &full(0), &WORDS);
+            });
             while PAUSES.load(Ordering::Relaxed) == 0 {
                 std::thread::yield_now();
             }

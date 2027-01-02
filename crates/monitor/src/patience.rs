@@ -191,7 +191,7 @@ pub(crate) fn name() -> u32 {
         may_wait();
         me().number + 1
     } else {
-        u32::MAX
+        regret::locks::ANYBODY
     }
 }
 

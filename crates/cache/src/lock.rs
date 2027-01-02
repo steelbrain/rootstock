@@ -17,7 +17,7 @@ use crate::orders::step;
 /// How vCPUs wait for each other.
 #[derive(Clone, Copy)]
 pub struct Waits {
-    /// The name of the vCPU that asks, which is not 0.
+    /// The name of the vCPU that asks, which is not 0. Whoever waits for a lock that it has itself fails, unless that is [`Waits::ANYBODY`].
     pub name: fn() -> u32,
     /// One turn of a wait for the vCPU that has this name. For 0 nobody knows which it is.
     pub pause: fn(u32),
@@ -31,13 +31,18 @@ pub struct Waits {
     pub is_spare: fn() -> bool,
 }
 
+impl Waits {
+    /// The name of all that have none of their own.
+    pub const ANYBODY: u32 = regret::locks::ANYBODY;
+}
+
 /// On the bare CPU there is none that one could take without a thought: whoever waits there empties its TLB for others meanwhile, which may wait
 /// for that with this very lock held.
 #[cfg(not(target_os = "none"))]
 impl Waits {
     /// As if each had a CPU of its own.
     pub const SPINNING: Waits = Waits {
-        name: || 1,
+        name: || Waits::ANYBODY,
         pause: |_| core::hint::spin_loop(),
         waited: |_| (),
         #[cfg(feature = "counts")]
@@ -285,6 +290,7 @@ impl<T> Lock<T> {
                 None if self.take() => break,
                 None => core::hint::spin_loop(),
                 Some(holder) => {
+                    holder.is_another_than((self.waits.name)());
                     wait.sees(&holder);
                     (self.waits.pause)(holder.name);
                 }

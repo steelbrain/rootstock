@@ -146,7 +146,7 @@ mod on {
     /// A wait for a lock is over.
     #[cold]
     pub(crate) fn waited(wait: &Waited) {
-        if patience::name() == u32::MAX || !has_work() {
+        if patience::name() == regret::locks::ANYBODY || !has_work() {
             return;
         }
         let cycles = wait.until.saturating_sub(wait.since);
