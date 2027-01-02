@@ -144,4 +144,11 @@ how to use and test it, and where things are. The workspace takes every director
 Change the docs in the same commit as the code they describe. They state what is true now; history
 belongs in git.
 
+- **The README stays lean**: what Rootstock is, what it runs, how to try it, and links. It changes when one of those does. It is no list
+  of finds: a limit, a number, a tested CPU, a date or a version's fault never goes there.
+- **The depth is in `docs/`**, each fact on the one page of its subject: [docs/README.md](docs/README.md) lists the pages. A limit goes to
+  [docs/limits.md](docs/limits.md), a CPU that something ran on to [docs/tested.md](docs/tested.md), a measurement to docs/measurements.md. Mend the
+  page's old sentence rather than add one behind it, and take out what is no longer so.
+- **A page that gets too big is split**, by subject, into pages that docs/README.md lists. Beyond some 6,000 words it is too big.
+
 What a user notices, a new ABI number of the monitor included, gets a line under "Unreleased" in [CHANGELOG.md](CHANGELOG.md), in the same commit.

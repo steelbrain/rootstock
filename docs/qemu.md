@@ -48,8 +48,8 @@ ninja qemu-system-aarch64
 cd ..
 ```
 
-Many distributions' standard arm64 kernels use 48 bits of address, and the monitor has 47: [run-vm's README](../crates/run-vm/README.md)
-says which can start. Alpine's for the Raspberry Pi is one:
+[run-vm's README](../crates/run-vm/README.md#linux-from-a-distribution) says which kernels start. Alpine's for the Raspberry Pi is one of the faster ones, as it uses fewer than 48
+bits of address:
 
 ```sh
 curl -O https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/aarch64/netboot/vmlinuz-rpi
@@ -79,7 +79,7 @@ It says so in one sentence on its standard output, starts nothing, and ends with
 | 2 | All that is needed is there, but nobody has tried that macOS, or the CPU could not be tested, as QEMU may use only one processor |
 
 `check=on` leaves the macOS out. `check=abi` only compares the monitor's file with QEMU and needs no KVM, for a machine that
-builds the two. The CPUs that count as tried are in QEMU's `cpu_was_tried()`. They are those in the table of [the README](../README.md) on which all three forms of `cargo xtask vm` have passed five times in a row.
+builds the two. The CPUs that count as tried are in QEMU's `cpu_was_tried()`. They are those in [tested.md](tested.md#cpus) on which all three forms of `cargo xtask vm` have passed five times in a row.
 
 The test is about what no feature bit tells: whether another processor ever sees one half of a value without the other. ARM promises whole ones in cases where Intel and AMD
 promise nothing in writing: 8 bytes at any place within 16, and pairs of 8 at multiples of 8. Two threads write and read such values, over the ends of cache lines and pages too, and

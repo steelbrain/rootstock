@@ -18,7 +18,7 @@ QEMU, must have the same one.
   this was found, and the mend tried, by translating every instruction for each set of features that a CPU can report.
 - On a guest kernel with 48 bits of address, some starts of a program built with Go 1.26 or later seemed to hang: Go's compiler took 717 seconds in one of 600 starts, and 0.4 in the others. Go chooses the place of
   its memory by chance, and 2 of 256 such places are where x86 has the kernel's, so each access was done by hand. A program now gets page tables of its own for that, and these starts take as long as the others. What the
-  kernel copies to or from such memory is still slow, [as README.md says](README.md#known-limits). Since 0.1.0-beta.6.
+  kernel copies to or from such memory is still slow, [as docs/limits.md says](docs/limits.md#linux-kernels-with-48-bits-of-address-on-x86-64). Since 0.1.0-beta.6.
 
 ## 0.1.0-beta.11 - 2027-01-02
 
@@ -40,7 +40,7 @@ The monitor's log names its version at each start. The first start after the upd
 ### Known limits
 
 - On a guest kernel with 48 bits of address, as most distributions' have, about one start in 128 of a program built with Go 1.26 or later is hundreds of times slower and may seem to hang. It has been so since these kernels start, in 0.1.0-beta.6, and
-  [README.md](README.md#known-limits) says why. macOS isn't affected.
+  [docs/limits.md](docs/limits.md) says why. macOS isn't affected.
 - macOS can stand still for moments, as single virtual processors wait for the translation file. The longest that we saw: 1.8 s, soon after a machine went on that had been suspended
   under 0.1.0-beta.5, on a busy host whose disk is reached over the network.
 - In a virtual machine that is itself a guest, as at cloud providers, the system may stall for moments and could, rarely, run wrong: on one such host, interrupts that go to several virtual processors at once seemed to arrive late or not at all.
@@ -48,7 +48,7 @@ The monitor's log names its version at each start. The first start after the upd
 - With a watchpoint set, a program is slow while it uses memory near the watched address.
 - On arm64 hosts a debugger in a guest can't step through a program, and has no watchpoints.
 
-[README.md](README.md#known-limits) has the whole list.
+[docs/limits.md](docs/limits.md) has the whole list.
 
 ## 0.1.0-beta.10 - 2027-01-02
 
@@ -71,7 +71,7 @@ The first start after the update translates everything anew. Tried with macOS 27
 ### Known limits
 
 - On a guest kernel with 48 bits of address, as most distributions' have, about one start in 128 of a program built with Go 1.26 or later is hundreds of times slower and may seem to hang. It has been so since these kernels start, in 0.1.0-beta.6, and
-  [README.md](README.md#known-limits) says why. macOS isn't affected.
+  [docs/limits.md](docs/limits.md) says why. macOS isn't affected.
 - macOS can stand still for moments, as single virtual processors wait for the translation file. The longest that we saw: 1.8 s, soon after a machine went on that had been suspended
   under 0.1.0-beta.5, on a busy host whose disk is reached over the network.
 - In a virtual machine that is itself a guest, as at cloud providers, the system may stall for moments and could, rarely, run wrong: on one such host, interrupts that go to several virtual processors at once seemed to arrive late or not at all.
@@ -79,7 +79,7 @@ The first start after the update translates everything anew. Tried with macOS 27
 - With a watchpoint set, a program is slow while it uses memory near the watched address.
 - On arm64 hosts a debugger in a guest can't step through a program, and has no watchpoints.
 
-[README.md](README.md#known-limits) has the whole list.
+[docs/limits.md](docs/limits.md) has the whole list.
 
 ## 0.1.0-beta.9 - 2027-01-02
 
@@ -117,7 +117,7 @@ update translates everything anew. Tried on an AMD and an Intel CPU, with macOS 
 ### Known limits
 
 - On a guest kernel with 48 bits of address, as most distributions' have, about one start in 128 of a program built with Go 1.26 or later is hundreds of times slower and may seem to hang. It has been so since these kernels start, in 0.1.0-beta.6, and
-  [README.md](README.md#known-limits) says why. macOS isn't affected.
+  [docs/limits.md](docs/limits.md) says why. macOS isn't affected.
 - macOS can stand still for moments, as single virtual processors wait for the translation file. The longest that we saw: 1.8 s, soon after a machine went on that had been suspended
   under 0.1.0-beta.5, on a busy host whose disk is reached over the network.
 - In a virtual machine that is itself a guest, as at cloud providers, the system may stall for moments and could, rarely, run wrong: on one such host, interrupts that go to several virtual processors at once seemed to arrive late or not at all.
@@ -125,7 +125,7 @@ update translates everything anew. Tried on an AMD and an Intel CPU, with macOS 
 - With a watchpoint set, a program is slow while it uses memory near the watched address.
 - On arm64 hosts a debugger in a guest can't step through a program, and has no watchpoints.
 
-[README.md](README.md#known-limits) has the whole list.
+[docs/limits.md](docs/limits.md) has the whole list.
 
 ## 0.1.0-beta.8 - 2027-01-01
 
@@ -184,7 +184,7 @@ built programs did. The change that caused it is in neither 0.1.0-beta.7 nor thi
 - Watchpoints, and breakpoints that the CPU's registers hold, were tried in Linux guests, not in macOS. A program is slow while it uses memory near a watched address.
 - On arm64 hosts a debugger in a guest can't step through a program, and has no watchpoints.
 
-[README.md](README.md#known-limits) has the whole list.
+[docs/limits.md](docs/limits.md) has the whole list.
 
 ## 0.1.0-beta.7 - 2026-12-30
 
@@ -255,7 +255,7 @@ with macOS 27.3: a machine that was suspended under beta.6 goes on.
 - In a virtual machine that is itself a guest, as at cloud providers, the system may stall for moments and could, rarely, run wrong: on one such host, interrupts that go to several virtual processors at once seemed to arrive late or not at all.
 - Pairs of LDXR and STXR that take the first node off a list still stop the other virtual processors, for some microseconds each.
 
-[README.md](README.md#known-limits) has the whole list.
+[docs/limits.md](docs/limits.md) has the whole list.
 
 ## 0.1.0-beta.6 - 2026-12-30
 
@@ -373,7 +373,7 @@ with macOS 27.3: a machine that was suspended under beta.5.1 goes on.
 - In a virtual machine that is itself a guest, as at cloud providers, the system may stall for moments and could, rarely, run wrong: on one such host, interrupts that go to several virtual processors at once seemed to arrive late or not at all.
 - Pairs of LDXR and STXR that take the first node off a list still stop the other virtual processors, for some microseconds each.
 
-[README.md](README.md#known-limits) has the whole list.
+[docs/limits.md](docs/limits.md) has the whole list.
 
 ## 0.1.0-beta.5.1 - 2026-12-29
 
@@ -425,7 +425,7 @@ and so does one that was suspended under this version.
 - A program can go wrong if it reads a number at a fixed place between the two, writes something that hangs on it, and relies on STXR to fail if that number has changed. By ARM's rules it may rely on that. We know of
   no such program. Where a compiler makes such a pair of C or Swift, the same source built for a newer CPU goes wrong on every CPU. [plan.md](docs/plan.md#6-known-differences-from-an-arm-cpu) says it in full.
 
-[README.md](README.md#known-limits) has the whole list.
+[docs/limits.md](docs/limits.md) has the whole list.
 
 ## 0.1.0-beta.4 - 2026-12-29
 
@@ -485,7 +485,7 @@ comes out wrong.
   store-exclusive also vouches for what it looked at in between. We know of no such program. [docs/plan.md](docs/plan.md) has it among the
   differences from an ARM CPU. The same program built with newer instructions has that on every CPU.
 
-[README.md](README.md#known-limits) has the whole list.
+[docs/limits.md](docs/limits.md) has the whole list.
 
 ## 0.1.0-beta.3 - 2026-12-29
 
@@ -528,7 +528,7 @@ again.
 - On a CPU with fast and slow cores, give macOS no more virtual processors than there are fast cores. On an Intel CPU with 6 fast ones, nine drags of a
   window had 66 late pictures with 8 virtual processors, and 9 with 6. `reims-ctl` chooses so for a new macOS where there are 6 fast cores or more.
 
-[README.md](README.md#known-limits) has the whole list.
+[docs/limits.md](docs/limits.md) has the whole list.
 
 ## 0.1.0-beta.2 - 2026-12-29
 
@@ -581,4 +581,4 @@ Tested on AMD Zen 4, 13th-generation Intel Core and ARM Cortex-A72.
 - No breakpoints for debuggers in a guest, and no Intel programs in macOS.
 - Virtual machines need a Linux host.
 
-[README.md](README.md#known-limits) has the whole list.
+[docs/limits.md](docs/limits.md) has the whole list.

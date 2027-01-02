@@ -1,0 +1,20 @@
+# Documentation
+
+For those who use Rootstock:
+
+- [tested.md](tested.md): what a host needs, and what has run on which CPU
+- [limits.md](limits.md): what doesn't work, or not well
+- [windows.md](windows.md): Windows 11 as a host
+- [qemu.md](qemu.md): Rootstock in QEMU, built and started by hand
+- [CHANGELOG.md](../CHANGELOG.md): what each release brought. Beside the [versions](https://github.com/steelbrain/rootstock/releases) there is a nightly of each
+  day with a change, which stays for two weeks, and a weekly, which stays for good. Each comes with its complete source
+
+For those who change it:
+
+- [AGENTS.md](../AGENTS.md): the rules
+- [plan.md](plan.md): what is built, proven, decided and open, and how Rootstock differs from an ARM CPU
+- [interfaces.md](interfaces.md): how the parts meet, and the rules that keep the translation correct
+- [arm64-host.md](arm64-host.md): how it works on an arm64 host
+- [measurements.md](measurements.md): what was measured and tried, also what gained nothing
+
+Each crate in [crates/](../crates) has a README of its own.

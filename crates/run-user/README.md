@@ -11,6 +11,14 @@ Runs ARM code in an ordinary process: translated on x86-64, on Linux or macOS, a
 cargo run --release -p run-user -- [--store FILE] [--misled SEED] PROGRAM [ARGS...]
 ```
 
+Build a program for arm64 Linux and run it. It prints `hello from aarch64`:
+
+```sh
+echo 'fn main() { println!("hello from {}", std::env::consts::ARCH) }' > hello.rs
+rustc --target aarch64-unknown-linux-musl -C linker=rust-lld hello.rs
+cargo run --release -p run-user -- ./hello
+```
+
 With a store, what is translated is kept in that file, and the next run takes it from there. It holds the program's code
 in another form, so treat it as you would the program. Units are only taken from it by the build of `run-user`, and on
 the kind of CPU, that they were made by and for.
