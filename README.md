@@ -37,6 +37,7 @@ It is tested on these CPUs:
 | AMD Zen 3 (Ryzen 7 5700X) | macOS 27.3.1 for an hour, on beta.5.1, as [a user reported](https://github.com/steelbrain/rootstock/issues/3) |
 | AMD Zen 4 (Ryzen 5 7600) under Windows 11 | macOS 27.3.1 for 95 minutes, on beta.6, as [a contributor reported](https://github.com/steelbrain/qemu-reims-vgpu/pull/38) |
 | Intel Core, 13th generation | Every test, Linux, macOS 26 and 27. macOS 14.6.1: started, a few programs, shut down |
+| Intel Core, 10th generation (i7-10700) | macOS 27.3.1 for 105 minutes, on beta.7, with Linux 7.4 |
 | Intel Core, 8th generation (i7-8700B) | macOS 27.3 and a small Linux, under Windows 11 only |
 | Intel Core Ultra 9 | Programs in a process. No virtual machine |
 | ARM Cortex-A72 (Raspberry Pi 4) | The arm64 tests, and Linux with every pointer signed |
