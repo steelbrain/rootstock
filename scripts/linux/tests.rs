@@ -308,7 +308,7 @@ fn signals_anywhere() {
         asked.parse().ok()
     };
     let lasts = Duration::from_millis(asked(2).unwrap_or(500));
-    let each = asked(3).unwrap_or(1000).cast_signed();
+    let each = asked(3).unwrap_or(200).cast_signed();
     let seeds = || (1..=16_u64).map(|n| n.wrapping_mul(0x9e37_79b9_7f4a_7c15));
     let alone: Vec<_> = seeds().map(sums).collect();
     // SAFETY: the handler changes its own registers and a counter, and the two times are seconds and microseconds.
