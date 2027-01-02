@@ -8,6 +8,12 @@ QEMU, must have the same one.
 
 ## Unreleased
 
+## 0.1.0-beta.10 - 2027-01-02
+
+Monitor ABI 8, as in 0.1.0-beta.9. **On arm64 hosts use this version and not 0.1.0-beta.9**, whose guests end there if they have more than one virtual CPU. A machine that was suspended under beta.3 or a later one can go
+on with this one, as the forms in which it was saved are still read. But reims-vgpu's `reims-ctl` resumes it with the monitor that saved it. There what is new below begins once macOS has been shut down and started again.
+The first start after the update translates everything anew. Tried with macOS 27.3 on an AMD and an Intel CPU, each also with a machine that was suspended under beta.9 and one from beta.8, and on an arm64 host with programs and Linux on several virtual CPUs.
+
 ### Fixed
 
 - On arm64 hosts a guest with more than one virtual processor ended at its start, in 0.1.0-beta.9 alone.
@@ -17,7 +23,19 @@ QEMU, must have the same one.
 ### Changed
 
 - With QEMU, the log's line of each minute also comes from a guest whose virtual processors all go on without any interrupt, as in a loop that has them off.
-- The first start after the update translates everything anew.
+
+### Known limits
+
+- On a guest kernel with 48 bits of address, as most distributions' have, about one start in 128 of a program built with Go 1.26 or later is hundreds of times slower and may seem to hang. It has been so since these kernels start, in 0.1.0-beta.6, and
+  [README.md](README.md#known-limits) says why. macOS isn't affected.
+- macOS can stand still for moments, as single virtual processors wait for the translation file. The longest that we saw: 1.8 s, soon after a machine went on that had been suspended
+  under 0.1.0-beta.5, on a busy host whose disk is reached over the network.
+- In a virtual machine that is itself a guest, as at cloud providers, the system may stall for moments and could, rarely, run wrong: on one such host, interrupts that go to several virtual processors at once seemed to arrive late or not at all.
+- Pairs of LDXR and STXR that take the first node off a list still stop the other virtual processors, for some microseconds each.
+- With a watchpoint set, a program is slow while it uses memory near the watched address.
+- On arm64 hosts a debugger in a guest can't step through a program, and has no watchpoints.
+
+[README.md](README.md#known-limits) has the whole list.
 
 ## 0.1.0-beta.9 - 2027-01-02
 
