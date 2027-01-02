@@ -1191,7 +1191,10 @@ mod tests {
             };
             let ran = machine().run().unwrap().ran;
             let (outcome, hops) = hop(machine, ran, &mut state, |_| ());
-            println!("{name} as {wide:?} ran {ran:?}; suspended {hops} times");
+            println!(
+                "{name} as {wide:?} ran {ran:?}; suspended {} times",
+                hops.len()
+            );
             assert_eq!(
                 judge::judge(program, &outcome, true),
                 None,
@@ -1287,19 +1290,20 @@ mod tests {
     }
 
     /// Runs what `machine` makes to its end, but suspends it `HOPS` times on the way, and has it go on in another monitor each time, with twice the memory and with as much as at first in turn. `ran` is how
-    /// long it ran without that: the moments are spread over it, at random. Gives how often it was, which may be more or less. `look` sees each state.
+    /// long it ran without that: the moments are spread over it, at random. Gives how many lines the console had each time, which may be more or fewer. `look` sees each state.
     /// `ROOTSTOCK_BEFORE` names an older monitor that it begins in. What is printed says which one the guest was in for each of its lines.
     fn hop(
         machine: impl Fn() -> Machine<'static>,
         ran: Duration,
         state: &mut u64,
         look: impl Fn(&Saved),
-    ) -> (Outcome, u32) {
+    ) -> (Outcome, Vec<usize>) {
         let most = number("HOPS", 6);
         let twice = 2 * ran.as_nanos() as u64 / u64::from(most.max(1));
         let mut older = std::env::var_os("ROOTSTOCK_BEFORE")
             .map(|path| flat(&std::fs::read(path).unwrap()).unwrap());
         let mut lines = 0;
+        let mut suspended = Vec::new();
         let mut from: Option<Saved> = None;
         for hops in 0.. {
             let mut machine = machine();
@@ -1329,9 +1333,10 @@ mod tests {
             );
             lines = said;
             if outcome.end != End::Suspended {
-                return (outcome, hops);
+                return (outcome, suspended);
             }
             assert!(is_right(&outcome), "{}", outcome.log);
+            suspended.push(said);
             from = outcome.saved.take();
             from.iter().for_each(&look);
         }
@@ -1341,6 +1346,37 @@ mod tests {
     /// `HOPS_SEED` is at which moments.
     fn seed() -> u64 {
         u64::from(number("HOPS_SEED", 1)) << 32 | 0x9e37_79b9
+    }
+
+    /// The console of a machine for `judge`, which was suspended when it had written so many lines, each time. The next line may be of a step's exception
+    /// that doesn't know which instruction came before it, as no state tells that (docs/interfaces.md, section 8), and then it gets what `answer` has there.
+    fn with_steps_known(console: &str, answer: &str, suspended: &[usize]) -> String {
+        const UNKNOWN: &str = "esr ca000022";
+        const KNOWN: [&str; 2] = ["esr cb000022", "esr cb000062"];
+        let mut text = String::new();
+        for (number, line) in console.lines().enumerate() {
+            let known = KNOWN.map(|known| line.replacen(UNKNOWN, known, 1));
+            let is_meant = |known: &&String| answer.lines().any(|line| line == known.as_str());
+            let meant = known.iter().find(is_meant);
+            let may = suspended.contains(&number) && line.contains(UNKNOWN);
+            // Where the chip doesn't know either, its answer has the line as it is.
+            let may = may && !answer.lines().any(|of_chip| of_chip == line);
+            text += meant.filter(|_| may).map_or(line, String::as_str);
+            text.push('\n');
+        }
+        text
+    }
+
+    #[test]
+    fn only_a_step_that_was_suspended_may_not_know_its_instruction() {
+        let answer = "a: esr cb000022 elr +4\na: esr cb000062 elr +8\nb: esr ca000022 elr +4\n";
+        let unknown = answer.replace("cb000022", "ca000022");
+        let unknown = unknown.replace("cb000062", "ca000022");
+        assert_eq!(with_steps_known(&unknown, answer, &[0, 1, 2]), answer);
+        assert_ne!(with_steps_known(&unknown, answer, &[0]), answer);
+        assert_ne!(with_steps_known(&unknown, answer, &[1]), answer);
+        let wrong = unknown.replace("+4", "+5");
+        assert_ne!(with_steps_known(&wrong, answer, &[0, 1, 2]), answer);
     }
 
     fn suspended(which: usize) {
@@ -1366,11 +1402,15 @@ mod tests {
                 continue;
             }
             let begun = Instant::now();
-            let (outcome, hops) = hop(machine, ran, &mut state, |_| ());
+            let (mut outcome, hops) = hop(machine, ran, &mut state, |_| ());
             println!(
-                "{name} ran {ran:?}; suspended {hops} times it took {:?}",
+                "{name} ran {ran:?}; suspended {} times it took {:?}",
+                hops.len(),
                 begun.elapsed()
             );
+            if name == "steps" {
+                outcome.console = with_steps_known(&outcome.console, program.answer, &hops);
+            }
             if let Some(why) = judge(program, &outcome) {
                 // Which call went wrong and how is behind the first line that differs, and it seldom does so twice.
                 println!(
@@ -1436,8 +1476,10 @@ mod tests {
             assert_eq!(judge(program, &whole), None);
             let (outcome, hops) = hop(machine, whole.ran, &mut state, |_| ());
             println!(
-                "{} ran {:?}; suspended {hops} times",
-                program.name, whole.ran
+                "{} ran {:?}; suspended {} times",
+                program.name,
+                whole.ran,
+                hops.len()
             );
             assert_eq!(judge(program, &outcome), None);
         }
@@ -2805,7 +2847,11 @@ mod tests {
                     assert!(!has, "a key of the machine's is in its state");
                 }
             });
-            println!("{which} ran {:?}; suspended {hops} times", whole.ran);
+            println!(
+                "{which} ran {:?}; suspended {} times",
+                whole.ran,
+                hops.len()
+            );
             assert_eq!(outcome.end, End::Off, "{}{}", outcome.log, outcome.cpus);
             assert_eq!(outcome.console, whole.console);
         }
@@ -3128,7 +3174,8 @@ mod tests {
             // what the file had already.
             let (added, again) = file.read(&path);
             println!(
-                "{guest:?} ran {ran:?}; suspended {hops} times, {:?}, {added} bytes of translations added to {had}, {again} units again",
+                "{guest:?} ran {ran:?}; suspended {} times, {:?}, {added} bytes of translations added to {had}, {again} units again",
+                hops.len(),
                 outcome.end
             );
             assert!(

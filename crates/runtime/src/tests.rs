@@ -671,6 +671,8 @@ struct Machine<'a> {
     flags: u32,
     /// At an interrupt the vCPU goes on at the same place with the registers of another program.
     switches: bool,
+    /// The vCPU is to stop at the next interrupt, as all do for a suspend.
+    suspends: bool,
     /// Its V3 behind the next one.
     vector: Option<[u64; 2]>,
     written: Option<u64>,
@@ -1295,6 +1297,9 @@ impl Host for Machine<'_> {
             vcpu.cpu.v[3] = value;
         }
         self.dropped |= self.recalled.is_some();
+        if core::mem::replace(&mut self.suspends, false) {
+            return Next::Leave;
+        }
         Next::Resume
     }
 
@@ -1633,6 +1638,7 @@ fn ready<T>(
         interrupted: None,
         flags: 0,
         switches: false,
+        suspends: false,
         vector: None,
         written: None,
         space: SpaceId(1),
@@ -2143,6 +2149,43 @@ fn a_debugger_hears_of_each_instruction_once_and_before_the_next() {
         word(SVC, 2, 0),
     ];
     step(&ROUNDS, u64::MAX);
+}
+
+/// Between an instruction and the exception that ends its step the vCPU has nothing that says which one it was, so the exception says that it doesn't know.
+#[test]
+fn a_vcpu_that_was_suspended_in_a_step_has_its_exception_all_the_same() {
+    let mut unknown = 0;
+    for interrupt_at in 0..step(&PROGRAM, u64::MAX) {
+        let setup = Setup {
+            limit: 1,
+            interrupt_at,
+            device: false,
+            hands: false,
+            marking: true,
+            ..DEVICE
+        };
+        ready(setup, None, |machine, vcpu, runtime, translator| {
+            vcpu.private.ctx = Ctx::SINGLE_STEP;
+            machine.suspends = true;
+            assert_eq!(runtime.run(vcpu, machine, translator), Stopped::Left);
+            assert!(!machine.suspends);
+            // The next monitor has the vCPU and the machine, and a runtime that knows nothing of them.
+            let (addresses, plan) = (Stubs(machine.stubs.0), translator.plan.clone());
+            let mut next = Runtime::new(machine.cache, &addresses, &plan, 0);
+            assert_eq!(next.run(vcpu, machine, translator), Stopped::Left);
+            let word = |&(pc, _): &Seen| PROGRAM[(pc - PAGE) as usize / 4];
+            let (mut lost, expected) = (0, &machine.expected);
+            assert_eq!(machine.stepped.len() + 1, expected.len());
+            for ((step, to), from) in machine.stepped.iter().zip(&expected[1..]).zip(expected) {
+                assert_eq!(step.0, *to, "suspended at {interrupt_at}");
+                assert!(step.1.is_none_or(|stepped| stepped == word(from)));
+                lost += u32::from(step.1.is_none());
+            }
+            assert!(lost <= 1, "suspended at {interrupt_at}");
+            unknown += lost;
+        });
+    }
+    assert!(unknown > 0);
 }
 
 #[test]
