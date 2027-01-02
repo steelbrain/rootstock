@@ -67,11 +67,24 @@ pub enum Place {
     Dbgwcr1,
     /// [`crate::INTEL_FLAGS`].
     IntelFlags,
+    // Those of a debugger that has many. No unit reaches what is from here on.
+    Dbgbvr2,
+    Dbgbcr2,
+    Dbgbvr3,
+    Dbgbcr3,
+    Dbgbvr4,
+    Dbgbcr4,
+    Dbgbvr5,
+    Dbgbcr5,
+    Dbgwvr2,
+    Dbgwcr2,
+    Dbgwvr3,
+    Dbgwcr3,
 }
 
 const _: () = {
+    assert!((Place::Dbgwcr3 as usize) < HOST_REGS);
     let count = Place::IntelFlags as usize + 1;
-    assert!(count <= HOST_REGS);
     // Units use many of them, and must find them away from all places in `Cpu` that kernels use as often.
     let regs = offset_of!(Private, regs) % Vcpu::SAME;
     assert!(regs >= offset_of!(Cpu, v) + 8 * 16 && regs + 8 * count <= offset_of!(Cpu, scratch));

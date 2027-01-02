@@ -111,7 +111,7 @@ ROOTSTOCK_BEFORE=$PWD/../before/target/x86_64-unknown-none/dist/monitor cargo xt
 
 It has to be built with `selftest`, as `cargo xtask vm` builds this one. The file of a release isn't: while the host has CPUs to spare, its waits for a lock's
 kick end early, which the program `kicked` calls wrong. Those of `suspended` that start Linux read the translation file too, and fail if the older monitor gave it
-another form, or knows less of a kernel's kind.
+another form, has another translator (a change to `el1` makes it one) or knows less of a kernel's kind: units come again then, and nothing else is wrong.
 
 With `Machine::store`, or `ROOTSTOCK_STORE=DIRECTORY` for the tests of a kernel, translated code is kept in a file, and
 the next start with it takes its code from there.

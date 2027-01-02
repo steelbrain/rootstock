@@ -230,7 +230,7 @@ mod tests {
             let heap = divide(0, 1024 * MIB, 8, 0, part);
             assert!(has_better(heap - 8 * 32 * MIB));
         }
-        // The tests of whole machines have so much, and no more room for these. Those of `cargo xtask vm --better` have more.
+        // The tests of whole machines have so much, and no more room for these.
         assert!(!has_better(64 * MIB));
         let heap = divide(0, 576 * MIB, 4, 0, PART);
         assert!(has_better(heap - 4 * 32 * MIB));

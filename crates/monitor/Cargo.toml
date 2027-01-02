@@ -20,8 +20,6 @@ counts = ["cache/counts", "regret/counts"]
 work = ["xlate/work"]
 # Compares what vCPUs may enter with ARM's tables.
 checks = ["cache/checks"]
-# Makes second versions of all code that runs, as soon as can be, and checks them.
-better = ["checks", "xlate/better"]
 
 [target.'cfg(target_os = "none")'.dependencies]
 a64.workspace = true

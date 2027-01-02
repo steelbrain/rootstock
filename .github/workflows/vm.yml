@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       suite:
-        description: "One of plain, checks and better. Empty: all three"
+        description: "One of plain and checks. Empty: both"
         type: string
   # What a branch puts in the cache only that branch can read, but for the default one. So the kernels are built there once, and not for eight minutes on each.
   push:
@@ -47,12 +47,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # One machine takes 19 minutes for the checks and 10 to 13 for each of the others. A part builds what it runs, in 90 seconds.
+        # One machine takes 19 minutes for the checks and 10 to 13 for the other. A part builds what it runs, in 90 seconds.
         what: >-
           ${{ fromJSON(inputs.suite == 'plain' && '["plain:1/2", "plain:2/2"]'
           || inputs.suite == 'checks' && '["checks:1/4", "checks:2/4", "checks:3/4", "checks:4/4"]'
-          || inputs.suite == 'better' && '["better:1/2", "better:2/2"]'
-          || '["plain:1/2", "plain:2/2", "checks:1/4", "checks:2/4", "checks:3/4", "checks:4/4", "better:1/2", "better:2/2"]') }}
+          || '["plain:1/2", "plain:2/2", "checks:1/4", "checks:2/4", "checks:3/4", "checks:4/4"]') }}
     name: ${{ matrix.what }}
     runs-on: ubuntu-26.04
     timeout-minutes: 60

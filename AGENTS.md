@@ -51,7 +51,6 @@ The check starts no virtual machine, as few hosts allow it. Some changes need mo
 | a change to | also passes |
 |---|---|
 | the monitor, or a crate that is built into it | `cargo xtask vm` and `cargo xtask vm --checks`, on x86-64 Linux with `/dev/kvm`. The second has the monitor compare what it holds with the guest's own page tables and code as it runs |
-| what [`second-versions.paths`](crates/monitor/second-versions.paths) names: code that is translated again, better. Off for users so far | `cargo xtask vm --better` |
 | what [`order-tests.paths`](crates/monitor/order-tests.paths) names: when a vCPU may run which code | the check with 3,000 random orders of each history, as is the default. Where nothing of it changed, `ORDERS=2000` will do |
 | what runs on arm64 hosts: `inplace`, `monitor-arm64`, the arm64 half of `run-user` | `cargo xtask arm64 HOST`, where `ssh HOST` reaches an arm64 Linux with `/dev/kvm` and QEMU |
 

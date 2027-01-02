@@ -75,7 +75,8 @@ fn fields(register: SysReg) -> &'static [u8; 16] {
         SysReg::ID_AA64MMFR1_EL1 => b"uuuuuuuuu=uuuuuu",
         // IDST changes which exception a program's read of these registers is.
         SysReg::ID_AA64MMFR2_EL1 => b"uuuu=u=uuu=uuuuu",
-        SysReg::ID_AA64DFR0_EL1 => b"==u=uusu=u=u=nn=",
+        // The last breakpoints of those that there are could go by a context. With more behind them they are others, but none does so here.
+        SysReg::ID_AA64DFR0_EL1 => b"==u=uusu=uuuunn=",
         _ => b"================",
     }
 }
@@ -213,8 +214,9 @@ mod tests {
             (R::ID_AA64MMFR1_EL1, 20, Some(1), 3),
             // Signed pointers of another kind are neither more nor less.
             (R::ID_AA64ISAR1_EL1, 8, Some(0), 2),
-            (R::ID_AA64DFR0_EL1, 12, None, 0),
-            (R::ID_AA64DFR0_EL1, 12, None, 2),
+            (R::ID_AA64DFR0_EL1, 12, Some(1), 6),
+            (R::ID_AA64DFR0_EL1, 20, Some(1), 4),
+            (R::ID_AA64DFR0_EL1, 28, None, 1),
             (R::ID_AA64MMFR2_EL1, 36, None, 0),
             (R::CTR_EL0, 0, Some(3), 5),
             (R::CTR_EL0, 28, Some(8), 0xb),

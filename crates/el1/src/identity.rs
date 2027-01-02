@@ -47,7 +47,7 @@
 //! | PFR0.CSV2, PFR1.CSV2_frac | 0 | 1 | Not promised of every host |
 //! | PFR1.BT | 0 | 1 | Branch targets are not checked, and nothing needs that |
 //! | PFR1.SSBS | 2 | 0 | macOS sets the bit in either case |
-//! | DFR0.BRPs, DFR0.WRPs, DFR0.CTX_CMPs, DFR0.DoubleLock | 1, 1, 0, 15 | 5, 3, 1, 0 | None of them works yet (docs/plan.md, section 6) |
+//! | DFR0.CTX_CMPs, DFR0.DoubleLock | 0, 15 | 1, 0 | No breakpoint goes by a context (docs/plan.md, section 6), so there are as few that could as there may be. No OS double lock |
 //! | MMFR0.ASIDBits | 2 | 0 | `mmu` has all 16 bits |
 //! | MMFR0.ExS, MMFR1.LO, MMFR2.NV | 0, 0, 0 | 1, 1, 2 | No kernel that runs here uses them |
 //! | MMFR1.HPDS, MMFR1.XNX | 1, 0 | 2, 1 | The rest is of EL2's tables |
@@ -323,9 +323,8 @@ impl Identity {
             PFR0 => 0x11,
             // No pages of 64 KiB.
             MMFR0 => 0xf << 24 | self.pa_range(),
-            // Armv8's debug registers, two breakpoints and two watchpoints, the fewest there can be; no
-            // OS double lock.
-            DFR0 => 0xf << 36 | 1 << 20 | 1 << 12 | 6,
+            // Armv8's debug registers, six breakpoints and four watchpoints, as a Mac has; no OS double lock.
+            DFR0 => 0xf << 36 | 3 << 20 | 5 << 12 | 6,
             _ => 0,
         }
     }
@@ -400,7 +399,7 @@ mod tests {
         assert_eq!(read(MMFR0), 0x0f10_0022);
         assert_eq!(read(MMFR1), 0x0020_1000);
         assert_eq!(read(MMFR2), 0x1000_0011_0000_0010);
-        assert_eq!(read(DFR0), 0xf0_0010_1006);
+        assert_eq!(read(DFR0), 0xf0_0030_5006);
         assert_eq!(read(SysReg::CTR_EL0), 0x9444_c004);
         let long = Identity {
             code_line: 2048,
@@ -460,7 +459,7 @@ mod tests {
             (
                 "id_aa64dfr0_el1",
                 DFR0,
-                "12 DFR0.BRPs, 20 DFR0.WRPs, 28 DFR0.CTX_CMPs, 36 DFR0.DoubleLock",
+                "28 DFR0.CTX_CMPs, 36 DFR0.DoubleLock",
             ),
             ("id_aa64isar0_el1", ISAR0, ""),
             ("id_aa64isar1_el1", ISAR1, "8 ISAR1.API, 40 ISAR1.SPECRES"),

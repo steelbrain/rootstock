@@ -23,6 +23,7 @@ Only what has run. "Zen 4" is a Ryzen 7 or 9 of the 7000 and 8000 series, "Core"
 | macOS 26.6.2 | To the desktop. 61 minutes in use | To the desktop | - | - |
 | macOS 27.3 | To the desktop. 92 minutes in use | To the desktop. 31 minutes under load | - | To the desktop |
 | macOS suspended, and gone on later | Yes | Yes | - | - |
+| gdb and lldb on a program of the same guest | In Linux: breakpoints, steps, watchpoints; six breakpoints and four watchpoints in the CPU's registers at once. In macOS 27.3.1, which sees as many, by the lldb of Xcode 26.6: programs in C, Objective-C and Swift, started by it or already running; breakpoints in them and in Apple's libraries, steps, expressions, watchpoints on one thread's and on others' variables, a bad access. Not tried: more than two of the CPU's registers at once in macOS, Xcode's own window, a program for iOS in the simulator | - | Not done | - |
 | The monitor's own tests, no guest | Yes | Yes | Yes | 18 of 20. Two need a Linux host |
 
 macOS needs a QEMU with an accelerator of ours, which is not in this repository (2.3). Its desktop was drawn by the graphics of AMD's and Intel's processors; on an NVIDIA card (RTX 2080) it ran for minutes, not hours.
@@ -44,7 +45,7 @@ threads. Linux starts with 17, 18, 24 and 32 and uses them all.
 | SVE, SME, the performance monitor, memory tags | Not offered to the guest | Linux and macOS run without |
 | Devices | The VMM's: QEMU, or `run-vm` in tests | They have nothing to do with the CPU |
 | The guest | Unchanged | It is what we are for |
-| A second, optimizing translation of hot code | Built, and off (`better::IS_ON`) | Real programs were slower with it in 12 of 12 comparisons on 28 December 2026 |
+| A second, optimizing translation of hot code | No. It was built, was never on for users, and is being taken out. Our branch `second-versions-kept`, which is not published, has all of it | Real programs were slower with it in 12 of 12 comparisons on 28 December 2026 ([measurements](measurements.md)) |
 
 ## 2. The pieces
 
@@ -227,7 +228,7 @@ In the order in which it counts:
 2. **A busy host.** vCPUs that wait for a CPU hold up the others. The monitor naps and yields where KVM tells it of that, and it is still the most noticeable fault.
 3. **Windows as a host** (below).
 4. **The accelerator for QEMU** in a form that others can build.
-5. **Debuggers in the guest**: gdb and lldb set breakpoints and watchpoints and step through programs of Linux. lldb in macOS has not been tried, and arm64 hosts have none of it. What a kernel can't have for itself is in section 6.
+5. **Debuggers in the guest**: gdb and lldb set breakpoints and watchpoints and step through programs of Linux, and lldb through ones of macOS 27.3. arm64 hosts have none of it. What a kernel can't have for itself is in section 6.
 6. **Other CPUs.** Zen 2 first: the guest is promised that 8 bytes anywhere inside 16 aligned ones are read and written at once, and AMD promises it for 8 aligned bytes only. Zen 3 does it (interfaces.md, rule 9). `cargo xtask vm bare` and `WHOLE_MS=5000 cargo nextest run -p xlate --test whole` tell whether a CPU does it.
 7. **Intel programs in macOS, by Rosetta.** macOS runs none as long as AIDR_EL1 says that the CPU lacks what Apple's have for them, and here it is 0. The kernel turns those abilities on for each thread of such a program by ACTLR_EL1, which reads 0 here. x86's order of memory is there for everybody (interfaces.md, section 9, rule 9), but not the rest: PF and AF, two of Intel's flags that ARM has no place for, and x86's numbers by FPCR (FEAT_AFP). The kernel also reads and writes S3_6_C15_C8_3 for each thread of such a program, without asking whether it is there, and stops if it isn't. It keeps what is written (`el1::INTEL_FLAGS`).
 8. **A host that sleeps** (2.6).

@@ -78,12 +78,8 @@ pub(crate) fn file(variable: &str) -> Vec<u8> {
     std::fs::read(path).unwrap()
 }
 
-/// How much the monitor has beside translated code. In less than this it makes no second versions for four vCPUs, which `cargo xtask vm
-/// --better` is there for.
-pub(crate) fn heap() -> u64 {
-    let is_better = std::env::var("ROOTSTOCK_BETTER").is_ok_and(|its| !its.is_empty());
-    if is_better { 512 << 20 } else { 64 << 20 }
-}
+/// How much the monitor has beside translated code.
+pub(crate) const HEAP: u64 = 64 << 20;
 
 /// A machine that runs one of the ARM programs.
 pub(crate) fn of_program(
@@ -93,7 +89,7 @@ pub(crate) fn of_program(
     program: &Program,
 ) -> Machine<'static> {
     let mut machine = Machine::new(monitor.to_vec());
-    machine.heap = heap();
+    machine.heap = HEAP;
     machine.cpus = program.cpus;
     machine.ram = Span {
         at: RAM,
