@@ -423,7 +423,7 @@ pub trait Host: Memory {
     fn exception(&mut self, vcpu: &mut Vcpu, e: Exception) -> Next;                     // svc, hvc, brk, undefined, eret, no code at pc, unaligned access, the end of a step, a breakpoint
     fn to_step(&mut self, vcpu: &mut Vcpu) -> Option<bool>;                             // PSTATE.SS of a vCPU whose context has `single_step`. None: steps are off where it is now, and the bit is gone
     fn has_stepped(&mut self, vcpu: &mut Vcpu);                                         // clears it
-    fn breakpoints(&mut self, vcpu: &Vcpu) -> [Option<u64>; 2];                         // of a vCPU whose context has `points`, each time that it comes from the host. The host sees to its watchpoints as well
+    fn breakpoints(&mut self, vcpu: &Vcpu) -> [Option<u64>; 6];                         // of a vCPU whose context has `points`, each time that it comes from the host. The host sees to its watchpoints as well
     fn data_fault(&mut self, vcpu: &mut Vcpu, word: u32, va: u64, write: bool) -> AfterFault;   // of the instruction `word`, at `pc`
     fn sys_read(&mut self, vcpu: &mut Vcpu, r: SysReg) -> Option<u64>;                  // None: undefined
     fn sys_write(&mut self, vcpu: &mut Vcpu, r: SysReg, v: u64) -> Option<Next>;
@@ -957,6 +957,7 @@ and `STTR`**: ring 0 would reach it, and so a kernel copy from user memory could
 them is as in a step: by the runtime (`Frame::ALONE`), and nothing of them is kept in the file or made better.
 - Registers are a vCPU's own, and units are everybody's. So units of that context end in front of each address where **any** vCPU has a breakpoint (`Cache::break_at`), and whoever adds one drops those that go on past it, and
   has the ones refused that are being made. A unit may begin there, but no link and no table leads to it. So each vCPU comes to its own runtime there, and stops if the breakpoint is its own.
+- There are six and four, as Apple's CPUs have. x86's four debug registers are used for none of them, so no number is the one from which on they would be missed or slow.
 - A debugger writes these registers at each change of thread. The cache hears only of an address that the vCPU's last ones didn't have.
 - A page with a watched address is in none of the vCPU's own x86 tables (`Shadow::keep_apart`), for EL1 neither. So each access to it faults and is done by hand, and there EL0's is compared with the addresses, before anything is read
   or written. Other vCPUs have the page as always. It is said again each time that the vCPU comes to EL0, as the tables may be others by then.
