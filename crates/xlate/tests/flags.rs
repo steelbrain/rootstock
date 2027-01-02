@@ -1,6 +1,9 @@
 //! Flags of one instruction as another one reads them.
 #![cfg(target_arch = "x86_64")]
 
+use a64_tests::block;
+use a64_tests::case::Case;
+use a64_tests::compare::compare_program;
 use a64_tests::random::Random;
 use a64_tests::{CODE_AT, Machine, Outcome, State, WINDOW_AT, WINDOW_BYTES, Window};
 use by_hand::Translator;
@@ -397,4 +400,105 @@ fn whatever_changes_the_flags_alone_does_so_from_every_state_of_them() {
             }
         }
     }
+}
+
+/// Whoever looks at a program in the middle of such a row goes on from there by rules of his own, as a translator does that runs as a program itself:
+/// it takes the flags that the exception saved, and does the rest of an Intel instruction by hand.
+#[test]
+fn flags_are_there_at_every_place_among_those_that_change_and_read_them() {
+    // The low five bits are a register to write, those from 5 and from 16 registers to read, where the mask leaves them open.
+    const THREE: u32 = 31 << 16 | 31 << 5 | 31;
+    const TWO: u32 = 31 << 16 | 31 << 5;
+    const WIDE: u32 = 1 << 31;
+    const SETS: [(u32, u32); 9] = [
+        (0x6b00_0000, WIDE | THREE),              // subs
+        (0x2b00_0000, WIDE | THREE),              // adds
+        (0x6a00_0000, WIDE | THREE),              // ands
+        (0x6a20_0000, WIDE | THREE),              // bics
+        (0x3a00_0000, WIDE | THREE),              // adcs
+        (0x7a00_0000, WIDE | THREE),              // sbcs
+        (0x7100_001f, WIDE | 31 << 5 | 31 << 10), // cmp with a number
+        (0x7200_001f, 31 << 5 | 3 << 10),         // tst with a mask
+        (0x1e61_2000, 0),                         // fcmp d0, d1
+    ];
+    const CHANGES: [(u32, u32); 9] = [
+        (SETF8_X1, 0),
+        (0x3a00_080d, 31 << 5),                 // setf8
+        (0x3a00_480d, 31 << 5),                 // setf16
+        (0xba00_0400, 63 << 15 | 31 << 5 | 15), // rmif
+        (CFINV, 0),
+        (AXFLAG, 0),
+        (XAFLAG, 0),
+        (0x7a40_0000, 1 << 30 | WIDE | 15 << 12 | TWO | 15), // ccmp and ccmn
+        (0x7a40_0800, 1 << 30 | WIDE | 15 << 12 | TWO | 15), // with a number
+    ];
+    const READS: [(u32, u32); 8] = [
+        (0x1a9f_07e0, WIDE | 7 << 13 | 31),    // cset
+        (0x1a80_0000, WIDE | 7 << 13 | THREE), // csel
+        (0x5a80_0000, WIDE | 7 << 13 | THREE), // csinv
+        (0x1a00_0000, WIDE | THREE),           // adc
+        (0x5a00_0000, WIDE | THREE),           // sbc
+        (0xd53b_4200, 31),                     // mrs x, nzcv
+        (0x5400_0040, 7 << 1),                 // b. over the next one
+        (0x5400_0060, 15),                     // b. over the next two
+    ];
+    const OTHERS: [(u32, u32); 7] = [
+        (0x8b00_0000, THREE),         // add
+        (0x4b00_0000, WIDE | THREE),  // sub
+        (0x5300_1c00, 31 << 5 | 31),  // uxtb
+        (0x3940_0100, 31 << 10 | 31), // ldrb w, [x8, #n]
+        (0xf900_0100, 31 << 10 | 31), // str x, [x8, #n]
+        (0x3300_1c00, 31 << 5 | 31),  // bfi w, w, #0, #8
+        (0xd51b_4200, 31),            // msr nzcv, x
+    ];
+    let plan = Plan::new(Features::default());
+    let mut tester = Tester::new(Translator::new(plan.clone()), plan).unwrap();
+    let mut random = Random(7);
+    let (mut ran, programs) = (0, if cfg!(debug_assertions) { 100 } else { 3_000 });
+    for _ in 0..programs {
+        let words = (0..6 + random.below(9)).map(|_| {
+            let all: &[(u32, u32)] = match random.below(10) {
+                0..3 => &SETS,
+                3..6 => &CHANGES,
+                6..9 => &READS,
+                _ => &OTHERS,
+            };
+            let (word, open) = all[random.below(all.len() as u64) as usize];
+            // X0 to X7 and nothing else: X8 has the window's address.
+            let registers = |word: u32, at: u32| {
+                let is_open = open >> at & 31 == 31;
+                let few = is_open && (at == 0 || at == 5 || at == 16) && word >> at & 31 == 0;
+                if few { !(24 << at) } else { !0 }
+            };
+            let some = random.word() & open;
+            word | some & registers(word, 0) & registers(word, 5) & registers(word, 16)
+        });
+        let words: Vec<u32> = words.collect();
+        let mut state = State {
+            x: [0; 31],
+            sp: 0,
+            pc: CODE_AT,
+            nzcv: random.word() & 15 << 28,
+            v: [0; 32],
+            fpcr: 0,
+            fpsr: 0,
+        };
+        for x in &mut state.x[..8] {
+            *x = [random.bits(), random.bits() & 0xff, 0, u64::MAX][random.below(4) as usize];
+        }
+        state.x[8] = WINDOW_AT;
+        let number = |which| u128::from([1.0_f64, 2.0, f64::NAN][which as usize].to_bits());
+        (state.v[0], state.v[1]) = (number(random.below(3)), number(random.below(3)));
+        let case = Case {
+            words,
+            state,
+            memory: Box::new([0x5a; WINDOW_BYTES]),
+        };
+        let wrong = compare_program(&mut tester, &case);
+        assert_eq!(wrong, None, "{:08x?}", case.words);
+        let trace = block::trace(&mut tester, &case, false);
+        ran += usize::from(trace.is_some_and(|trace| trace.outcome == Outcome::Done));
+    }
+    println!("{ran} of {programs} programs ran to their end");
+    assert!(ran * 10 > programs * 9);
 }
